@@ -86,12 +86,20 @@ export function RoughDialog({
   const [suggestions, setSuggestions] = useState(initialSuggestions)
   const gapsOnly = !!options.reviewGaps
   const [swapped, setSwapped] = useState(new Set<string>())
-  const rows = useMemo(() => {
-    const items = roughItems(tokens, suggestions, options)
-    // Opening a side-panel gap must never apply unrelated edits.
-    if (gapsOnly) return items.filter((r) => r.kind === 'gap' && r.reviewFirst)
-    return items.map((r) => (swapped.has(rowKey(r)) ? (otherTake(r) ?? r) : r))
-  }, [tokens, suggestions, options, gapsOnly, swapped])
+  const [extra, setExtra] = useState(false)
+  const standard = !gapsOnly && !extra
+  const scan = useMemo(() => {
+    const items = roughItems(tokens, suggestions, { ...options, moreChinese: !gapsOnly })
+    if (gapsOnly) return { ordinary: items.filter((r) => r.kind === 'gap' && r.reviewFirst), more: [] }
+    return { ordinary: items.filter((r) => !r.supplemental), more: items.filter((r) => r.supplemental) }
+  }, [tokens, suggestions, options, gapsOnly])
+  // The preview and the applied edit always come from the active review.
+  // Preselected fillers and gaps can't sneak into a short-repeat edit.
+  const rows = useMemo(
+    () =>
+      (extra ? scan.more : scan.ordinary).map((r) => (swapped.has(rowKey(r)) ? (otherTake(r) ?? r) : r)),
+    [scan, extra, swapped],
+  )
   const [checked, setChecked] = useState(() => selectRows(new Set(), rows, true))
   const [filter, setFilter] = useState<ReviewFilter>('all')
   const [review, setReview] = useState(gapsOnly)
@@ -137,6 +145,17 @@ export function RoughDialog({
   const allSelected = !filtered.some((r) => !r.reviewFirst && !checked.has(r.id))
   const steps = Math.ceil(filtered.length / PAGE_SIZE)
   const hasKey = !!readKey().trim()
+  function toggleMore() {
+    p.pause()
+    setStarted(false)
+    setBefore(false)
+    setFilter('all')
+    setPage(0)
+    // Keep ordinary choices, but never restore a previously confirmed
+    // extra take when opening this inspection again.
+    if (extra) setChecked((prev) => selectRows(prev, rows, false))
+    setExtra(!extra)
+  }
   function choose(items: RoughItem[], include: boolean, individual = false) {
     p.pause()
     setBefore(false)
@@ -239,7 +258,7 @@ export function RoughDialog({
           </span>
         </div>
       </div>
-      {!gapsOnly && (
+      {standard && (
         <>
           <div className="rough-categories">
             {groups.map(({ key, name, icon: Icon }) => {
@@ -267,10 +286,12 @@ export function RoughDialog({
                   '超过 ' + options.threshold + ' 秒的停顿可缩短到 ' + options.keep + ' 秒。',
                   'Shorten gaps over ' + options.threshold + ' s to ' + options.keep + ' s.',
                 )
-              : tr(
-                  '没有找到可粗剪的片段。可调整停顿阈值或语气词选择。',
-                  'No matching edits. Adjust the gap threshold or filler selection.',
-                )}
+              : scan.more.length
+                ? null
+                : tr(
+                    '没有找到可粗剪的片段。可调整停顿阈值或语气词选择。',
+                    'No matching edits. Adjust the gap threshold or filler selection.',
+                  )}
           </div>
         </>
       )}
@@ -282,7 +303,30 @@ export function RoughDialog({
           )}
         </div>
       )}
-      {listen.length > 0 && (
+      {scan.more.length > 0 && (
+        <div className="rough-cloud">
+          <small>
+            {extra
+              ? tr(
+                  '重复可能是有意的，请先试听。这里只剪逐条勾选的片段，返回会清空本次补查的勾选。',
+                  'Listen for intentional repetition. Only takes checked here will be cut. Going back clears these checks.',
+                )
+              : tr('还有相邻的中文短重复，可单独试听。', 'Review adjacent Chinese repeats separately.')}
+          </small>
+          <button disabled={busy} onClick={toggleMore}>
+            {extra
+              ? tr('返回常规粗剪', 'Back to rough cut')
+              : tr(
+                  '补查 ' + scan.more.length + ' 处短重复',
+                  'Check ' +
+                    scan.more.length +
+                    ' more short ' +
+                    (scan.more.length === 1 ? 'repeat' : 'repeats'),
+                )}
+          </button>
+        </div>
+      )}
+      {!extra && listen.length > 0 && (
         <div className="rough-caution">
           <span>
             {retakes > 0 &&
@@ -309,7 +353,7 @@ export function RoughDialog({
           )}
         </div>
       )}
-      {!gapsOnly &&
+      {standard &&
         !demo &&
         hasKey &&
         !analyzed &&
@@ -336,14 +380,14 @@ export function RoughDialog({
             )}
           </div>
         )}
-      {review && rows.length > 0 && (
+      {(extra || review) && rows.length > 0 && (
         <section className="rough-review">
           <div className="rough-pages">
             <b>
               {tr('已选 ', 'Selected ')}
               {count}/{rows.length}
             </b>
-            {!gapsOnly && (
+            {standard && (
               <select
                 aria-label={tr('筛选修改', 'Filter edits')}
                 value={filter}
@@ -502,7 +546,7 @@ export function RoughDialog({
           {p.playing ? <Pause size={15} /> : <Headphones size={16} />}
           {p.playing ? tr('暂停试听', 'Pause') : tr('试听剪辑效果', 'Preview cut')}
         </button>
-        {!gapsOnly && (
+        {standard && (
           <button
             className="btn"
             aria-expanded={review}
@@ -522,7 +566,11 @@ export function RoughDialog({
           }}
         >
           <Check size={16} />
-          {count < rows.length ? tr('应用已选', 'Apply selected') : tr('全部应用', 'Apply all')}
+          {extra
+            ? tr('剪掉已选片段', 'Cut selected takes')
+            : count < rows.length
+              ? tr('应用已选', 'Apply selected')
+              : tr('全部应用', 'Apply all')}
         </button>
       </div>
     </Modal>

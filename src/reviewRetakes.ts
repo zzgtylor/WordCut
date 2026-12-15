@@ -22,6 +22,7 @@ function isRestart(lead: string, rest: string, stopped: boolean) {
 }
 const joinedSubject = /^([我你他她])(?:[觉覺]得|[认認][为為]|打算|希望|想|[准準][备備]|知道)/u
 const speech = /[\p{L}\p{N}]/u
+const negativeStart = /^[不未勿没沒别別無无非莫甭禁唔]/u
 const pronoun = /^(?:我|你|他|她|I)$/u
 const stop = /[。．.…⋯]$/u
 const context =
@@ -116,12 +117,7 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
       }
       if (!next.startsWith(fragment) || /[!?！？]/u.test(next)) continue
       const rest = next.slice(n)
-      if (
-        !/^\p{Script=Han}/u.test(rest) ||
-        /^[不未勿没沒别別無无非莫]/u.test(rest) ||
-        rest.startsWith(fragment)
-      )
-        continue
+      if (!/^\p{Script=Han}/u.test(rest) || negativeStart.test(rest) || rest.startsWith(fragment)) continue
       if (n === 1) {
         const subject =
           /^[我你他她它]$/u.test(fragment) && clauseLead.test(before) && !/^[们們的]/u.test(rest)
@@ -251,4 +247,114 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
     }
   }
   return found
+}
+
+// A second, explicitly requested list. Ambiguous repetitions must not
+// become automatic cuts in the normal detector or Quick edits.
+// Match only complete, separately timed copies, even when their ASR word
+// boundaries differ. Never invent a cut point inside a word.
+const single = /^[我你他她它咱就在这這那是有还還会會也都要为為]$/u
+const protectedText = /[不勿未没沒别別無无非莫甭禁唔零〇一二三四五六七八九十百千万萬亿億两兩]/u
+const deliberate =
+  /^(?:非常|特别|特別|真的|小心|注意|加油|再[见見]|[谢謝][谢謝]|[对對]的|[可真]好|太好|[请請]停|停下|快点|快點|[赶趕][紧緊]|重要|[很更最].*)$/u
+
+export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) => boolean) {
+  const pairs: { first: number; end: number; last: number; width: number }[] = []
+  // Do not bridge punctuation, edited gaps or uncertain time boundaries.
+  const parts = tokens.map((t, i) => {
+    if (
+      blocked(i) ||
+      t.kind !== 'word' ||
+      t.protected ||
+      t.mediaOnly ||
+      t.deleted ||
+      t.breakBefore ||
+      t.keep !== undefined ||
+      t.reviewBefore ||
+      t.trim ||
+      t.waveCut ||
+      t.text.length > 9
+    )
+      return ''
+    const text = t.text.trim().replace(/[,，]$/u, '')
+    return /^\p{Script=Han}{1,8}$/u.test(text) && t.end > t.start && t.end - t.start <= 0.48 * text.length
+      ? text
+      : ''
+  })
+  const follows = (i: number) => {
+    const prev = tokens[i - 1],
+      t = tokens[i]
+    return (
+      t &&
+      !t.breakBefore &&
+      t.kind === 'word' &&
+      !t.deleted &&
+      !t.mediaOnly &&
+      !t.protected &&
+      !t.reviewBefore &&
+      prev.speaker === t.speaker &&
+      t.start >= prev.end - 1e-6 &&
+      t.start - prev.end <= 0.35
+    )
+  }
+  function nearby(i: number, step: 1 | -1) {
+    let text = ''
+    while (text.length < 8 && (step === 1 ? follows(i + 1) : i > 0 && follows(i))) {
+      i += step
+      const part = tokens[i].text.trim()
+      text = step === 1 ? text + part : part + text
+      if (/[。！？.!?，,]/u.test(part)) break
+    }
+    return text
+  }
+  const comma = (i: number) => /[,，]$/u.test(tokens[i].text.trim())
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (!parts[i]) continue
+    let text = ''
+    for (let j = i; parts[j] && (j === i || (!comma(j - 1) && follows(j))); j++) {
+      text += parts[j]
+      if (text.length > 8 || protectedText.test(text)) break
+      if (!parts[j + 1] || parts[j + 1][0] !== text[0]) continue
+      if (text.length === 1 ? !single.test(text) : /^(.+)\1+$/u.test(text) || deliberate.test(text))
+        continue
+      let second = '',
+        last = j
+      while (second.length < text.length && parts[last + 1] && !comma(last + 1) && follows(last + 1)) {
+        second += parts[++last]
+      }
+      if (second !== text) continue
+      const before = nearby(i, -1).replace(/[,，]$/u, '')
+      const after = nearby(last, 1)
+      if (
+        !/^\p{Script=Han}/u.test(after) ||
+        negativeStart.test(after) ||
+        /[!?！？]/u.test(after) ||
+        after.startsWith(text) ||
+        before.endsWith(text) ||
+        context.test(before) ||
+        /[问問:：不未勿没沒别別無无非莫甭禁唔“‘「『«"'＂＇]$/u.test(before) ||
+        (text === '有' && /^[效限关關益用]/u.test(after))
+      )
+        continue
+      // The two pronouns may be the object of one clause and the subject of
+      // the next ("请告诉我我哪里错了"). Keep both in that case.
+      if (
+        /^[我你他她它咱]$/u.test(text) &&
+        (/^[的們们]/u.test(after) ||
+          /(?:[告给給让讓教找帮幫对對问問听聽看请請诉訴爱愛]|喜[欢歡]|支持|[认認][识識])$/u.test(before))
+      )
+        continue
+      pairs.push({ first: i, end: j, last, width: text.length })
+    }
+  }
+  // A single repeated character can straddle a word boundary. Prefer
+  // the longer complete phrase, as in “我有 | 有效 | 有效 | 证件”.
+  const used = new Uint8Array(tokens.length)
+  return pairs
+    .sort((a, b) => b.width - a.width)
+    .filter(({ first, last }) => {
+      if (used.subarray(first, last + 1).some(Boolean)) return false
+      used.fill(1, first, last + 1)
+      return true
+    })
 }

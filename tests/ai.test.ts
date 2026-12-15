@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { detectRetakes, showNotes, TEXT_MODEL } from '../src/ai'
 import { buildPlan, type Token } from '../src/edl'
 import { setLanguage } from '../src/i18n'
+import { filterModelRetakes } from '../src/rough'
 
 const fakeKey = 'mocked-key-only'
 const speech = (text: string, start: number, end: number, deleted = false): Token => ({
@@ -257,4 +258,34 @@ test('explicit highlight reranking sends only candidate IDs and kept quotes, ign
   assert.equal(body.store, false)
   await assert.rejects(chooseHighlights(example, fakeKey, AbortSignal.abort(), noop))
   assert.equal(calls.length, 1)
+})
+
+test('side-panel model suggestions cannot remove both Mandarin copies together or separately', async (t) => {
+  const tokens = ['原来', '原来', '是你。', '算了，', '明天出发。'].map((text, i) =>
+    speech(text, i * 0.3, i * 0.3 + 0.25),
+  )
+  let candidates: number[][] = []
+  mockGemini(t, () => ({
+    suggestions: candidates.map(([start, end]) => ({ start, end, reason: 'retake' })),
+  }))
+  for (const ranges of [
+    [[0, 1]],
+    [
+      [0, 0],
+      [1, 1],
+    ],
+  ]) {
+    candidates = [...ranges, [3, 3]]
+    const rows = filterModelRetakes(tokens, await detectRetakes(tokens, fakeKey, signal(), noop))
+    assert.deepEqual(
+      rows.map((r) => [r.start, r.end]),
+      [[3, 3]],
+    )
+  }
+  candidates = [[0, 0]]
+  const rows = filterModelRetakes(tokens, await detectRetakes(tokens, fakeKey, signal(), noop))
+  assert.deepEqual(
+    rows.map((r) => [r.start, r.end]),
+    [[0, 0]],
+  )
 })

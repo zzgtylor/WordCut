@@ -35,6 +35,8 @@ console.log(restored.duration) // 4
 
 Inspect `plan(job).suggestions` before generating edits. Each suggestion uses inclusive, zero-based indices in the plan's token array. If `reviewFirst` is true, keep the item out of bulk actions and ask the editor to audition it. A retake can contain a date or negation missing from the next take. Some review-only repeats have an `alternate` with inclusive `start` and `end` indices for the other identical copy. Offer a choice of one interval, clear the prior confirmation on a change and never apply both. See the [bilingual evaluation](./evaluate-retakes.md) for examples.
 
+For optional Mandarin review, call `roughItems(plan(job).tokens, [], { moreChinese: true })` and keep items with `supplemental === true` in a separate list. These require individual approval. Keep the user's ordinary selections separate when applying them. The default `plan(job)` omits this extra list.
+
 Advanced integrations can use the same low-level functions as Studio, including `tokenize`, `edit`, `buildPlan`, `editedAt`, `sourceAt`, `roughItems`, `splitPlan` and `parseCaptions`. The low-level `cues(tokens, plan)` helper uses integer milliseconds internally. High-level `plan(job).cues` uses seconds like the rest of the public plan.
 
 ### Cut a cue from SRT and export WebVTT

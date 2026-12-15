@@ -10,11 +10,13 @@ import {
   type Token,
 } from './edl'
 import { tr } from './i18n'
-import { reviewRetakes } from './reviewRetakes'
+import { moreChinesePairs, reviewRetakes } from './reviewRetakes'
 
 export type RoughItem = Suggestion & {
   id: string
   kind: 'repeat' | 'filler' | 'gap'
+  /** Show separately from the ordinary rough cut. */
+  supplemental?: true
   /** Another complete take at its own timestamps. Requires a fresh selection. */
   alternate?: { start: number; end: number }
 }
@@ -30,7 +32,7 @@ export function otherTake(row: RoughItem): RoughItem | undefined {
   }
 }
 
-type Options = { threshold: number; keep: number; fillers: readonly string[] }
+type Options = { threshold: number; keep: number; fillers: readonly string[]; moreChinese?: boolean }
 
 // Some recognizers return a Chinese clause in one timestamp, others split the
 // same words into individual characters. Compare normalized text, but allow
@@ -50,6 +52,8 @@ const closingQuotes: Record<string, string> = {
   '「': '」',
   '『': '』',
   '«': '»',
+  '＂': '＂',
+  '＇': '＇',
   '"': '"',
   "'": "'",
 }
@@ -59,8 +63,8 @@ export function quotationMask(tokens: readonly Token[]) {
   const mask = new Uint8Array(tokens.length)
   for (const [i, t] of tokens.entries()) {
     if (t.breakBefore || t.mediaOnly || t.speaker !== tokens[i - 1]?.speaker) open.clear()
-    if (t.mediaOnly || t.kind !== 'word' || !/[“”‘’「」『』«»"']/u.test(t.text)) continue
-    for (const match of t.text.matchAll(/[“”‘’「」『』«»"']/gu)) {
+    if (t.mediaOnly || t.kind !== 'word' || !/[“”‘’「」『』«»"＂＇']/u.test(t.text)) continue
+    for (const match of t.text.matchAll(/[“”‘’「」『』«»"＂＇']/gu)) {
       const mark = match[0]
       const pos = match.index!
       // Apostrophes inside a word are not delimiters.
@@ -104,6 +108,26 @@ function units(text: string) {
   )
 }
 
+// A recognizer can split 不要 and 没有 between two timestamps.
+function protectedLead(tokens: readonly Token[], start: number) {
+  let lead = ''
+  for (let i = start - 1; i >= 0 && i >= start - 2; i--) {
+    const t = tokens[i],
+      next = tokens[i + 1]
+    if (
+      next.breakBefore ||
+      t.kind !== 'word' ||
+      t.deleted ||
+      t.mediaOnly ||
+      t.speaker !== next.speaker ||
+      next.start - t.end > MIN_PAUSE
+    )
+      break
+    lead = t.text.trim().slice(-5) + lead
+  }
+  return /(?:[“‘「『«"'＂＇:：]|不要|不是|不能|[没沒]有|[别別])[,，]?$/u.test(lead)
+}
+
 function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array) {
   const found: (Suggestion & { retained: [number, number] })[] = []
   const keys: string[] = []
@@ -143,6 +167,7 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array) {
           // Repeating a prohibition or quote can be intentional emphasis.
           // Explicit restart cues are evaluated separately below.
           if (prefix.some((k) => negation.test(k))) continue
+          if (protectedLead(tokens, start)) continue
           if (
             owners[next + n] === otherEnd + 1 &&
             !sentenceEnd.test(tokens[otherEnd].text) &&
@@ -370,14 +395,66 @@ export function quickEditGuards(tokens: readonly Token[]): CleanupGuards {
   )
   return {
     quoted,
-    reserved: needed ? classifyRetakes(tokens, quoted).reserved : new Uint8Array(tokens.length),
+    reserved: needed ? inspectRetakes(tokens, quoted, []).reserved : new Uint8Array(tokens.length),
   }
+}
+
+// A single suggestion or several independent ones can reach into both
+// takes. Resolve their combined coverage before either the side panel or
+// Rough Cut offers any of them. A one-sided request also rules out removing
+// fillers from the surviving copy.
+function inspectRetakes(tokens: readonly Token[], quoted: Uint8Array, suggestions: readonly Suggestion[]) {
+  const local = classifyRetakes(tokens, quoted)
+  const { reserved } = local
+  const external = suggestions.filter(
+    ({ start, end, local }) =>
+      !local &&
+      Number.isInteger(start) &&
+      Number.isInteger(end) &&
+      start >= 0 &&
+      end >= start &&
+      end - start <= 120 &&
+      end < tokens.length &&
+      !quoted.subarray(start, end + 1).some(Boolean) &&
+      !reserved.subarray(start, end + 1).some(Boolean),
+  )
+  const pairs = tokens.some((t) => t.kind === 'word' && han.test(t.text))
+    ? moreChinesePairs(tokens, (i) => !!(quoted[i] || reserved[i]))
+    : []
+  if (!pairs.length) return { ...local, pairs, safe: external }
+  // Reserve both copies against filler edits, regardless of whether the
+  // user opens the second list. Only an exact, one-sided model hit may
+  // replace that review, and it still requires fresh, explicit consent.
+  const covered = external.length ? new Uint8Array(tokens.length) : undefined
+  for (const { start, end } of external) covered?.fill(1, start, end + 1)
+  const whole = new Map<number, number>()
+  for (const { first, end, last } of pairs) {
+    reserved.fill(1, first, last + 1)
+    if (!covered) continue
+    const left = covered.subarray(first, end + 1).some(Boolean)
+    const right = covered.subarray(end + 1, last + 1).some(Boolean)
+    if (left === right) continue
+    const start = left ? first : end + 1
+    whole.set(start, left ? end : last)
+    local.alternatives.set(start, left ? [end + 1, last] : [first, end])
+  }
+  const safe: Suggestion[] = []
+  for (const s of external) {
+    if (!reserved.subarray(s.start, s.end + 1).some(Boolean)) safe.push(s)
+    else if (whole.get(s.start) === s.end) safe.push({ ...s, reviewFirst: true })
+  }
+  return { ...local, pairs, safe }
+}
+
+export function filterModelRetakes(tokens: readonly Token[], suggestions: Suggestion[]) {
+  if (!suggestions.length) return []
+  return inspectRetakes(tokens, quotationMask(tokens), suggestions).safe
 }
 
 export function roughItems(
   tokens: readonly Token[],
   suggestions: readonly Suggestion[] = [],
-  { threshold = 0.8, keep = 0.3, fillers = defaultFillers }: Partial<Options> = {},
+  { threshold = 0.8, keep = 0.3, fillers = defaultFillers, moreChinese = false }: Partial<Options> = {},
 ): RoughItem[] {
   const items: RoughItem[] = []
   const claimed = new Uint8Array(tokens.length)
@@ -400,12 +477,12 @@ export function roughItems(
     return items[items.length - 1]
   }
 
-  const { review, repeats, reserved, alternatives } = classifyRetakes(tokens, quoted)
-  const candidates = [
-    ...suggestions.filter((s) => !s.local && !reserved.subarray(s.start, s.end + 1).some(Boolean)),
-    ...repeats,
-    ...review,
-  ]
+  const { review, repeats, reserved, alternatives, pairs, safe } = inspectRetakes(
+    tokens,
+    quoted,
+    suggestions,
+  )
+  const candidates = [...safe, ...repeats, ...review]
   candidates.sort((a, b) => a.start - b.start || b.end - a.end)
   for (const { start, end, reason, reviewFirst } of candidates) {
     if (
@@ -475,6 +552,23 @@ export function roughItems(
       remaining--
     }
   })
+  if (moreChinese) {
+    for (const { first, end, last } of pairs) {
+      if (claimed.subarray(first, last + 1).some(Boolean)) continue
+      const row = add(
+        'repeat',
+        first,
+        end,
+        tr(
+          '两遍文字相同，可能是有意重复。请试听后决定是否剪掉其中一遍。',
+          'This repetition may be intentional. Listen before cutting either take.',
+        ),
+        true,
+      )
+      row.supplemental = true
+      row.alternate = { start: end + 1, end: last }
+    }
+  }
   return items.sort((a, b) => a.start - b.start)
 }
 
@@ -503,9 +597,12 @@ export function refreshSelection(
 ) {
   const excluded = new Set<number>()
   for (const r of rows) if (!selected.has(r.id)) for (let i = r.start; i <= r.end; i++) excluded.add(i)
+  const confirmed = new Map(
+    rows.filter((r) => r.reviewFirst && selected.has(r.id)).map((r) => [r.id, r.supplemental]),
+  )
   const next = new Set<string>()
   for (const r of updated) {
-    if (r.reviewFirst && !selected.has(r.id)) continue
+    if (r.reviewFirst && (!confirmed.has(r.id) || confirmed.get(r.id) !== r.supplemental)) continue
     let skipped = false
     for (let i = r.start; i <= r.end; i++) if (excluded.has(i)) skipped = true
     if (!skipped) next.add(r.id)

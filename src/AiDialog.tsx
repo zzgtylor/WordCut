@@ -3,6 +3,7 @@ import { Copy, Check, Download, LoaderCircle, Sparkles } from 'lucide-react'
 import { Modal } from './Modal'
 import { readKey, storeKey, KeyInput, message, safeName, saveAs, ErrorNote } from './Dialogs'
 import { tr } from './i18n'
+import { filterModelRetakes } from './rough'
 import type { Token, Plan } from './edl'
 import type { Suggestion } from './ai'
 
@@ -52,7 +53,7 @@ export function AiDialog({
         if (!ac.signal.aborted) onNotes(res)
       } else {
         const res = await ai.detectRetakes(tokens, key.trim(), ac.signal, progress)
-        if (!ac.signal.aborted) accept(res)
+        if (!ac.signal.aborted) accept(filterModelRetakes(tokens, res))
       }
     } catch (e) {
       if (!ac.signal.aborted) setError(message(e))
@@ -113,7 +114,9 @@ export function AiDialog({
                   await navigator.clipboard.writeText(cached)
                   setCopied(true)
                 } catch {
-                  setError(tr('无法复制，请在文本框里手动选择。', 'Select the text above to copy manually.'))
+                  setError(
+                    tr('无法复制，请在文本框里手动选择。', 'Select the text above to copy manually.'),
+                  )
                 }
               }}
             >

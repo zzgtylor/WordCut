@@ -1,0 +1,299 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { tokenize, initial, edit, type Token } from '../src/edl'
+import {
+  roughItems,
+  selectRows,
+  otherTake,
+  roughAction,
+  refreshSelection,
+  selectedFiller,
+  quickEditGuards,
+} from '../src/rough'
+
+function timed(parts: string[]) {
+  return tokenize(
+    parts.map((text, i) => ({ text, start: i * 0.3, end: i * 0.3 + 0.25, speaker: 'A' })),
+    parts.length * 0.3,
+  )
+}
+const options = { moreChinese: true, fillers: [] }
+const extra = (tokens: Token[]) => roughItems(tokens, [], options).filter((r) => 'supplemental' in r)
+
+test('an optional pass locates two whole takes at distinct timestamps and needs individual consent', () => {
+  for (const [parts, a, b, c] of [
+    [['是', '是', '这张照片。'], 0, 0, 1],
+    [['本来', '打算', '本来打算', '下周去。'], 0, 1, 2],
+    [['这个周末，', '我想去', '我', '想去', '北京。'], 1, 1, 3],
+    [['今天', '我', '打', '算', '我', '打', '算', '录一集。'], 1, 3, 6],
+    [['后来', '發現', '發現', '這條路。'], 1, 1, 2],
+    [['出发前', '有', '有', '几件事。'], 1, 1, 2],
+  ] as [string[], number, number, number][]) {
+    const tokens = timed(parts)
+    const more = extra(tokens)
+    assert.equal(more.length, 1, parts.join('|'))
+    const [row] = more
+    assert.equal(row.kind, 'repeat')
+    assert.equal(row.reviewFirst, true)
+    assert.deepEqual([row.start, row.end], [a, b])
+    assert.deepEqual(row.alternate, { start: b + 1, end: c })
+    const alternate = otherTake(row)!
+    assert.deepEqual(otherTake(alternate), row)
+    assert.equal(selectRows(new Set(), more, true).size, 0)
+    for (const chosen of [row, alternate]) {
+      const before = initial(tokens)
+      assert.deepEqual(edit(before, roughAction([chosen])), before)
+      const after = edit(before, roughAction([chosen], 0.3, { confirmedRepeats: [chosen.id] }))
+      assert.deepEqual(
+        after.tokens.map((t) => !!t.deleted),
+        tokens.map((_, i) => i >= chosen.start && i <= chosen.end),
+      )
+      assert.deepEqual(edit(after, { type: 'undo' }).tokens, tokens)
+    }
+    assert.deepEqual(roughItems(tokens), [])
+  }
+})
+
+test('short repeat search skips emphasis, conventional reduplication, unsafe context and partial timestamps', () => {
+  for (const parts of [
+    ['好', '好', '休息。'],
+    ['慢', '慢', '说。'],
+    ['看', '看', '这里。'],
+    ['妈', '妈', '回来了。'],
+    ['姐姐', '姐姐', '快看。'],
+    ['非常', '非常', '好。'],
+    ['谢谢', '谢谢', '各位。'],
+    ['小心', '小心', '脚下。'],
+    ['没有', '没有', '这回事。'],
+    ['我只要', '三十', '三十', '就可以。'],
+    ['发言人说，', '下次', '下次', '直接去。'],
+    ['上次', '我想去', '我想去', '吗？'],
+    ['请告诉', '我', '我', '哪里错了。'],
+    ['给', '他', '他', '才能用。'],
+    ['他讲“', '下次', '下次', '直接去。”'],
+    ['下次', '下次', '别去了。'],
+    ['我想去', '我想去', '我想去', '南京。'],
+    ['我', '想去', '我想去南京。'],
+    ['他想', '他想'],
+    ['这次', '这次！', '就去。'],
+    ['有', '有', '！'],
+    ['真好', '真好', '啊！'],
+  ])
+    assert.deepEqual(extra(timed(parts)), [], parts.join('|'))
+})
+
+test('extra pairs never cross protected, edited, overlapping or unrelated timestamps', () => {
+  for (const patch of [
+    { speaker: 'B' },
+    { breakBefore: true },
+    { deleted: true },
+    { protected: true },
+    { mediaOnly: true },
+    { keep: 0.2 },
+    { kind: 'pause' as const },
+    { start: 0.1 },
+    { start: 1.2, end: 1.45 },
+    { end: 0.3 },
+  ]) {
+    const t = timed(['我要去', '我要去', '看看。'])
+    Object.assign(t[1], patch)
+    assert.deepEqual(extra(t), [], JSON.stringify(patch))
+  }
+})
+
+test('normal proposals, filler edits and protected copies take priority over the extra scan', () => {
+  const tokens = timed(['呃', '原来', '原来', '这里。', '我们', '我们', '出发。'])
+  const normal = roughItems(tokens)
+  assert.ok(normal.some((r) => r.kind === 'filler'))
+  assert.ok(normal.some((r) => r.reviewFirst))
+  const all = roughItems(tokens, [], { ...options, fillers: ['呃'] })
+  assert.deepEqual(
+    all.filter((r) => !('supplemental' in r)),
+    normal,
+  )
+  assert.deepEqual(
+    extra(tokens).map((r) => r.start),
+    [1],
+  )
+  for (const i of [1, 2]) {
+    const hits = roughItems(tokens, [{ start: i, end: i, reason: 'candidate' }], options)
+    assert.ok(hits.some((r) => r.start === i))
+    assert.ok(!hits.some((r) => 'supplemental' in r))
+  }
+  assert.deepEqual(extra(timed(['我', '我', '知道。'])), [])
+})
+
+test('model coverage of both takes cannot disable the separate review, even across partial ranges', () => {
+  for (const [parts, conflicts] of [
+    [
+      ['原来', '原来', '是你。'],
+      [
+        [[0, 1]],
+        [
+          [0, 0],
+          [1, 1],
+        ],
+      ],
+    ],
+    [
+      ['本来', '打算', '本来打算', '下周去。'],
+      [
+        [[1, 2]],
+        [
+          [0, 0],
+          [2, 2],
+        ],
+      ],
+    ],
+  ] as [string[], number[][][]][]) {
+    const tokens = timed([...parts, '另外，', '今天。'])
+    const before = roughItems(tokens)
+    for (const ranges of conflicts) {
+      const model = [...ranges, [parts.length, parts.length]].map(([start, end]) => ({
+        start,
+        end,
+        reason: 'model',
+      }))
+      for (const moreChinese of [false, true]) {
+        const rows = roughItems(tokens, model, { moreChinese })
+        const selected = refreshSelection(before, new Set(), rows)
+        assert.deepEqual([...selected], ['repeat-' + parts.length + '-' + parts.length])
+        assert.equal(rows.filter((r) => r.supplemental).length, moreChinese ? 1 : 0)
+        assert.deepEqual(
+          rows.filter((r) => !r.supplemental).map((r) => r.start),
+          [parts.length],
+        )
+      }
+    }
+  }
+})
+test('short repeats do not cut into negation, open quotes or object and subject boundaries', () => {
+  for (const parts of [
+    ['下次', '下次', '甭去了。'],
+    ['下次', '下次', '唔好去。'],
+    ['下次', '下次', '禁止进入。'],
+    ['他没', '有', '有', '效签证。'],
+    ['我', '有', '有', '效证件。'],
+    ['我', '有', '有', '关文件。'],
+    ['他喜欢', '我', '我', '也喜欢他。'],
+    ['我支持', '你', '你', '可以走。'],
+    ['他说：', '“', '下次', '下次', '回来。'],
+    ['他说：', '「', '下次', '下次', '回来。'],
+  ])
+    assert.deepEqual(extra(timed(parts)), [], parts.join('|'))
+})
+
+test('prefer a longer timed pair over a single overlapping character', () => {
+  for (const [prefix, second, third] of [
+    ['这', '里', '这里'],
+    ['在', '家', '在家'],
+    ['还', '能', '还能'],
+    ['有', '效', '有效'],
+  ]) {
+    const t = timed(['我', prefix, prefix, second, third, '试试看。'])
+    assert.deepEqual(
+      extra(t).map((r) => [r.start, r.end, r.alternate]),
+      [[2, 3, { start: 4, end: 4 }]],
+      third,
+    )
+  }
+  for (const parts of [
+    ['下次', '下次', '下次', '下次', '来吧。'],
+    ['请回答', '＂', '明晚', '明晚', '见。＂'],
+  ]) {
+    assert.deepEqual(extra(timed(parts)), [])
+  }
+})
+test('a single false-start comma can close a take but other punctuation cannot', () => {
+  const cases = ['本来', '我想去']
+  for (const text of cases) {
+    for (const comma of [',', '，']) {
+      const t = timed([text + comma, text, '准备出发。'])
+      assert.deepEqual(
+        extra(t).map((r) => [r.start, r.end, r.alternate]),
+        [[0, 0, { start: 1, end: 1 }]],
+      )
+    }
+    for (const end of ['。', '!', '？', '！', '；'])
+      assert.deepEqual(extra(timed([text + end, text, '出发。'])), [])
+  }
+})
+test('model approval of one take must not combine with fillers on the other take', () => {
+  const tokens = timed(['呃', '嗯', '呃嗯', '我们走。'])
+  const model = [{ start: 2, end: 2, reason: 'model' }]
+  for (const moreChinese of [false, true]) {
+    const rows = roughItems(tokens, model, { moreChinese })
+    const selected = selectRows(new Set(), rows, true)
+    const after = edit(initial(tokens), roughAction(rows.filter((r) => selected.has(r.id))))
+    assert.ok(!after.tokens[2].deleted || (!after.tokens[0].deleted && !after.tokens[1].deleted))
+  }
+})
+
+test('refreshing a model scan cannot upgrade a bulk choice into consent for either copy', () => {
+  const tokens = timed(['原来', '原来', '这里。'])
+  for (const i of [0, 1]) {
+    const prev = roughItems(tokens, [{ start: i, end: i, reason: 'model' }])
+    const row = extra(tokens)[0]
+    const next = [i === 0 ? row : otherTake(row)!]
+    assert.equal(refreshSelection(prev, selectRows(new Set(), prev, true), next).size, 0)
+    assert.equal(refreshSelection(next, new Set([next[0].id]), next).size, 1)
+  }
+})
+test('a long repeat following a prohibition or a quote is never preselected', () => {
+  for (const parts of [
+    ['请记录', '＂', '祝大家身体健康。', '祝大家身体健康。', '＂', '这句话。'],
+    ['请记录', '＇', '祝大家身体健康。', '祝大家身体健康。', '＇', '这句话。'],
+    ['例句是', '“', '祝大家身体健康。', '祝大家身体健康。', '接着看。'],
+    ['绝对不要', '忘记带钥匙。', '忘记带钥匙。', '就进不去了。'],
+  ]) {
+    const t = timed(parts)
+    assert.equal(selectRows(new Set(), roughItems(t), true).size, 0, parts.join('|'))
+  }
+})
+
+test('model hits on one side must cover exactly one whole copy and get manual approval', () => {
+  const tokens = timed(['本来', '打算', '本来打算', '周末去。'])
+  for (const [start, end] of [
+    [0, 0],
+    [1, 1],
+    [2, 3],
+  ]) {
+    const model = [{ start, end, reason: 'partial or overlong' }]
+    assert.deepEqual(roughItems(tokens, model), [])
+    assert.equal(roughItems(tokens, model, options)[0].supplemental, true)
+  }
+  for (const [start, end] of [
+    [0, 1],
+    [2, 2],
+  ]) {
+    const rows = roughItems(tokens, [{ start, end, reason: 'one complete take' }], options)
+    assert.equal(rows.length, 1)
+    assert.deepEqual([rows[0].start, rows[0].end], [start, end])
+    assert.equal(rows[0].reviewFirst, true)
+    assert.equal(selectRows(new Set(), rows, true).size, 0)
+    assert.ok(otherTake(rows[0]))
+  }
+})
+test('negated long phrases remain protected across word and character boundaries', () => {
+  for (const lead of [
+    ['绝对不', '要'],
+    ['我没', '有'],
+    ['我不', '是'],
+    ['我不', '能'],
+    ['他沒', '有，'],
+  ]) {
+    const a = timed([...lead, '忘记带钥匙。', '忘记带钥匙。', '就进不去了。'])
+    assert.equal(selectRows(new Set(), roughItems(a), true).size, 0, lead.join('|'))
+  }
+})
+
+test('quick fillers cannot punch matching holes in two adjacent phrases', () => {
+  const t = timed(['那个', '人', '那个', '人', '来了。'])
+  const allowed = new Set(['那个'])
+  const guards = quickEditGuards(t)
+  for (const i of [0, 2]) assert.equal(selectedFiller(t, i, allowed, guards), false)
+  assert.deepEqual(roughItems(t, [], { fillers: [...allowed] }), [])
+  const rows = roughItems(t, [], { moreChinese: true, fillers: [...allowed] })
+  assert.equal(rows.length, 1)
+  assert.ok(rows[0].supplemental && rows[0].reviewFirst)
+})
