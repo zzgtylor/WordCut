@@ -409,3 +409,39 @@ test('an embedded project accepts a File handed off by the containing page', asy
   await saved(page)
   await expect(word(page, 0)).toContainText('公开介绍')
 })
+
+test('a running export guards navigation independently of an already saved draft', async ({ page }) => {
+  await open(page)
+  const leaving = () =>
+    page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))
+  expect(await leaving()).toBe(true)
+  let resume!: () => void
+  const blocked = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  await page.route('**/wav-*.js', async (route) => {
+    await blocked
+    await route.continue()
+  })
+  const downloads: string[] = []
+  page.on('download', (item) => downloads.push(item.suggestedFilename()))
+  try {
+    await button(page, 'Export').click()
+    await button(page, 'Export WAV').click()
+    await expect(dialog(page).getByRole('progressbar')).toBeVisible()
+    expect(await leaving()).toBe(false)
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })))
+    await expect(dialog(page).getByRole('progressbar')).toBeVisible()
+    await dialog(page).getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog(page)).toHaveCount(0)
+    expect(await leaving()).toBe(true)
+  } finally {
+    resume()
+  }
+  const wave = page.waitForEvent('download')
+  await button(page, 'Export').click()
+  await button(page, 'Export WAV').click()
+  expect((await wave).suggestedFilename()).toBe('before-edited.wav')
+  expect(downloads).toEqual(['before-edited.wav'])
+  expect(await leaving()).toBe(true)
+})

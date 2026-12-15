@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState, useMemo } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState, useMemo } from 'react'
 import {
   AudioLines,
   Music,
@@ -75,6 +75,24 @@ export function ExportDialog({
   )
   const ref = useRef<AbortController | null>(null)
   const busy = progress !== null
+  useLayoutEffect(() => {
+    if (!busy) return
+    const controller = ref.current
+    function confirmLeave(event: BeforeUnloadEvent) {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    function leave(event: PageTransitionEvent) {
+      if (!event.persisted) controller?.abort()
+    }
+    window.addEventListener('beforeunload', confirmLeave)
+    window.addEventListener('pagehide', leave)
+    return () => {
+      window.removeEventListener('beforeunload', confirmLeave)
+      window.removeEventListener('pagehide', leave)
+      controller?.abort()
+    }
+  }, [busy])
   const xml = kind === 'fcpxml' || kind === 'xml'
   const audio = kind === 'wav' || kind === 'mp3'
   const text = useMemo(() => transcript(tokens), [tokens])
@@ -542,7 +560,7 @@ export function ExportDialog({
         <p className="warning">{tr('请先完成原片校验。', 'Finish file verification first.')}</p>
       )}
       <ErrorNote error={error} />
-      {busy && <progress max={1} value={progress} />}
+      {busy && <progress max={1} value={Math.min(0.99, progress)} />}
       <div className="actions">
         {!busy && <FeedbackLink />}
         <button className="btn" onClick={cancel}>
@@ -551,7 +569,9 @@ export function ExportDialog({
         <button className="btn primary" disabled={disabled(kind) || !!unavailable} onClick={download}>
           <Download size={17} />
           {busy
-            ? Math.round(progress * 100) + '%'
+            ? progress >= 0.995
+              ? tr('正在写入…', 'Saving…')
+              : Math.floor(progress * 100) + '%'
             : kind === 'notes'
               ? tr('查看章节', 'Show notes')
               : tr('导出 ', 'Export ') + kind.toUpperCase()}

@@ -239,3 +239,36 @@ test('the final WAV section follows the actual mixer end across fractional cut p
   const tail = await encodeWav(src, cuts, undefined, undefined, undefined, { start: 203 })
   assert.deepEqual(await tail.slice(44).arrayBuffer(), await complete.slice(44 + 203 * 2).arrayBuffer())
 })
+
+for (const rejectCommit of [false, true]) {
+  test(
+    'WAV reports completion only after a ' +
+      (rejectCommit ? 'failed' : 'successful') +
+      ' write is resolved',
+    async () => {
+      const progress: number[] = []
+      let closed = false
+      const stream = new WritableStream<Uint8Array>({
+        async close() {
+          await new Promise((resolve) => setImmediate(resolve))
+          if (rejectCommit) throw new DOMException('storage full', 'QuotaExceededError')
+          closed = true
+        },
+      })
+      const result = encodeWav(
+        audio(new Float32Array(144000)),
+        [span(0, 144000)],
+        (n) => {
+          progress.push(n)
+          if (n === 1) assert.equal(closed, true)
+        },
+        undefined,
+        stream,
+      )
+      if (rejectCommit) await assert.rejects(result, { name: 'QuotaExceededError' })
+      else await result
+      assert.equal(progress.includes(1), !rejectCommit)
+      assert.equal(stream.locked, false)
+    },
+  )
+}
