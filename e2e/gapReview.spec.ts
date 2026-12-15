@@ -160,13 +160,11 @@ test('a paraphrased Chinese retake stays separate from the pause and needs indiv
   const files = dialog.locator('input[type=file]')
   await files.first().setInputFiles({ name: 'speech.wav', mimeType: 'audio/wav', buffer: silence(30) })
   await button(page, 'Project / JSON').click()
-  await files
-    .last()
-    .setInputFiles({
-      name: 'spoken.json',
-      mimeType: 'application/json',
-      buffer: await readFile('src/eval.json'),
-    })
+  await files.last().setInputFiles({
+    name: 'spoken.json',
+    mimeType: 'application/json',
+    buffer: await readFile('src/eval.json'),
+  })
   await button(page, 'Open project').click()
   await expect(dialog).toHaveCount(0)
   await button(page, 'Review 1 long gap').click()
@@ -189,4 +187,53 @@ test('a paraphrased Chinese retake stays separate from the pause and needs indiv
   await expect(page.locator('.words .token').filter({ hasText: '星期五' })).not.toHaveClass(/deleted/)
   await button(page, 'Undo').click()
   await expect(deleted).toHaveCount(0)
+})
+
+test('switching between identical Mandarin takes resets the checkbox, edits the chosen copy and undoes it', async ({
+  page,
+}) => {
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const dialog = page.getByRole('dialog')
+  const files = dialog.locator('input[type=file]')
+  await files.first().setInputFiles({ name: 'speech.wav', mimeType: 'audio/wav', buffer: silence(30) })
+  await button(page, 'Project / JSON').click()
+  await files
+    .last()
+    .setInputFiles({
+      name: 'spoken.json',
+      mimeType: 'application/json',
+      buffer: await readFile('src/eval.json'),
+    })
+  await button(page, 'Open project').click()
+  await expect(dialog).toHaveCount(0)
+  await button(page, 'AI Rough Cut').click()
+  await button(page, 'Check suggestions').click()
+  const choose = dialog.getByRole('combobox', { name: /Which take to cut/ })
+  await expect(choose).toHaveCount(1)
+  await expect(choose).toHaveValue('second')
+  const checks = dialog.getByRole('checkbox', { name: /Review retake at/ })
+  await checks.last().check()
+  await expect(button(page, 'Apply selected')).toBeEnabled()
+  await choose.selectOption('first')
+  await expect(choose).toHaveValue('first')
+  await expect(checks.last()).toHaveAccessibleName(/00:17\.9/)
+  await expect(checks.last()).not.toBeChecked()
+  await expect(button(page, 'Apply selected')).toBeDisabled()
+  await page.setViewportSize({ width: 360, height: 760 })
+  await choose.scrollIntoViewIfNeeded()
+  await expect(choose).toBeInViewport()
+  expect(
+    await page.locator('.rough-list').evaluate((e) => e.scrollWidth - e.clientWidth),
+  ).toBeLessThanOrEqual(1)
+  await button(page, 'Play here 00:17.9').click()
+  await checks.last().check()
+  await expect(button(page, 'After')).toHaveAttribute('aria-pressed', 'true')
+  await button(page, 'Apply selected').click()
+  await expect(page.locator('.words .token.deleted')).toHaveCount(1)
+  await expect(page.locator('.words .token[data-idx="29"]')).toHaveClass(/deleted/)
+  await expect(page.locator('.words .token[data-idx="30"]')).not.toHaveClass(/deleted/)
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await button(page, 'Undo').click()
+  await expect(page.locator('.words .token.deleted')).toHaveCount(0)
 })

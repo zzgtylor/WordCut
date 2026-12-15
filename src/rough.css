@@ -328,6 +328,12 @@ dialog.rough-dialog {
 .rough-pages {
   flex-wrap: wrap;
 }
+.rough-list-controls {
+  display: grid;
+  justify-items: end;
+  gap: 6px;
+}
+.rough-list-controls select,
 .rough-pages select {
   font: inherit;
   color: var(--ink);

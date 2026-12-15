@@ -15,7 +15,21 @@ import { reviewRetakes } from './reviewRetakes'
 export type RoughItem = Suggestion & {
   id: string
   kind: 'repeat' | 'filler' | 'gap'
+  /** Another complete take at its own timestamps. Requires a fresh selection. */
+  alternate?: { start: number; end: number }
 }
+export function otherTake(row: RoughItem): RoughItem | undefined {
+  if (!row.alternate || row.kind !== 'repeat' || !row.reviewFirst) return
+  const { start, end } = row.alternate
+  return {
+    ...row,
+    start,
+    end,
+    id: `repeat-${start}-${end}`,
+    alternate: { start: row.start, end: row.end },
+  }
+}
+
 type Options = { threshold: number; keep: number; fillers: readonly string[] }
 
 // Some recognizers return a Chinese clause in one timestamp, others split the
@@ -305,6 +319,7 @@ export function roughItems(
       ...(reviewFirst ? { reviewFirst } : {}),
     })
     claimed.fill(1, start, end + 1)
+    return items[items.length - 1]
   }
 
   // A broad discarded take accounts for any filler or shorter cue inside it.
@@ -319,11 +334,29 @@ export function roughItems(
     return !covered.subarray(Math.min(from, r.start), Math.max(to, r.end) + 1).some(Boolean)
   })
   const uncertain = new Uint8Array(tokens.length)
+  const alternatives = new Map<number, [number, number]>()
   for (const r of repeats) if (r.reviewFirst) uncertain.fill(1, r.start, r.end + 1)
   for (const r of review) {
     uncertain.fill(1, r.start, r.end + 1)
     // A filler rule or a second model proposal must not cut the retained copy.
-    if (r.preserve) uncertain.fill(1, r.preserve[0], r.preserve[1] + 1)
+    if (r.preserve) {
+      const [from, to] = r.preserve
+      uncertain.fill(1, from, to + 1)
+      // Never offer a swap if a word includes part of the next clause.
+      const text = tokens
+        .slice(r.start, r.end + 1)
+        .map((t) => t.text)
+        .join('')
+      if (
+        text ===
+          tokens
+            .slice(from, to + 1)
+            .map((t) => t.text)
+            .join('') &&
+        tokens[to].end - tokens[from].start <= 0.46 * text.length
+      )
+        alternatives.set(r.start, r.preserve)
+    }
   }
   const candidates = [
     ...suggestions.filter((s) => !s.local && !uncertain.subarray(s.start, s.end + 1).some(Boolean)),
@@ -365,7 +398,15 @@ export function roughItems(
       (!uncertain[start] && words.every((t) => fillerWords.includes(fillerKey(t))))
     )
       continue
-    add('repeat', start, end, reason, reviewFirst)
+    const row = add('repeat', start, end, reason, reviewFirst)
+    const alt = alternatives.get(start)
+    if (alt && reviewFirst) {
+      row.alternate = { start: alt[0], end: alt[1] }
+      row.reason = tr(
+        '两遍文字相同。请试听并选择要剪的一遍。',
+        'Same words twice. Listen and choose which take to cut.',
+      )
+    }
     remaining -= words.length
   }
 

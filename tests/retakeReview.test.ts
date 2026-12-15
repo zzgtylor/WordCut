@@ -1,7 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { tokenize, initial, edit } from '../src/edl'
-import { localRetakes, roughItems, roughAction, refreshSelection, selectRows } from '../src/rough'
+import {
+  otherTake,
+  localRetakes,
+  roughItems,
+  roughAction,
+  refreshSelection,
+  selectRows,
+} from '../src/rough'
 import { evalCases } from '../src/eval'
 import { plan } from '../src/sdk'
 const words = (parts: string[]) =>
@@ -479,4 +486,46 @@ test('a neighboring copy cannot reappear as a bulk filler or model deletion', ()
     assert.equal(selectRows(new Set(), rows, true).size, 0)
     assert.equal(edit(initial(tokens), roughAction(rows)).tokens[kept].deleted, false)
   }
+})
+
+test('switching the proposed copy requires fresh consent and never deletes a joined timestamp', () => {
+  for (const parts of [
+    ['我', '我', '想继续。'],
+    ['因为', '因', '为', '天气很好。'],
+    ['我觉得', '我觉得', '可以试一试。'],
+  ]) {
+    const tokens = timed(parts)
+    const [item] = roughItems(tokens)
+    const alternate = otherTake(item)
+    assert.ok(alternate)
+    assert.equal(alternate.reviewFirst, true)
+    assert.notEqual(item.id, alternate.id)
+    assert.deepEqual(otherTake(alternate), item)
+    const older = selectRows(new Set(), [item], true, true)
+    assert.equal(refreshSelection([item], older, [alternate]).size, 0)
+    const h = initial(tokens)
+    assert.equal(edit(h, roughAction([alternate], 0.3, { confirmedRepeats: [item.id] })), h)
+    const after = edit(h, roughAction([alternate], 0.3, { confirmedRepeats: [alternate.id] }))
+    assert.ok(after.tokens.slice(alternate.start, alternate.end + 1).every((t) => t.deleted))
+    assert.ok(after.tokens.slice(item.start, item.end + 1).every((t) => !t.deleted))
+    assert.equal(after.tokens.at(-1)!.deleted, false)
+    assert.deepEqual(edit(after, { type: 'undo' }).tokens, tokens)
+  }
+  for (const p of [
+    ['我', '我觉得你说得有道理。'],
+    ['因为', '因为今天下雨。'],
+    ['我们', '我们需要保留这句。'],
+    ['昨天，', '等一下，让我重说一遍。', '今天。'],
+  ]) {
+    const [row] = roughItems(timed(p))
+    assert.ok(row.reviewFirst)
+    assert.equal(otherTake(row), undefined)
+  }
+  const same = timed(['因为', '因为', '我想去。'])
+  same[1].end += 0.8
+  same[2].start += 0.8
+  same[2].end += 0.8
+  const [long] = roughItems(same)
+  assert.ok(long.reviewFirst)
+  assert.equal(otherTake(long), undefined)
 })
