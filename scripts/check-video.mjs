@@ -10,44 +10,7 @@ import { initialize, render } from '../tools/media.ts'
 import { plan, exportEdit } from '../src/sdk.ts'
 
 import { step, words, makeSource, readFrames, measure } from './video-clock.mjs'
-async function studio(browser, path, output) {
-  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1366, height: 768 } })
-  try {
-    const button = (name) => page.getByRole('button', { name, exact: true })
-    page.setDefaultTimeout(120000)
-    await page.goto('http://127.0.0.1:4298/WordCut/')
-    await button('Import').click()
-    await button('Project / JSON').click()
-    const files = page.locator('.import-dialog input[type=file]')
-    await files.first().setInputFiles(path)
-    await files.last().setInputFiles({
-      name: 'marks.json',
-      mimeType: 'application/json',
-      buffer: Buffer.from(JSON.stringify(words)),
-    })
-    await button('Open project').click()
-    for (const index of [1, 3]) {
-      await button(words[index].text).click()
-      await page.keyboard.press('Backspace')
-      await page.locator('.token.deleted').filter({ hasText: words[index].text }).waitFor()
-    }
-    await button('Export').click()
-    const download = Promise.race([
-      page.waitForEvent('download'),
-      page
-        .getByRole('dialog')
-        .getByRole('alert')
-        .innerText()
-        .then((t) => {
-          throw Error(t)
-        }),
-    ])
-    await button('Export MP4').click()
-    await (await download).saveAs(output)
-  } finally {
-    await page.close()
-  }
-}
+import { studio } from './render-studio.mjs'
 
 function exchange(job, path, expected) {
   const opts = { fps: 29.97, paths: [path] }
@@ -115,7 +78,7 @@ try {
         }
         for (const kind of ['studio', 'cli']) {
           const output = join(dir, mode + '-' + kind + '.mp4')
-          if (kind === 'studio') await studio(browser, path, output)
+          if (kind === 'studio') await studio(browser, path, output, words)
           else await render(job, [path], output)
           measure(output, expected, kind, mode)
         }
