@@ -47,13 +47,24 @@ export async function encodeWav(
   onProgress?: (fraction: number) => void,
   signal?: AbortSignal,
   stream?: WritableStream<Uint8Array>,
+  part?: { start: number; end?: number },
 ): Promise<Blob> {
   return writeAudio(source, ranges, 'audio/wav', onProgress, signal, stream, async (mix, write, report) => {
     const channels = mix.numberOfChannels
-    await write(new Uint8Array(header(channels, mix.sampleRate, mix.length)))
+    const from = part?.start ?? 0
+    const to = part?.end ?? mix.length
+    if (
+      !Number.isSafeInteger(from) ||
+      !Number.isSafeInteger(to) ||
+      from < 0 ||
+      to > mix.length ||
+      to <= from
+    )
+      throw new RangeError(tr('导出分段超出范围。', 'Invalid WAV section.'))
+    await write(new Uint8Array(header(channels, mix.sampleRate, to - from)))
     const block = Math.max(1, Math.floor(131072 / channels))
-    for (let start = 0; start < mix.length; start += block) {
-      const end = Math.min(mix.length, start + block)
+    for (let start = from; start < to; start += block) {
+      const end = Math.min(to, start + block)
       const data = await mix.read(start, end, signal)
       const pcm = new DataView(new ArrayBuffer((end - start) * channels * 2))
       let byte = 0
@@ -64,7 +75,7 @@ export async function encodeWav(
         }
       }
       await write(new Uint8Array(pcm.buffer))
-      await report(end / mix.length)
+      await report((end - from) / (to - from))
     }
   })
 }

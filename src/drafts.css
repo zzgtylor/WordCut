@@ -89,7 +89,7 @@
   padding-top: 14px;
 }
 .guard-actions,
-.warning-bar:is(.save-failed, .save-slow) {
+.warning-bar:is(.save-failed, .save-slow, .save-compact) {
   flex-wrap: wrap;
 }
 .guard-actions .btn.discard {
@@ -100,10 +100,22 @@
   padding-block: 6px;
   font-size: 0.84rem;
 }
-.warning-bar:is(.save-failed, .save-slow) {
+.warning-bar:is(.save-failed, .save-slow, .save-compact) {
   font-size: 0.83rem;
   line-height: 1.45;
 }
-.warning-bar:is(.save-failed, .save-slow) button {
+.warning-bar:is(.save-failed, .save-slow, .save-compact) button {
   white-space: nowrap;
+}
+
+.draft-relink {
+  color: var(--purple);
+  font-size: 0.82rem;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.draft-relink span {
+  display: block;
+  color: var(--muted);
 }

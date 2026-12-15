@@ -15,5 +15,5 @@ export default defineConfig({
       },
     },
   },
-  build: { target: 'es2022', rollupOptions: { input: ['index.html', 'listening.html'] } },
+  build: { target: 'es2022', rollupOptions: { input: ['index.html', 'listening.html', 'feedback.html'] } },
 })

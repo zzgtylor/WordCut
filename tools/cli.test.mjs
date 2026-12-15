@@ -191,3 +191,96 @@ test('a cut at a missing VFR frame keeps later flashes and tones within one fram
   run(['render', '-', '--media', file, '--out', output], job)
   measure(output, plan(job), 'cli', 'vfr')
 })
+
+test('HDR phone transfers become tagged SDR and exclude source metadata and chapters', async (t) => {
+  const path = await temporary(t)
+  const script = path('portrait.json')
+  await writeFile(
+    script,
+    JSON.stringify([
+      { text: 'First.', start: 0, end: 0.6, speaker: 'A' },
+      { text: 'Middle.', start: 0.6, end: 1.2, speaker: 'A' },
+      { text: 'Last.', start: 1.2, end: 2, speaker: 'A' },
+    ]),
+  )
+  const chapters = path('chapters.txt')
+  await writeFile(
+    chapters,
+    ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1200\ntitle=Private chapter\n',
+  )
+  for (const transfer of ['arib-std-b67', 'smpte2084']) {
+    const source = path(transfer + '.mov'),
+      target = path(transfer + '-sdr.mp4')
+    const input = spawnSync(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-nostdin',
+        '-f',
+        'lavfi',
+        '-i',
+        `testsrc2=size=96x160:rate=24:duration=2,setparams=color_trc=${transfer}:color_primaries=bt2020:colorspace=bt2020nc`,
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=380:duration=2',
+        '-f',
+        'ffmetadata',
+        '-i',
+        chapters,
+        '-map_chapters',
+        '2',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:v',
+        'libx264',
+        '-threads',
+        '1',
+        '-color_trc',
+        transfer,
+        '-color_primaries',
+        'bt2020',
+        '-colorspace',
+        'bt2020nc',
+        '-metadata',
+        'title=Private title',
+        '-metadata',
+        'comment=Private comment',
+        '-c:a',
+        'aac',
+        source,
+      ],
+      { encoding: 'utf8' },
+    )
+    assert.equal(input.status, 0, input.stderr)
+    const probe = spawnSync(
+      'ffprobe',
+      ['-v', 'error', '-show_streams', '-show_chapters', '-of', 'json', source],
+      { encoding: 'utf8' },
+    )
+    assert.equal(probe.status, 0, probe.stderr)
+    const original = JSON.parse(probe.stdout)
+    assert.equal(original.streams.find((s) => s.codec_type === 'video').color_transfer, transfer)
+    assert.equal(original.chapters.length, 1)
+    const job = JSON.parse(run(['init', script, '--media', source]))
+    job.edits = [{ op: 'cut', indices: [1] }]
+    run(['render', '-', '--media', source, '--out', target], job)
+    const info = spawnSync(
+      'ffprobe',
+      ['-v', 'error', '-show_streams', '-show_format', '-show_chapters', '-of', 'json', target],
+      { encoding: 'utf8' },
+    )
+    assert.equal(info.status, 0, info.stderr)
+    const file = JSON.parse(info.stdout),
+      v = file.streams.find((s) => s.codec_type === 'video')
+    assert.deepEqual(
+      [v.width, v.height, v.color_space, v.color_transfer, v.color_primaries],
+      [96, 160, 'bt709', 'bt709', 'bt709'],
+    )
+    assert.equal(v.pix_fmt, 'yuv420p')
+    assert.ok(Math.abs(Number(file.format.duration) - plan(job).duration) < 1 / 24)
+    assert.doesNotMatch(info.stdout, /Private (title|comment|chapter)/)
+    assert.equal(file.chapters.length, 0)
+  }
+})

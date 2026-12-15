@@ -1,0 +1,90 @@
+import { version } from '../package.json'
+import type { Language } from './i18n'
+
+type Labels = Record<string, readonly [string, string]>
+export const devices: Labels = {
+  macSafari: ['Safari on Mac', 'Mac 上的 Safari'],
+  iosSafari: ['Safari on iPhone', 'iPhone 上的 Safari'],
+  ipadSafari: ['Safari on iPad', 'iPad 上的 Safari'],
+  android: ['Chrome on Android', '安卓手机上的 Chrome'],
+  chrome: ['Desktop Chrome or Edge', '桌面 Chrome 或 Edge'],
+  firefox: ['Firefox', 'Firefox'],
+  cli: ['Command line', '命令行'],
+  other: ['Other or prefer not to say', '其他或不便透露'],
+}
+export const lengths: Labels = {
+  short: ['Under 10 min', '不到 10 分钟'],
+  medium: ['10 min to 1 h', '10 分钟至 1 小时'],
+  long: ['1–3 h', '1 至 3 小时'],
+  longer: ['Over 3 h', '超过 3 小时'],
+}
+export const tasks: Labels = {
+  edit: ['Cut and undo', '删词再撤销'],
+  retakes: ['Chinese retakes', '中文重录检测'],
+  recording: ['Long recording', '长录音'],
+  phone: ['Phone video', '手机视频'],
+  draft: ['Reopen a draft', '重开草稿'],
+}
+const unsure = ['Not sure', '无法判断'] as const
+export const outcomes: Record<string, Labels> = {
+  edit: {
+    ok: ['Cut and undo worked', '剪辑与撤销正常'],
+    missing: ['Lost part of a word', '剪掉了部分发音'],
+    click: ['Heard a click or jump', '听到爆音或跳变'],
+    undo: ['Undo did not restore the audio', '撤销后原声没有恢复'],
+    unsure,
+  },
+  retakes: {
+    ok: ['Found the intended retake', '找到了需要处理的重录'],
+    missed: ['Missed a retake', '漏掉了重录'],
+    intentional: ['Flagged intentional repetition', '把刻意重复当作重录'],
+    wrong: ['Suggested the wrong range', '建议的剪辑范围不准'],
+    unsure,
+  },
+  recording: {
+    ok: ['Edit and export worked', '剪辑和导出正常'],
+    open: ['Could not import', '无法导入'],
+    playback: ['Playback stalled', '播放卡住'],
+    save: ['Saving stalled or failed', '保存卡住或失败'],
+    missing: ['Export incomplete or failed', '导出不完整或失败'],
+    unsure,
+  },
+  phone: {
+    ok: ['Upright and in sync', '画面方向正确，声音同步'],
+    open: ['Could not import', '无法导入'],
+    rotated: ['Wrong orientation', '画面方向错误'],
+    sync: ['Sound out of sync', '音画不同步'],
+    color: ['Colors looked wrong', '色彩异常'],
+    export: ['Could not export MP4', '无法导出 MP4'],
+    unsure,
+  },
+  draft: {
+    ok: ['Reopened with edits', '重新打开后剪辑还在'],
+    relinked: ['Reopened after relinking', '重连原片后恢复'],
+    save: ['Saving stalled or failed', '保存卡住或失败'],
+    lost: ['Edits missing on reopen', '重新打开后缺少剪辑'],
+    mismatch: ['Could not relink the original', '无法重连原片'],
+    unsure,
+  },
+}
+
+export function label(choices: Labels, key: string, lang: Language) {
+  return Object.hasOwn(choices, key) ? choices[key][lang === 'zh' ? 1 : 0] : ''
+}
+
+// Build from allowed choices only. No filenames, error strings, query
+// parameters, browser fingerprints or project data enter the note.
+export function feedbackNote(
+  input: { device: string; task: string; result: string; length: string },
+  lang: Language,
+) {
+  const device = label(devices, input.device, lang)
+  const task = label(tasks, input.task, lang)
+  const length = label(lengths, input.length, lang)
+  if (!device || !task || (input.length && !length)) return ''
+  const result = label(outcomes[input.task], input.result, lang)
+  if (!result) return ''
+  return ['WordCut ' + version, [device, length].filter(Boolean).join(' · '), task + ' · ' + result].join(
+    '\n',
+  )
+}

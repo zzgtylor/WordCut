@@ -3,7 +3,13 @@ import { editedAt, fmt, needsGapReview, needsSpace, type Plan, type Token } from
 import { geminiError } from './gemini'
 import { language, tr } from './i18n'
 
-export type Suggestion = { start: number; end: number; reason: string; local?: boolean }
+export type Suggestion = {
+  start: number
+  end: number
+  reason: string
+  local?: boolean
+  reviewFirst?: boolean
+}
 export const TEXT_MODEL = 'gemini-3.5-flash-lite'
 type Task = 'suggestions' | 'chapters' | 'highlights'
 type Row = [index: number, text: string]

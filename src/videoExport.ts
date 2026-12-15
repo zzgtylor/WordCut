@@ -21,6 +21,7 @@ import {
 import { paintCaption, activeCues, type BurnIn } from './captionStyle'
 import { sourceFrames } from './exports'
 import { movieDurationPatches } from './movieTiming'
+import { readOptions } from './source'
 import { createMixer } from './mix'
 import { hasPicture } from './videoSync'
 import { tr } from './i18n'
@@ -152,7 +153,7 @@ export async function encodeMp4(
         currentFile = source.file
         input = new Input({
           formats: [MP4, QTFF, WEBM, MATROSKA],
-          source: new BlobSource(source.file, { maxCacheSize: 8 * 1024 ** 2 }),
+          source: new BlobSource(source.file, readOptions(8 * 1024 ** 2)),
         })
       }
       const v = await input.getPrimaryVideoTrack()
@@ -172,7 +173,10 @@ export async function encodeMp4(
     const clock = sourceFrames(track, plan, settings)
     // Keep the direct frame path for ordinary exports. For a styled or
     // multi-file render the common canvas handles rotation and letterboxing.
-    const canvas = burn || track.sequence ? document.createElement('canvas') : undefined
+    // A 10-bit phone frame must not be passed through unchanged to an
+    // 8-bit H.264 encoder. Draw through the browser's standard SDR canvas.
+    const hdr = video && (await video.hasHighDynamicRange().catch(() => false))
+    const canvas = burn || track.sequence || hdr ? document.createElement('canvas') : undefined
     if (canvas) {
       canvas.width = width
       canvas.height = height

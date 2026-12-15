@@ -16,7 +16,7 @@ node build/wordcut/cli.js plan examples/two-takes.json
 node build/wordcut/cli.js export examples/two-takes.json --format srt
 ```
 
-For a standalone installation download the npm tarball from the release, then run `npm install ./zzgtylor-wordcut-0.5.0.tgz`. In a source checkout you can create the same tarball with `npm pack ./build/wordcut`. The package is distributed through GitHub Releases. Run the local binary as `./node_modules/.bin/wordcut` or use the SDK in [this example](../examples/plan.mjs). No editor, model, key or browser is required.
+For a standalone installation download the npm tarball from the release, then run `npm install ./zzgtylor-wordcut-0.5.1.tgz`. In a source checkout you can create the same tarball with `npm pack ./build/wordcut`. The package is distributed through GitHub Releases. Run the local binary as `./node_modules/.bin/wordcut` or use the SDK in [this example](../examples/plan.mjs). No editor, model, key or browser is required.
 
 ## JavaScript and TypeScript
 
@@ -32,6 +32,8 @@ console.log(restored.duration) // 4
 ```
 
 `plan(job)` validates and returns an inspectable snapshot. `exportEdit(job, format, options?)` returns a string. Formats include `txt`, `srt`, `vtt`, `fcpxml`, `xml` (FCP 7 exchange), `edl` (Studio backup) and `plan`. For XML, pass `{fps: 25, paths: ['/absolute/path/to/interview.mov']}` or omit paths and relink later. Supply the real audio channel count and sample rate for XML. Without audio metadata the defaults are stereo at 48 kHz.
+
+Inspect `plan(job).suggestions` before generating edits. Each suggestion uses inclusive, zero-based indices in the plan's token array. If `reviewFirst` is true, keep the item out of bulk actions and ask the editor to audition it. A retake can contain a date or negation missing from the next take. Some review-only repeats have an `alternate` with inclusive `start` and `end` indices for the other identical copy. Offer a choice of one interval, clear the prior confirmation on a change and never apply both. See the [bilingual evaluation](./evaluate-retakes.md) for examples.
 
 Advanced integrations can use the same low-level functions as Studio, including `tokenize`, `edit`, `buildPlan`, `editedAt`, `sourceAt`, `roughItems`, `splitPlan` and `parseCaptions`. The low-level `cues(tokens, plan)` helper uses integer milliseconds internally. High-level `plan(job).cues` uses seconds like the rest of the public plan.
 
@@ -86,9 +88,11 @@ node build/wordcut/cli.js init interview.wordcut.json --media public/demo-en.mp3
 
 Use `-` for a job on stdin. Use `--media` once per original for rendering or relinking a project. File names in the job never select a local input. Media are matched by SHA-256. Outputs must use new paths. `render` supports WAV, MP3, M4A and MP4 with H.264/AAC. It uses 48 kHz stereo, short fades and, for video, a constant output frame rate. The first video sets the output size. Use `--fps` to specify the output rate. Larger plans use temporary media batches in the destination directory. Allow extra disk space. The CLI uses the same clip decisions as Studio, with FFmpeg as its own encoder. It requires an audio stream and does not transcribe files.
 
+For HLG and PQ recordings the CLI needs FFmpeg with both `zscale` and `tonemap`. Check `ffmpeg -hide_banner -filters` before a long export. Rendered MP4 is 8-bit SDR. To keep the HDR originals for grading, export XML and reconnect the files in your editor. [Reproduce the phone checks](./benchmarks.md#phone-recordings).
+
 ## Python
 
-Download `wordcut_studio-0.5.0-py3-none-any.whl` and use `python3 -m pip install ./wordcut_studio-0.5.0-py3-none-any.whl`. Python 3.9+ and Node.js 22.12+ are required. The wheel includes the engine and its validation library. Calls run in a local Node subprocess. See [build instructions](../python/README.md).
+Download `wordcut_studio-0.5.1-py3-none-any.whl` and use `python3 -m pip install ./wordcut_studio-0.5.1-py3-none-any.whl`. Python 3.9+ and Node.js 22.12+ are required. The wheel includes the engine and its validation library. Calls run in a local Node subprocess. See [build instructions](../python/README.md).
 
 ```python
 import wordcut

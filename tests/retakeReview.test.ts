@@ -1,0 +1,567 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { tokenize, initial, edit } from '../src/edl'
+import {
+  otherTake,
+  localRetakes,
+  roughItems,
+  roughAction,
+  refreshSelection,
+  selectRows,
+} from '../src/rough'
+import { evalCases } from '../src/eval'
+import { plan } from '../src/sdk'
+const words = (parts: string[]) =>
+  parts.map((text, i) => ({ text, start: i * 0.4, end: i * 0.4 + 0.26, speaker: 'A' }))
+const timed = (parts: string[]) => tokenize(words(parts), parts.length * 0.4)
+const spans = (parts: string[]) => localRetakes(timed(parts)).map((r) => [r.start, r.end, !!r.reviewFirst])
+test('a paraphrase offers just a self-repair cue, preserving the earlier facts, across token boundaries', () => {
+  for (const cue of [
+    ['等一下，', '让我', '重说', '一次。'],
+    ['等等，讓我重新說一遍。'],
+    ['不对，', '我', '重', '来', '一', '遍。'],
+    ['抱歉，', '我重新录一次。'],
+  ]) {
+    const parts = ['上周三，', ...cue, '换个角度看。']
+    assert.deepEqual(spans(parts), [[1, cue.length, true]])
+    assert.equal(
+      plan({
+        version: 1,
+        locale: 'zh',
+        sources: [{ name: 'a.wav', words: words(parts), duration: parts.length * 0.4 }],
+      }).suggestions[0].reviewFirst,
+      true,
+    )
+  }
+})
+test('a short isolated repeated subject at a sentence boundary is review-only', () => {
+  for (const p of [
+    ['我', '我', '去过。'],
+    ['你', '你', '先走。'],
+    ['结束。', '我', '我', '明白。'],
+    ['I', 'I', 'think so.'],
+  ]) {
+    assert.deepEqual(spans(p), [[p.length - 2, p.length - 2, true]])
+  }
+})
+test('emphasis, quotation, negation, lost context and mixed-timestamp facts are never proposed', () => {
+  for (const p of [
+    ['下午两点，', '我再说一遍。', '今天不上课。'],
+    ['我说的是', '“等等，', '让我重新说一遍。”', '她走了。'],
+    ['场景一。', '等一下，让我重新说一遍？', '好。'],
+    ['他们说，', '等等，让我重新说一遍。', '继续。'],
+    ['我没有', '等等，让我重新说一遍。', '走。'],
+    ['星期二，等等，让我重新说一遍。', '明早来。'],
+    ['上周，', '等等，让我重新说一遍。'],
+    ['先来。', '等等，让我重说一次，星期三。', '然后呢。'],
+    ['我', '我'],
+    ['我！', '我', '走。'],
+    ['我', '我', '我', '走。'],
+    ['我', '我，', '不行。'],
+    ['不', '不', '不行。'],
+    ['真的', '真的', '好吃。'],
+    ['你', '你', '你呢？'],
+    ['她说', '我', '我', '去过。'],
+    ['他', '他', '！'],
+    ['我', '我', '？'],
+    ['我', '我', '！'],
+    ['“我', '我', '走。”'],
+  ])
+    assert.deepEqual(spans(p), [], p.join('|'))
+  for (const p of [
+    ['我', '我', '觉得。'],
+    ['那时，', '等等，', '让我重新说一遍。', '天亮了。'],
+  ]) {
+    for (const patch of [
+      { deleted: true },
+      { speaker: 'B' },
+      { protected: true },
+      { breakBefore: true },
+      { mediaOnly: true },
+      { keep: 0.1 },
+    ]) {
+      const t = timed(p)
+      Object.assign(t[1], patch)
+      assert.deepEqual(localRetakes(t), [])
+    }
+    const t = timed(p)
+    t[1].start += 1
+    t[1].end += 1
+    assert.deepEqual(localRetakes(t), [])
+  }
+})
+test('bulk actions and wider model proposals cannot silently remove facts or both copies', () => {
+  const tokens = evalCases.zh.tokens
+  const rows = roughItems(
+    tokens,
+    [
+      { start: 6, end: 17, reason: 'too broad' },
+      { start: 29, end: 30, reason: 'both' },
+    ],
+    { threshold: Infinity, fillers: [] },
+  )
+  assert.deepEqual(
+    rows.map((r) => [r.start, r.end, r.reviewFirst]),
+    [
+      [13, 17, true],
+      [30, 30, true],
+    ],
+  )
+  const before = initial(tokens)
+  assert.equal(selectRows(new Set(), rows, true).size, 0)
+  assert.equal(refreshSelection([], new Set(), rows).size, 0)
+  assert.equal(edit(before, roughAction(rows)), before)
+  const one = selectRows(new Set(), [rows[0]], true, true)
+  const partial = edit(before, roughAction(rows, 0.3, { confirmedRepeats: [...one] }))
+  assert.deepEqual(
+    partial.tokens.flatMap((t, i) => (t.deleted ? [i] : [])),
+    [13, 14, 15, 16, 17],
+  )
+  assert.deepEqual(edit(partial, { type: 'undo' }).tokens, before.tokens)
+})
+
+test('spoken correction cues survive alternate Chinese segmentation and brief pauses', () => {
+  for (const cue of [
+    ['我说错了，我重来一遍。'],
+    ['我', '說錯了，', '讓我', '重新說一下。'],
+    ['我刚才说错了。', '重录一次。'],
+    ['抱歉，', '我', '重新讲一遍。'],
+    ['不对，重来。'],
+    ['等一下，', '让我', '重说一遍。'],
+  ]) {
+    const parts = ['车票是周二，', ...cue, '明早出发。']
+    assert.deepEqual(spans(parts), [[1, cue.length, true]], cue.join('|'))
+  }
+  const raw = words(['车票是周二，', '我说错了，', '重来一遍。', '明早出发。'])
+  for (const [i, w] of raw.entries()) {
+    w.start = i * 0.77
+    w.end = w.start + 0.26
+  }
+  const ts = tokenize(raw, 2.61)
+  assert.equal(ts.length, 7)
+  const found = localRetakes(ts)
+  assert.deepEqual(
+    found.map((r) => [r.start, r.end, r.reviewFirst]),
+    [[2, 4, true]],
+  )
+  for (const idx of [1, 3, 5]) {
+    for (const attrs of [
+      { reviewBefore: true },
+      { audible: true },
+      { deleted: true },
+      { keep: 0.25 },
+      { breakBefore: true },
+      { protected: true },
+      { mediaOnly: true },
+      { speaker: 'B' },
+    ]) {
+      const unsafe = ts.map((t, i) => (i === idx ? { ...t, ...attrs } : t))
+      assert.deepEqual(localRetakes(unsafe), [], JSON.stringify({ idx, attrs }))
+    }
+  }
+  const late = ts.map((t, i) => (i > 4 ? { ...t, start: t.start + 1, end: t.end + 1 } : t))
+  assert.deepEqual(localRetakes(late), [])
+})
+
+test('a restarted subject can share its timestamp with a verb, keeping the complete word intact', () => {
+  for (const t of [
+    ['我', '我觉得今天可以。'],
+    ['我，', '我想先试试。'],
+    ['结束。', '他', '他准备好了。'],
+    ['我', '我認為這樣可以。'],
+  ]) {
+    assert.deepEqual(spans(t), [[t.length - 2, t.length - 2, true]])
+    const rows = roughItems(timed(t))
+    assert.equal(selectRows(new Set(), rows, true).size, 0)
+  }
+  for (const t of [
+    ['我我觉得可以。'],
+    ['我', '我们出发。'],
+    ['我', '我不想去。'],
+    ['我', '我想？'],
+    ['她说，', '我', '我觉得可以。'],
+    ['她', '她们先走。'],
+    ['我！', '我想喝茶。'],
+    ['他问，', '我说错了，我重来一遍？', '听众点头。'],
+    ['他没有', '我说错了，重来一遍。', '行了。'],
+    ['我', '我想', '我想要。'],
+    ['不对，', '重来一次。', '我觉得可以。'],
+  ])
+    assert.deepEqual(spans(t), [], t.join('|'))
+})
+
+test('a split preceding quotation or negation cannot expose the tail of a blocked cue', () => {
+  for (const left of [['她', '说，'], ['比如'], ['他', '没', '有'], ['请', '不', '要'], ['对方说，']]) {
+    for (const cue of [
+      ['我', '说错了，', '我重来一次。'],
+      ['等一下，', '让我重说一遍。'],
+    ]) {
+      assert.deepEqual(spans([...left, ...cue, '明早再来。']), [], left.join('|') + cue.join('|'))
+    }
+  }
+})
+
+test('matching openings with different facts remain opt-in even after a broader proposal', () => {
+  for (const input of [
+    ['我们明天去北京，', '等等，我重说一遍。', '我们明天去。'],
+    ['请大家明天', '不要来。', '等等，我重说一遍。', '请大家明天', '准时来。'],
+    ['活動定在週五，', '我重新說一次。', '活動定在週六。'],
+  ]) {
+    const tokens = timed(input)
+    const original = initial(tokens)
+    const items = roughItems(tokens, [{ start: 0, end: input.length - 2, reason: 'broad' }])
+    assert.equal(items.length, 1)
+    assert.equal(items[0].reviewFirst, true)
+    assert.equal(items[0].end, input.length === 5 ? 2 : 1)
+    assert.equal(selectRows(new Set(), items, true).size, 0)
+    assert.equal(edit(original, roughAction(items)), original)
+    const accepted = edit(original, roughAction(items, 0.3, { confirmedRepeats: [items[0].id] }))
+    assert.ok(accepted.tokens[0].deleted)
+    assert.ok(!accepted.tokens.at(-1)!.deleted)
+    assert.deepEqual(edit(accepted, { type: 'undo' }).tokens, tokens)
+  }
+  assert.deepEqual(spans(['火车是周一，', '等等，', '我重说。', '改成周二。']), [[1, 2, true]])
+  assert.deepEqual(spans(['火车是周一，', '等等，', '我重说', '一遍。', '改成周二。']), [[1, 3, true]])
+})
+
+test('unlabelled audio between two similar clauses blocks automatic retake matching', () => {
+  const tokens = tokenize(
+    [
+      { text: '再见朋友们，', speaker: 'A', start: 0, end: 1 },
+      { text: '再见朋友们。', speaker: 'A', start: 1.56, end: 2.55 },
+    ],
+    2.55,
+  )
+  assert.equal(localRetakes(tokens).length, 1)
+  for (const flag of [{ audible: true }, { reviewBefore: true }])
+    assert.deepEqual(localRetakes([tokens[0], { ...tokens[1], ...flag }, tokens[2]]), [])
+})
+
+// The same cue can arrive as a whole caption, two chunks, or one timing
+// per character. Score the entire cue and never let it absorb the date.
+test('spoken Mandarin restarts preserve surrounding facts across three timing granularities', () => {
+  const misses: string[] = []
+  for (const [lead, restart] of [
+    ['哎不对，', '我重说一遍。'],
+    ['哦，不对，', '我再重新说一遍。'],
+    ['嗯，刚才那句说错了，', '我从头说一遍。'],
+    ['等一下啊，', '我重讲一次。'],
+    ['不好意思，', '让我重新录一下。'],
+    ['等会儿，', '重新录一遍。'],
+    ['不对不对，', '重新来过。'],
+    ['不對，', '讓我再重說一遍。'],
+    ['刚刚说错了，', '重来。'],
+    ['不对。', '我重说一遍。'],
+    ['等等。', '让我重说一次。'],
+    ['我说错了。', '再来一次。'],
+  ]) {
+    const whole = lead + restart
+    const characters = whole.match(/[^。，][。，]?/gu)!
+    for (const cue of [[whole], [lead, restart], characters]) {
+      const tokens = timed(['周二在北京，', ...cue, '下午就动身。'])
+      const items = roughItems(tokens, [], { threshold: Infinity, fillers: [] })
+      const [only] = items
+      if (items.length !== 1 || !only.reviewFirst || only.start !== 1 || only.end !== cue.length) {
+        misses.push(cue.join('|'))
+        continue
+      }
+      const before = initial(tokens)
+      assert.equal(edit(before, roughAction(items)), before)
+      const after = edit(before, roughAction(items, 0.3, { confirmedRepeats: [only.id] }))
+      assert.deepEqual(
+        after.tokens.filter((t) => !t.deleted).map((t) => t.text),
+        ['周二在北京，', '下午就动身。'],
+      )
+      assert.deepEqual(edit(after, { type: 'undo' }).tokens, tokens)
+    }
+  }
+  assert.deepEqual(misses, [])
+})
+
+test('a sentence break or filler cannot detach a quoted, negated or unrelated restart', () => {
+  for (const parts of [
+    ['她说，', '哎，', '不对，', '我重说一遍。', '接着走。'],
+    ['他', '说，', '嗯，', '刚才那句', '说错了，', '重来一遍。', '继续。'],
+    ['请不要', '哎不对，', '我重说一遍。', '继续。'],
+    ['他没有', '刚刚', '说错了，', '重来。', '继续。'],
+    ['他说，', '不好意思，', '让我重新录一下。', '继续。'],
+    ['你先去，', '不对。', '别走。', '我重说一遍。', '听好。'],
+    ['下一步，', '等一下，', '我再来一次。', '先歇一会。'],
+    ['下一步，', '不好意思，', '我们重新录一下。', '先歇一会。'],
+    ['走吧。', '等一下啊，', '我重讲一次？', '好。'],
+    ['周二，不好意思，', '让我重新录一下。', '出发。'],
+    ['周二，', '不对，', '让我重新录一次，周五出发。', '结束。'],
+    ['周二，', '我说错了。', '再来一次。'],
+  ])
+    assert.deepEqual(spans(parts), [], parts.join('|'))
+})
+
+test('an unfinished opening can repeat inside a longer timestamp only as a listen-first suggestion', () => {
+  for (const parts of [
+    ['今天我们一起来看……', '今天我们一起来看一个例子。'],
+    ['这次我们', '来聊聊——', '这次我们来聊聊音乐。'],
+    ['今天我们一起来看…', '今天', '我们', '一起来看', '一个例子。'],
+  ]) {
+    const found = localRetakes(timed(parts))
+    assert.deepEqual(
+      found.map((r) => [r.start, r.end, r.reviewFirst]),
+      [[0, parts.length === 3 ? 1 : 0, true]],
+    )
+  }
+  for (const parts of [
+    ['今天我们一起来看，', '今天我们一起来看一个例子。'],
+    ['今天我们一起来看。', '今天我们一起来看一个例子。'],
+    ['我们不要出门……', '我们不要出门了。'],
+    ['大家一定注意……', '大家一定注意安全！'],
+    ['她说“今天我们一起来看……', '今天我们一起来看一个例子。”'],
+    ['明天我们去北京……', '明天我们去上海。'],
+  ])
+    assert.deepEqual(spans(parts), [], parts.join('|'))
+})
+
+test('numbers and Latin text in a Mandarin restart never bypass listen-first review', () => {
+  for (const text of ['明天早上8点', '明天早上八点', '今天我们讲AI', '今天我们讲人工智能']) {
+    for (const rest of [[text, '还有新内容。'], [text + '还有新内容。']]) {
+      const tokens = timed([text + '……', ...rest])
+      const rows = roughItems(tokens)
+      assert.deepEqual(
+        rows.map((r) => [r.start, r.end, r.reviewFirst]),
+        [[0, 0, true]],
+        text,
+      )
+      assert.equal(selectRows(new Set(), rows, true).size, 0)
+      const before = initial(tokens)
+      assert.equal(edit(before, roughAction(rows)), before)
+      const after = edit(before, roughAction(rows, 0.3, { confirmedRepeats: [rows[0].id] }))
+      assert.deepEqual(
+        after.tokens.filter((t) => !t.deleted).map((t) => t.text),
+        rest,
+      )
+      assert.deepEqual(edit(after, { type: 'undo' }).tokens, before.tokens)
+    }
+  }
+})
+
+test('Mandarin interruption marks stay out of bulk edits across writing systems', () => {
+  const prefix = '明天早上8點'
+  for (const mark of ['……', '⋯⋯', '⋯', '。。。', '...', '．．．', '——']) {
+    for (const second of [prefix + '。', prefix + '一起出發。']) {
+      const tokens = timed([prefix + mark, second])
+      const rows = roughItems(tokens)
+      assert.deepEqual(
+        rows.map((r) => [r.start, r.end, r.reviewFirst]),
+        [[0, 0, true]],
+        mark + second,
+      )
+      assert.equal(selectRows(new Set(), rows, true).size, 0)
+      const label = tokenize(
+        [
+          { text: prefix, speaker: 'A', start: 0, end: 0.31 },
+          { text: mark, speaker: 'A', start: 0.31, end: 0.31 },
+          { text: second, speaker: 'A', start: 0.45, end: 0.76 },
+        ],
+        0.76,
+      )
+      assert.equal(label[0].text, prefix + mark)
+      assert.equal(localRetakes(label)[0]?.reviewFirst, true)
+    }
+  }
+  assert.deepEqual(spans([prefix + '。', prefix + '一起出發。']), [])
+  assert.deepEqual(spans(['他說⋯⋯', '等一下，', '讓我重新說一遍。', '接著走。']), [])
+  assert.deepEqual(spans(['她說「明天早上8點⋯⋯', '明天早上8點。」']), [])
+  assert.deepEqual(spans(['我們不要出門⋯⋯', '我們不要出門了。']), [])
+  assert.deepEqual(spans(['周二出發，', '等一下⋯⋯', '讓我重新說一遍。', '明天出發。']), [[1, 2, true]])
+})
+
+test('short Mandarin restarts are opt-in across word, character, and joined timing boundaries', () => {
+  const phrases: [string[], number, number][] = [
+    [['因为', '因为', '今天下雨。'], 0, 0],
+    [['昨晚，', '因', '为', '因为路上堵车。'], 1, 2],
+    [['然后，', '然后', '我们转弯了。'], 0, 0],
+    [['其', '實', '其', '實', '我', '知道。'], 0, 1],
+    [['我们', '我们已经到了。'], 0, 0],
+    [['我觉得', '我', '觉得', '可以再试试。'], 0, 0],
+    [['她', '就', '她就', '先回去了。'], 0, 1],
+    [['因', '因为', '时间有限。'], 0, 0],
+    [['比', '比较方便。'], 0, 0],
+    [['我', '就', '就', '先走了。'], 1, 1],
+    [['其实', '我', '我', '已经明白了。'], 1, 1],
+    [['如', '果', '你', '你觉得合适。'], 2, 2],
+    [['我', '觉', '得', '他', '他', '还是会来的。'], 3, 3],
+  ]
+  for (const [parts, start, end] of phrases) {
+    const tokens = timed(parts)
+    assert.deepEqual(spans(parts), [[start, end, true]], parts.join('|'))
+    const rows = roughItems(tokens, [{ start: 0, end: end + 1, reason: 'wide cut' }])
+    assert.deepEqual(
+      rows.map((r) => [r.start, r.end, r.reviewFirst]),
+      [[start, end, true]],
+    )
+    assert.equal(selectRows(new Set(), rows, true).size, 0)
+    const h = initial(tokens)
+    assert.equal(edit(h, roughAction(rows)), h)
+    const cut = edit(h, roughAction(rows, 0.3, { confirmedRepeats: [rows[0].id] }))
+    assert.deepEqual(
+      cut.tokens.filter((t) => !t.deleted).map((t) => t.text),
+      parts.filter((_, i) => i < start || i > end),
+    )
+    assert.deepEqual(edit(cut, { type: 'undo' }).tokens, tokens)
+  }
+})
+
+test('short restarts cannot silently rewrite emphasis, common words, negation or quotes', () => {
+  for (const parts of [
+    ['姐姐', '姐姐', '快看。'],
+    ['好', '好', '休息。'],
+    ['慢', '慢', '说。'],
+    ['看', '看', '这个。'],
+    ['非常', '非常', '好。'],
+    ['谢谢', '谢谢', '大家。'],
+    ['人人', '人人', '都有。'],
+    ['不', '不', '不是。'],
+    ['没有', '没有', '你说的事。'],
+    ['因为', '因为', '不合适。'],
+    ['我问', '你', '你', '明白吗？'],
+    ['请告诉', '我', '我', '哪里错了。'],
+    ['她说，', '其实', '其实', '有人在。'],
+    ['她说“', '我们', '我们', '应该走了。”'],
+    ['昨天，', '我们', '我们', '不要走。'],
+    ['我们！', '我们', '来了。'],
+    ['我们', '我们', '真的可以吗？'],
+    ['因为', '因为'],
+    ['因为', '因为', '因为', '天气冷。'],
+    ['我就', '我就', '我就', '这么想。'],
+    ['成', '就', '就', '是今天。'],
+    ['他会', '比', '比较对象更好。'],
+    ['我想', '我想', '要。'],
+    ['我们我们现在出发。'],
+    ['上周我们', '我们开会了。'],
+    ['就是', '就是', '！'],
+    ['嗯', '嗯', '好的。'],
+    ['如果', '如果', '2026年。'],
+    ['我', '我的朋友来过。'],
+  ])
+    assert.deepEqual(spans(parts), [], parts.join('|'))
+})
+
+test('a short restart breaks at unsafe timestamps on either side', () => {
+  for (const index of [0, 1, 2, 3, 4]) {
+    for (const attrs of [
+      { speaker: 'B' },
+      { mediaOnly: true },
+      { protected: true },
+      { deleted: true },
+      { keep: 0.1 },
+      { breakBefore: true },
+    ]) {
+      const t = timed(['因', '为', '因', '为', '天气好。'])
+      Object.assign(t[index], attrs)
+      assert.deepEqual(localRetakes(t), [], JSON.stringify({ index, attrs }))
+    }
+  }
+  const t = timed(['因', '为', '因', '为', '天气好。'])
+  t[2].start = t[1].end - 0.05
+  assert.deepEqual(localRetakes(t), [])
+  const wordsWithPause = words(['因为', '因为', '天气好。'])
+  for (const w of wordsWithPause.slice(1)) {
+    w.start += 0.7
+    w.end += 0.7
+  }
+  assert.deepEqual(localRetakes(tokenize(wordsWithPause, 2)), [])
+})
+
+test('a neighboring copy cannot reappear as a bulk filler or model deletion', () => {
+  for (const [parts, kept] of [
+    [['然后，', '然后', '现在开始。'], 1],
+    [['然后', '然', '后', '继续。'], 2],
+    [['我', '我', '可以。'], 0],
+    [['我', '我觉得很好。', '还有个问题。'], 1],
+  ] as [string[], number][]) {
+    const tokens = timed(parts)
+    const rows = roughItems(tokens, [{ start: kept, end: kept, reason: 'other take' }], {
+      fillers: ['然后'],
+    })
+    assert.equal(rows.length, 1, parts.join('|'))
+    assert.equal(rows[0].reviewFirst, true)
+    assert.equal(selectRows(new Set(), rows, true).size, 0)
+    assert.equal(edit(initial(tokens), roughAction(rows)).tokens[kept].deleted, false)
+  }
+})
+
+test('switching the proposed copy requires fresh consent and never deletes a joined timestamp', () => {
+  for (const parts of [
+    ['我', '我', '想继续。'],
+    ['因为', '因', '为', '天气很好。'],
+    ['我觉得', '我觉得', '可以试一试。'],
+  ]) {
+    const tokens = timed(parts)
+    const [item] = roughItems(tokens)
+    const alternate = otherTake(item)
+    assert.ok(alternate)
+    assert.equal(alternate.reviewFirst, true)
+    assert.notEqual(item.id, alternate.id)
+    assert.deepEqual(otherTake(alternate), item)
+    const older = selectRows(new Set(), [item], true, true)
+    assert.equal(refreshSelection([item], older, [alternate]).size, 0)
+    const h = initial(tokens)
+    assert.equal(edit(h, roughAction([alternate], 0.3, { confirmedRepeats: [item.id] })), h)
+    const after = edit(h, roughAction([alternate], 0.3, { confirmedRepeats: [alternate.id] }))
+    assert.ok(after.tokens.slice(alternate.start, alternate.end + 1).every((t) => t.deleted))
+    assert.ok(after.tokens.slice(item.start, item.end + 1).every((t) => !t.deleted))
+    assert.equal(after.tokens.at(-1)!.deleted, false)
+    assert.deepEqual(edit(after, { type: 'undo' }).tokens, tokens)
+  }
+  for (const p of [
+    ['我', '我觉得你说得有道理。'],
+    ['因为', '因为今天下雨。'],
+    ['我们', '我们需要保留这句。'],
+    ['昨天，', '等一下，让我重说一遍。', '今天。'],
+  ]) {
+    const [row] = roughItems(timed(p))
+    assert.ok(row.reviewFirst)
+    assert.equal(otherTake(row), undefined)
+  }
+  const same = timed(['因为', '因为', '我想去。'])
+  same[1].end += 0.8
+  same[2].start += 0.8
+  same[2].end += 0.8
+  const [long] = roughItems(same)
+  assert.ok(long.reviewFirst)
+  assert.equal(otherTake(long), undefined)
+})
+
+test('ordinary repeated sentences and wide model cuts cannot swallow a separate reviewed restart', () => {
+  for (const [parts, start, end] of [
+    [['早上八点，', '呃', '等一下，', '我重新说一遍。', '我重新说一遍。', '晚点再来。'], 1, 3],
+    [['我', '我', '今天出发。', '我', '今天出发。', '晚点见。'], 1, 1],
+  ] as [string[], number, number][]) {
+    for (const proposals of [[], [{ start: 0, end: 4, reason: 'broad' }]]) {
+      const t = timed(parts)
+      const rows = roughItems(t, proposals)
+      assert.deepEqual(
+        rows.map((r) => [r.start, r.end, r.reviewFirst]),
+        [[start, end, true]],
+      )
+      const before = initial(t)
+      assert.equal(edit(before, roughAction(rows)), before)
+      assert.equal(selectRows(new Set(), rows, true).size, 0)
+    }
+  }
+})
+
+test('a model proposal must not erase the take that a local repeat would keep', () => {
+  for (const parts of [
+    ['我们今天回家。', '我们今天回家。', '晚点见。'],
+    ['我们明天去北京，', '等等，我重说一遍。', '我们明天去广州。', '晚点见。'],
+    ['We found it.', 'We found it.', 'Keep going.'],
+  ]) {
+    const tokens = timed(parts)
+    const at = parts.length - 2
+    const rows = roughItems(tokens, [{ start: at, end: at, reason: 'second copy' }])
+    assert.equal(rows.length, 1, parts.join('|'))
+    assert.deepEqual([rows[0].start, rows[0].end], [0, at - 1])
+    const after = edit(initial(tokens), roughAction(rows, 0.3, { confirmedRepeats: [rows[0].id] }))
+    assert.equal(after.tokens[at].deleted, false)
+    assert.equal(after.tokens[0].deleted, true)
+  }
+})

@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState, useMemo } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState, useMemo } from 'react'
 import {
   AudioLines,
   Music,
@@ -14,16 +14,17 @@ import {
 } from 'lucide-react'
 import { tr } from './i18n'
 import { Modal } from './Modal'
-import { ErrorNote, message, safeName, saveAs } from './Dialogs'
+import { ErrorNote, FeedbackLink, message, safeName, saveAs } from './Dialogs'
 import { projectData, type Track } from './project'
 import { transcript, fmt, type Plan, type Token } from './edl'
 import { CaptionOptions } from './CaptionOptions'
 import { defaultStyle } from './captionStyle'
 import { splitPlan } from './sequence'
+import { audioSaveHint, canStageAudio, stageAudio, wavParts } from './audioDownload'
 import { qualityFor, renderAudio } from './exportAudio'
 import { timelineXml, cues, captions, timelineRates } from './exports'
 import { videoSettings, DOWNLOAD_LIMIT_MB, AUDIO_BITRATE, type Resolution } from './videoSettings'
-import { diskAvailable, movieAdvice, useVideoCheck } from './videoCheck'
+import { diskAvailable, exportVideoFiles, mediaNote, movieAdvice, useVideoCheck } from './videoCheck'
 import './videoExport.css'
 
 type FilePicker = (options: {
@@ -56,16 +57,13 @@ export function ExportDialog({
   const [kind, setKind] = useState(!backup && plan.total ? (track.video ? 'mp4' : 'wav') : 'json')
   const [progress, setProgress] = useState<number | null>(null)
   const [error, setError] = useState('')
+  const [section, setSection] = useState(0)
   const [fps, setFps] = useState(nearest(track.video?.fps))
   const [burn, setBurn] = useState(false)
   const [style, setStyle] = useState(defaultStyle)
   const timed = useMemo(() => cues(tokens, plan), [tokens, plan])
-  const movieSource = track.sequence?.map((s) => track.assets?.[s.asset]).find((t) => t?.video) ?? track
-  const { check, loading, failed } = useVideoCheck(
-    track.video && movieSource.file,
-    track.video,
-    track.duration,
-  )
+  const movieFiles = useMemo(() => exportVideoFiles(track, plan), [track, plan])
+  const { check, loading, failed } = useVideoCheck(movieFiles, track.video, plan.total)
   const advice = track.video && movieAdvice(track.video, plan.total, diskAvailable(), check?.codecs)
   const [choice, setResolution] = useState<Resolution>()
   const resolution = choice ?? advice?.best?.value ?? 1080
@@ -77,6 +75,24 @@ export function ExportDialog({
   )
   const ref = useRef<AbortController | null>(null)
   const busy = progress !== null
+  useLayoutEffect(() => {
+    if (!busy) return
+    const controller = ref.current
+    function confirmLeave(event: BeforeUnloadEvent) {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    function leave(event: PageTransitionEvent) {
+      if (!event.persisted) controller?.abort()
+    }
+    window.addEventListener('beforeunload', confirmLeave)
+    window.addEventListener('pagehide', leave)
+    return () => {
+      window.removeEventListener('beforeunload', confirmLeave)
+      window.removeEventListener('pagehide', leave)
+      controller?.abort()
+    }
+  }, [busy])
   const xml = kind === 'fcpxml' || kind === 'xml'
   const audio = kind === 'wav' || kind === 'mp3'
   const text = useMemo(() => transcript(tokens), [tokens])
@@ -101,9 +117,23 @@ export function ExportDialog({
       ? (plan.total * quality.sampleRate * quality.numberOfChannels * 2) / 1e6
       : plan.total * 0.016
   const riffOverflow = kind === 'wav' && mb * 1e6 + 68 > 0xffffffff
-  const tooLarge = (audio || movie) && mb > DOWNLOAD_LIMIT_MB && !diskAvailable()
+  const direct = mb > 96 && diskAvailable()
+  const needsStorage = mb > DOWNLOAD_LIMIT_MB && !direct
+  // A picker may exist but fail to write. Sections always bypass the picker.
+  const parts =
+    kind === 'wav' && (needsStorage || direct) ? wavParts(plan.total, quality.sampleRate, channels) : []
+  // The final section follows the actual mixed frame count. Cumulative
+  // rounding at cut boundaries can differ from the estimated duration.
+  const span = section > 0 ? parts[section - 1] : undefined
+  const part = span && section === parts.length ? { start: span.start } : span
+  const stage = !part && !riffOverflow && audio && needsStorage && canStageAudio()
+  const tooLarge = (audio || movie) && needsStorage && !stage && !part
   const unavailable =
-    riffOverflow || tooLarge || incompatible || (movie && loading) || (kind === 'json' && !!track.pendingHash)
+    (riffOverflow && !part) ||
+    tooLarge ||
+    incompatible ||
+    (movie && loading) ||
+    (kind === 'json' && !!track.pendingHash)
   const groups = [
     ...(track.video ? [['mp4', Video, 'MP4', tr('剪辑后的视频', 'Edited video')] as const] : []),
     ['wav', AudioLines, 'WAV', '16-bit PCM'],
@@ -132,8 +162,12 @@ export function ExportDialog({
       return
     }
     const ac = (ref.current = new AbortController())
+    const suffix = part
+      ? '-part-' + String(section).padStart(String(parts.length).length, '0') + '-of-' + parts.length
+      : ''
     const filename =
       safeName(track.title) +
+      suffix +
       (kind === 'json' ? '.wordcut.json' : movie || audio ? '-edited.' + kind : '.' + kind)
     setError('')
     setProgress(0)
@@ -142,8 +176,8 @@ export function ExportDialog({
       let blob: Blob
       if (audio || movie) {
         const picker = (window as Window & { showSaveFilePicker?: FilePicker }).showSaveFilePicker
-        const streamLarge = mb > 96 && window.self === window.top && picker
-        if (mb > DOWNLOAD_LIMIT_MB && !streamLarge)
+        const streamLarge = !part && direct && picker
+        if (!part && !stage && mb > DOWNLOAD_LIMIT_MB && !streamLarge)
           throw new Error(
             tr(
               '文件过大，请在支持直接写入磁盘的新版 Chrome 独立标签页中导出。',
@@ -170,7 +204,10 @@ export function ExportDialog({
           )
         )
           throw new Error(
-            tr('请用新文件名保存，避免覆盖原片。', 'Use a different filename to protect the original media.'),
+            tr(
+              '请用新文件名保存，避免覆盖原片。',
+              'Use a different filename to protect the original media.',
+            ),
           )
         ac.signal.throwIfAborted()
         if (restore && original) rendered = renderAudio(track)
@@ -191,7 +228,16 @@ export function ExportDialog({
           const encode =
             kind === 'wav' ? (await import('./wav')).encodeWav : (await import('./mp3')).encodeMp3
           ac.signal.throwIfAborted()
-          blob = await encode(buffer, plan.clips, setProgress, ac.signal, await handle?.createWritable())
+          const render = (stream?: WritableStream<Uint8Array>) =>
+            encode(buffer, plan.clips, setProgress, ac.signal, stream, part)
+          if (stage) {
+            await stageAudio(kind === 'wav' ? 'wav' : 'mp3', ac.signal, render, (file) =>
+              saveAs(file, filename),
+            )
+            done(false)
+            return
+          }
+          blob = await render(await handle?.createWritable())
         }
         ac.signal.throwIfAborted()
         if (handle) {
@@ -209,14 +255,16 @@ export function ExportDialog({
         blob = new Blob([out], {
           type: kind === 'srt' ? 'application/x-subrip;charset=utf-8' : 'text/vtt;charset=utf-8',
         })
-      } else if (kind === 'json') blob = new Blob([projectData(track, tokens)], { type: 'application/json' })
+      } else if (kind === 'json')
+        blob = new Blob([projectData(track, tokens)], { type: 'application/json' })
       else blob = new Blob(['\ufeff', text], { type: 'text/plain;charset=utf-8' })
       if (!blob.size) throw new Error(tr('没有可导出的内容。', 'Nothing to export.'))
       saveAs(blob, filename)
       done(kind === 'json')
     } catch (e) {
       if (!ac.signal.aborted) {
-        if (!(e instanceof DOMException && e.name === 'AbortError')) setError(message(e))
+        if (audio && !part && (direct || stage)) setError(audioSaveHint(e, stage) ?? message(e))
+        else if (!(e instanceof DOMException && e.name === 'AbortError')) setError(message(e))
         setProgress(null)
       }
     } finally {
@@ -250,6 +298,7 @@ export function ExportDialog({
               disabled={disabled(type)}
               onClick={() => {
                 setKind(type)
+                setSection(0)
                 setError('')
               }}
             >
@@ -283,6 +332,7 @@ export function ExportDialog({
                 checked={restore}
                 onChange={(e) => {
                   setRestore(e.target.checked)
+                  setSection(0)
                   setError('')
                 }}
               />
@@ -308,7 +358,51 @@ export function ExportDialog({
                   : tr('XML 可回链原片。', 'XML links to the originals.')}
             </small>
           )}
-          {mb > 96 && diskAvailable() && (
+          {parts.length > 0 && (
+            <>
+              <label className="wav-section">
+                {tr('导出范围', 'Export range')}
+                <select
+                  value={section}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setSection(Number(e.target.value))
+                    setError('')
+                  }}
+                >
+                  <option value={0}>{tr('完整音频', 'Full recording')}</option>
+                  {parts.map((span, i) => (
+                    <option key={span.start} value={i + 1}>
+                      {parts.length === 1
+                        ? tr('浏览器下载', 'Browser download')
+                        : i + 1 + '/' + parts.length}{' '}
+                      · {fmt(span.start / quality.sampleRate)} – {fmt(span.end / quality.sampleRate)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <small>
+                {parts.length === 1
+                  ? tr(
+                      '无法写入所选位置时，可改用浏览器下载。',
+                      'Choose Browser download if direct saving fails.',
+                    )
+                  : tr(
+                      '需要小文件时，逐段选择并下载。分段按剪辑后的时间排列。',
+                      'For smaller files, select and download one section at a time, in edited order.',
+                    )}
+              </small>
+            </>
+          )}
+          {stage && (
+            <small>
+              {tr(
+                '整段导出将先写入浏览器临时文件，约 ' + Math.ceil(mb) + ' MB。',
+                'The full export uses about ' + Math.ceil(mb) + ' MB of temporary browser storage.',
+              )}
+            </small>
+          )}
+          {direct && !part && (
             <small>
               {tr('大文件将直接写入所选磁盘。', 'Large exports will stream to your chosen file.')}
             </small>
@@ -324,7 +418,9 @@ export function ExportDialog({
               value={resolution}
               disabled={busy || resolutions.length < 2}
               onChange={(e) =>
-                setResolution(e.target.value === 'source' ? 'source' : (Number(e.target.value) as Resolution))
+                setResolution(
+                  e.target.value === 'source' ? 'source' : (Number(e.target.value) as Resolution),
+                )
               }
             >
               {resolutions.map(({ value, width, height }) => (
@@ -426,6 +522,7 @@ export function ExportDialog({
             .join(' · ')}
         </p>
       )}
+      {movie && mediaNote(check) && <p className="warning">{mediaNote(check)}</p>}
       {movie && loading && (
         <p className="privacy" role="status">
           {tr('正在检查视频编解码器…', 'Checking video codecs…')}
@@ -437,7 +534,7 @@ export function ExportDialog({
         </p>
       )}
       {movie && !loading && advice?.message && !choice && <p className="warning">{advice.message}</p>}
-      {riffOverflow && (
+      {riffOverflow && !part && (
         <p role="alert" className="warning">
           {tr(
             'WAV 超过 4 GB。请选择 MP3 或分段导出。',
@@ -448,8 +545,8 @@ export function ExportDialog({
       {!riffOverflow && tooLarge && (!movie || advice?.best || choice) && (
         <p className="warning" role="alert">
           {tr(
-            '预计超过内存下载上限 400 MB。请在桌面 Chrome 独立标签页中直接写盘。',
-            'Estimate exceeds the 400 MB download limit. Use a desktop Chrome tab with direct disk saving.',
+            '预计超过内存下载上限 400 MB。可按段导出 WAV，或在桌面 Chrome 独立标签页中直接写盘。',
+            'Estimate exceeds the 400 MB download limit. Export WAV sections or use a desktop Chrome tab with direct disk saving.',
           )}
           {movie && advice?.best && (
             <button className="link" onClick={() => setResolution(advice.best!.value)}>
@@ -463,15 +560,18 @@ export function ExportDialog({
         <p className="warning">{tr('请先完成原片校验。', 'Finish file verification first.')}</p>
       )}
       <ErrorNote error={error} />
-      {busy && <progress max={1} value={progress} />}
+      {busy && <progress max={1} value={Math.min(0.99, progress)} />}
       <div className="actions">
+        {!busy && <FeedbackLink />}
         <button className="btn" onClick={cancel}>
           {tr('取消', 'Cancel')}
         </button>
         <button className="btn primary" disabled={disabled(kind) || !!unavailable} onClick={download}>
           <Download size={17} />
           {busy
-            ? Math.round(progress * 100) + '%'
+            ? progress >= 0.995
+              ? tr('正在写入…', 'Saving…')
+              : Math.floor(progress * 100) + '%'
             : kind === 'notes'
               ? tr('查看章节', 'Show notes')
               : tr('导出 ', 'Export ') + kind.toUpperCase()}

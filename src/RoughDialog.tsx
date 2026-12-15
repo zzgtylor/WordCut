@@ -29,7 +29,7 @@ import {
 } from './edl'
 import { readKey, message } from './Dialogs'
 import { tr } from './i18n'
-import { roughAction, roughItems, selectRows, refreshSelection, type RoughItem } from './rough'
+import { otherTake, roughAction, roughItems, selectRows, refreshSelection, type RoughItem } from './rough'
 import { usePlayer } from './player'
 import { VideoPreview } from './VideoPreview'
 import type { Track } from './project'
@@ -47,6 +47,7 @@ type Props = {
   apply: (action: Edit, count: number) => void
 }
 const PAGE_SIZE = 12
+const rowKey = (r: RoughItem) => (r.alternate ? 'pair-' + Math.min(r.start, r.alternate.start) : r.id)
 type ReviewFilter = 'all' | 'listen' | RoughItem['kind']
 
 function context(tokens: Token[], index: number, direction: -1 | 1) {
@@ -84,11 +85,13 @@ export function RoughDialog({
   const { tokens } = history
   const [suggestions, setSuggestions] = useState(initialSuggestions)
   const gapsOnly = !!options.reviewGaps
+  const [swapped, setSwapped] = useState(new Set<string>())
   const rows = useMemo(() => {
     const items = roughItems(tokens, suggestions, options)
     // Opening a side-panel gap must never apply unrelated edits.
-    return gapsOnly ? items.filter((r) => r.reviewFirst) : items
-  }, [tokens, suggestions, options, gapsOnly])
+    if (gapsOnly) return items.filter((r) => r.kind === 'gap' && r.reviewFirst)
+    return items.map((r) => (swapped.has(rowKey(r)) ? (otherTake(r) ?? r) : r))
+  }, [tokens, suggestions, options, gapsOnly, swapped])
   const [checked, setChecked] = useState(() => selectRows(new Set(), rows, true))
   const [filter, setFilter] = useState<ReviewFilter>('all')
   const [review, setReview] = useState(gapsOnly)
@@ -104,7 +107,8 @@ export function RoughDialog({
     const selected = rows.filter((r) => checked.has(r.id))
     const action = roughAction(selected, options.keep, {
       threshold: options.threshold,
-      confirmedGaps: selected.filter((r) => r.reviewFirst).map((r) => r.start),
+      confirmedGaps: selected.filter((r) => r.kind === 'gap' && r.reviewFirst).map((r) => r.start),
+      confirmedRepeats: selected.filter((r) => r.kind === 'repeat' && r.reviewFirst).map((r) => r.id),
     })
     const next = edit(history, action)
     return { selected, action, plan: next === history ? current : buildPlan(next.tokens, track.duration) }
@@ -125,6 +129,8 @@ export function RoughDialog({
   ] as const
   const percent = current.total ? Math.round(100 * (1 - plan.total / current.total)) : 0
   const listen = rows.filter((r) => r.reviewFirst)
+  const retakes = listen.filter((r) => r.kind === 'repeat').length
+  const gaps = listen.length - retakes
   const filtered =
     filter === 'all' ? rows : filter === 'listen' ? listen : rows.filter((r) => r.kind === filter)
   const selectable = filtered.some((r) => !r.reviewFirst)
@@ -135,6 +141,20 @@ export function RoughDialog({
     p.pause()
     setBefore(false)
     setChecked((prev) => selectRows(prev, items, include, individual))
+  }
+  function switchTake(row: RoughItem) {
+    const alternate = otherTake(row)
+    if (!alternate) return
+    p.pause()
+    setBefore(true)
+    // Consent applies to an exact interval, never to its neighbor.
+    setChecked((prev) => selectRows(prev, [row, alternate], false))
+    setSwapped((prev) => {
+      const next = new Set(prev)
+      const key = rowKey(row)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
   }
   function jump(row: RoughItem) {
     setStarted(true)
@@ -165,6 +185,7 @@ export function RoughDialog({
       ac.signal.throwIfAborted()
       const merged = [...suggestions, ...hits]
       const next = roughItems(tokens, merged, options)
+      setSwapped(new Set())
       setChecked(refreshSelection(rows, checked, next))
       setSuggestions(merged)
       setAnalyzed(true)
@@ -264,10 +285,16 @@ export function RoughDialog({
       {listen.length > 0 && (
         <div className="rough-caution">
           <span>
-            {tr(
-              `${listen.length} 段停顿较长或转写时间不确定，可能含人声或音乐。请试听后逐段勾选。`,
-              `${listen.length} ${listen.length === 1 ? 'gap' : 'gaps'} with long or uncertain timing may contain speech or music. Listen and select individually.`,
-            )}
+            {retakes > 0 &&
+              tr(
+                `${retakes} 处疑似重录可能是有意重复。请试听后逐条勾选。`,
+                `${retakes} possible ${retakes === 1 ? 'retake' : 'retakes'} may be intentional. Listen and select individually.`,
+              )}
+            {gaps > 0 &&
+              tr(
+                `${gaps} 段停顿较长或时间不确定，可能含人声或音乐。请试听后逐段勾选。`,
+                ` ${gaps} ${gaps === 1 ? 'gap' : 'gaps'} with long or uncertain timing may contain speech or music. Listen and select individually.`,
+              )}
           </span>
           {!gapsOnly && (
             <button
@@ -277,7 +304,7 @@ export function RoughDialog({
                 setReview(true)
               }}
             >
-              {tr('逐段检查', 'Check gaps')}
+              {retakes ? tr('逐条试听', 'Check suggestions') : tr('逐段检查', 'Check gaps')}
             </button>
           )}
         </div>
@@ -372,19 +399,24 @@ export function RoughDialog({
             {filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((r) => {
               const text = excerpt(r, tokens, options.keep)
               return (
-                <div key={r.id} className={checked.has(r.id) ? '' : 'skipped'}>
+                <div key={rowKey(r)} className={checked.has(r.id) ? '' : 'skipped'}>
                   <label>
                     <input
                       type="checkbox"
                       disabled={busy}
                       checked={checked.has(r.id)}
                       aria-label={
-                        r.reviewFirst
+                        r.reviewFirst && r.kind === 'repeat'
                           ? tr(
-                              '缩短 ' + fmt(tokens[r.start].start, true) + ' 的停顿',
-                              'Shorten gap at ' + fmt(tokens[r.start].start, true),
+                              '试听并确认 ' + fmt(tokens[r.start].start, true) + ' 的重录',
+                              'Review retake at ' + fmt(tokens[r.start].start, true),
                             )
-                          : undefined
+                          : r.reviewFirst
+                            ? tr(
+                                '缩短 ' + fmt(tokens[r.start].start, true) + ' 的停顿',
+                                'Shorten gap at ' + fmt(tokens[r.start].start, true),
+                              )
+                            : undefined
                       }
                       onChange={(e) => choose([r], e.target.checked, true)}
                     />
@@ -399,14 +431,30 @@ export function RoughDialog({
                       </small>
                     </span>
                   </label>
-                  <button
-                    disabled={busy}
-                    aria-label={tr('试听此处 ', 'Play here ') + fmt(tokens[r.start].start, true)}
-                    onClick={() => jump(r)}
-                  >
-                    <Play size={13} />
-                    {fmt(tokens[r.start].start, true)}
-                  </button>
+                  <div className="rough-list-controls">
+                    {r.alternate && (
+                      <select
+                        disabled={busy}
+                        aria-label={
+                          tr('选择要剪的一遍 ', 'Which take to cut at ') +
+                          fmt(tokens[Math.min(r.start, r.alternate.start)].start, true)
+                        }
+                        value={r.start < r.alternate.start ? 'first' : 'second'}
+                        onChange={() => switchTake(r)}
+                      >
+                        <option value="first">{tr('剪前一遍', 'Cut first')}</option>
+                        <option value="second">{tr('剪后一遍', 'Cut second')}</option>
+                      </select>
+                    )}
+                    <button
+                      disabled={busy}
+                      aria-label={tr('试听此处 ', 'Play here ') + fmt(tokens[r.start].start, true)}
+                      onClick={() => jump(r)}
+                    >
+                      <Play size={13} />
+                      {fmt(tokens[r.start].start, true)}
+                    </button>
+                  </div>
                 </div>
               )
             })}

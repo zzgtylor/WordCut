@@ -190,10 +190,11 @@ export async function writeAudio(
     onProgress?.(0)
     await run(mixer, write, report)
     signal?.throwIfAborted()
-    onProgress?.(1)
-    signal?.throwIfAborted()
+    // A browser can accept every write and refuse the final commit for quota.
+    const result = new Blob(parts, { type: mime })
     await writer?.close()
-    return new Blob(parts, { type: mime })
+    onProgress?.(1)
+    return result
   } catch (error) {
     await writer?.abort(error).catch(() => {})
     throw error

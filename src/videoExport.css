@@ -92,3 +92,21 @@
     max-height: 130px;
   }
 }
+
+.audio-choice .wav-section {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.wav-section select {
+  max-width: 100%;
+  padding: 5px;
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: white;
+}
+
+.export-panel .actions {
+  flex-wrap: wrap;
+}

@@ -24,7 +24,7 @@ import { initial, type Token, type History, tokenize } from './edl'
 import { tr, language, type Language } from './i18n'
 import { type LocalModel, modelMB, isModelCached } from './localModel'
 import { recognitionText } from './recognitionText'
-import { diskAvailable, movieAdvice, useVideoCheck } from './videoCheck'
+import { diskAvailable, mediaNote, movieAdvice, useVideoCheck } from './videoCheck'
 import { transcribeLocal, preferredDevice, rememberDevice, type DeviceChoice } from './localAsr'
 import { inspectGaps, parseCaptions, isCaptionFile } from './intake'
 import { partialTokens } from './partial'
@@ -288,6 +288,14 @@ export function RepositoryLink({ inHeader = false }: { inHeader?: boolean }) {
   )
 }
 
+export function FeedbackLink() {
+  return (
+    <a className="link" href="./feedback.html" target="_blank" rel="noopener noreferrer">
+      {tr('使用反馈', 'Feedback')}
+    </a>
+  )
+}
+
 export function Help({ close }: { close: () => void }) {
   const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
   const shortcuts = [
@@ -328,6 +336,7 @@ export function Help({ close }: { close: () => void }) {
         )}
       </p>
       <div className="help-footer">
+        <FeedbackLink />
         <RepositoryLink />
         <a className="link" href="./NOTICE.txt" target="_blank" rel="noreferrer">
           {tr('开源许可', 'Licenses')}
@@ -681,6 +690,7 @@ export function ImportDialog({
             )}
           </p>
         )}
+        {mediaNote(check) && <p className="video-estimate caution">{mediaNote(check)}</p>}
         {estimate && (
           <p className={'video-estimate' + (estimate.message ? ' caution' : '')}>
             {check &&
@@ -813,8 +823,8 @@ export function ImportDialog({
       )}
       <p className="local-save">
         {tr(
-          '原文件与剪辑记录会自动保存到浏览器草稿箱。',
-          'This browser saves your original file and edits in Drafts.',
+          '剪辑自动存入浏览器草稿箱。空间不足时需重选原片，请保留原文件。',
+          'Edits save to this browser. Keep your originals in case storage is limited.',
         )}
         {mode === 'device' &&
           tr(

@@ -69,14 +69,26 @@
       <section id="report" hidden>
         <h2><span lang="en">Your listening note</span><span lang="zh">你的试听记录</span></h2>
         <p lang="en">
-          Copy before starting another round. No answers are sent or saved. You can share a redacted note on
-          <a href="https://github.com/zzgtylor/WordCut/issues/4">issue #4</a>.
+          This note stays local. The copy button leaves out the device field. Review it before pasting.
+          GitHub shows your account name publicly.
         </p>
         <p lang="zh">
-          开始下一轮前可复制下方记录。页面不会保存或上传答案。你可以去
-          <a href="https://github.com/zzgtylor/WordCut/issues/4">议题 #4</a> 分享脱敏后的试听感受。
+          记录只在本地生成。复制按钮会去掉设备栏，粘贴前请检查。GitHub 评论会公开显示你的账号。
         </p>
         <textarea readonly rows="7" id="notes" aria-label="Listening note / 试听记录"></textarea>
+        <div class="share-note">
+          <button type="button" id="copy" class="primary">
+            <span lang="en">Copy without device details</span><span lang="zh">复制并省略设备栏</span>
+          </button>
+          <a
+            id="discuss"
+            href="https://github.com/zzgtylor/WordCut/discussions/21"
+            target="_blank"
+            rel="noopener noreferrer"
+            ><span lang="en">Open discussion ↗</span><span lang="zh">打开公开讨论 ↗</span></a
+          >
+        </div>
+        <p id="copy-state" role="status"></p>
         <button type="button" id="again">
           <span lang="en">Shuffle again</span><span lang="zh">重新随机排序</span>
         </button>

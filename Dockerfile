@@ -20,7 +20,7 @@ ENTRYPOINT ["node", "/opt/wordcut/cli.js"]
 CMD ["--help"]
 
 FROM dependencies AS editor
-COPY index.html listening.html ./
+COPY index.html listening.html feedback.html ./
 COPY public ./public
 RUN npm run build
 

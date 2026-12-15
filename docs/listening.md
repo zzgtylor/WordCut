@@ -84,6 +84,8 @@ The test uses three seconds of 24 kHz mono audio starting at 2.900 seconds. Both
 
 Preview reads the same floating-point mixer as playback. WAV and MP3 encode those excerpts with the Studio codecs and decode them in the browser. Playback gains match the RMS of the two decoded excerpts with peak headroom. This controls a level cue, without claiming a calibrated loudness measurement. The two edited files above remain unchanged.
 
+For a quick result, copy your choices after revealing the clips and paste them into [discussion #21](https://github.com/zzgtylor/WordCut/discussions/21) if you want to share. The copy button omits the free-text device field. GitHub displays your account name. The [feedback page](https://zzgtylor.github.io/WordCut/feedback.html) also accepts a short report on an edit, a draft or an export.
+
 For [issue #4](https://github.com/zzgtylor/WordCut/issues/4), include the mode, playback device, listener count, click, missing attack, doubled syllable or odd pause for each letter, and the revealed mapping. Include a round with no perceived difference if that is what you heard. Do not submit private speech or identifying details. Automated playback checks do not count as listeners.
 
-[中文盲听](https://zzgtylor.github.io/WordCut/listening.html)使用上方的授权朗读，删掉 “really”，将下一个词的标注故意推迟 30 毫秒。播放两版后再揭晓随机分组，分别记录是否有爆音、吞字、音节重复或停顿不自然。切换格式会开始新一轮，请先复制想保留的记录。页面不会自动上传答案。
+[中文盲听](https://zzgtylor.github.io/WordCut/listening.html)使用上方的授权朗读，删掉 “really”，将下一个词的标注故意推迟 30 毫秒。播放两版后再揭晓随机分组，分别记录是否有爆音、吞字、音节重复或停顿不自然。切换格式会开始新一轮，请先复制想保留的记录。页面不会自动上传答案。复制结果时会略过手填的设备信息。你可以自行粘贴到[公开讨论](https://github.com/zzgtylor/WordCut/discussions/21)，GitHub 会显示你的账号。

@@ -1,7 +1,16 @@
 import { useEffect, useState } from 'react'
+import { localMediaFile } from './media'
+import { readOptions } from './source'
+import type { Plan } from './edl'
 import type { Track } from './project'
 import { tr } from './i18n'
-import { AUDIO_BITRATE, DOWNLOAD_LIMIT_MB, videoSettings, type Resolution } from './videoSettings'
+import {
+  AUDIO_BITRATE,
+  DOWNLOAD_LIMIT_MB,
+  sourceFrames,
+  videoSettings,
+  type Resolution,
+} from './videoSettings'
 
 type Meta = NonNullable<Track['video']>
 export const diskAvailable = () =>
@@ -45,67 +54,138 @@ export function movieAdvice(video: Meta, seconds: number, disk: boolean, codecs?
       : ''
   return { rows, available, best, message }
 }
-type Check = { video: Meta; seconds: number; codecs: Resolution[] }
-export function useVideoCheck(
-  file: File | undefined,
+type SourceCapabilities = { codec: string | null; hdr: boolean; decodable: boolean }
+type Check = SourceCapabilities & { video: Meta; seconds: number; codecs: Resolution[] }
+export function mediaNote(check?: SourceCapabilities) {
+  if (!check) return ''
+  const notes: string[] = []
+  if (check.codec === 'hevc' && !check.decodable)
+    notes.push(
+      tr(
+        '当前浏览器不能解码 HEVC。请保存 JSON，使用 WordCut 命令行和 FFmpeg 在本机导出视频。',
+        'HEVC decoding is unavailable here. Save JSON and render locally with the WordCut CLI and FFmpeg.',
+      ),
+    )
+  if (check.hdr)
+    notes.push(
+      tr(
+        '检测到 HDR。网页 MP4 导出为 SDR，色彩会变化。如需保留 HDR 用于调色，请导出 XML 时间轴并重连原片。',
+        'HDR source. Browser MP4 exports are SDR and colors can change. For HDR grading, export XML and relink the original.',
+      ),
+    )
+  return notes.join(' ')
+}
+/** Probe the same source files that own output frames. Skipped and
+ * sub-frame clips do not require a decoder. Audio-only runs render black. */
+export function exportVideoFiles(track: Track, plan: Plan): File[] | undefined {
+  if (!track.video || !plan.total) return
+  if (!track.sequence || !track.assets) return [track.file]
+  const settings = videoSettings(track.video)
+  if (!Math.round(plan.total * settings.fps)) return []
+  const { runs } = sourceFrames(track, plan, settings)
+  const files = new Set<File>()
+  for (const { asset } of runs) {
+    const t = track.assets[asset]
+    if (t.video) files.add(t.file)
+  }
+  return [...files]
+}
+
+// Probe one container at a time, then check the encoder only once at the
+// common output dimensions. Do not retain decoder inputs across renders.
+export async function inspectVideos(
+  files: readonly File[],
   known?: Meta,
   duration?: number,
-): { loading: boolean; check?: Check; failed?: boolean } {
-  const [result, setResult] = useState<{ file: File; check?: Check; failed?: boolean }>()
-  const active =
-    file && (known || /^video\//i.test(file.type) || /\.(mp4|mov|m4v|webm|mkv)$/i.test(file.name))
-  useEffect(() => {
-    if (!file || !active) return
-    let cancelled = false
-    let dispose: (() => void) | undefined
-    async function inspect(source: File) {
-      const m = await import('mediabunny')
-      if (cancelled) return
-      const input = new m.Input({
-        formats: [m.MP4, m.QTFF, m.WEBM, m.MATROSKA],
-        source: new m.BlobSource(source, { maxCacheSize: 2 * 1024 ** 2 }),
-      })
-      dispose = () => {
-        dispose = undefined
-        input.dispose()
-      }
+  signal?: AbortSignal,
+): Promise<Check | undefined> {
+  signal?.throwIfAborted()
+  const m = await import('mediabunny')
+  let video = known,
+    seconds = duration,
+    codec: string | null = null,
+    hdr = false,
+    decodable = true
+  for (const file of files) {
+    signal?.throwIfAborted()
+    const input = new m.Input({
+      formats: [m.MP4, m.QTFF, m.WEBM, m.MATROSKA],
+      source: new m.BlobSource(localMediaFile(file), readOptions(2 * 1024 ** 2)),
+    })
+    const dispose = () => input.dispose()
+    signal?.addEventListener('abort', dispose, { once: true })
+    try {
       const v = await input.getPrimaryVideoTrack()
-      if (!v) return
-      const video = known ?? {
+      if (!v) {
+        if (!known) return
+        decodable = false
+        codec = null
+        continue
+      }
+      video ??= {
         width: await v.getDisplayWidth(),
         height: await v.getDisplayHeight(),
         fps: (await v.computePacketStats(240)).averagePacketRate,
       }
-      const seconds = duration ?? (await v.getDurationFromMetadata()) ?? 0
-      const codecs: Resolution[] = []
-      if (await v.canDecode()) {
-        for (const { value, width, height, bitrate, fps } of movieOptions(video, seconds)) {
-          if (cancelled) return
-          const quality = new m.Quality({ bitrate })
-          if (
-            await m
-              .canEncodeVideo('avc', { width, height, quality, frameRate: fps, latencyMode: 'quality' })
-              .catch(() => false)
-          )
-            codecs.push(value)
-        }
-      }
-      return { video, seconds, codecs }
+      seconds ??= (await v.getDurationFromMetadata()) ?? 0
+      const [canRead, kind, highRange] = await Promise.all([
+        v.canDecode().catch(() => false),
+        v.getCodec().catch(() => null),
+        v.hasHighDynamicRange().catch(() => false),
+      ])
+      // Report HEVC as unavailable only when an HEVC source actually failed.
+      if (!canRead) {
+        if (decodable || kind === 'hevc') codec = kind
+        decodable = false
+      } else if (decodable) codec ??= kind
+      hdr ||= highRange
+    } finally {
+      signal?.removeEventListener('abort', dispose)
+      if (!signal?.aborted) dispose()
     }
-    void inspect(file)
-      .then(
-        (check) => {
-          if (!cancelled) setResult({ file, check })
-        },
-        () => {
-          if (!cancelled) setResult({ file, failed: true })
-        },
+  }
+  signal?.throwIfAborted()
+  if (!video || seconds === undefined) return
+  const codecs: Resolution[] = []
+  if (decodable) {
+    for (const { value, width, height, bitrate, fps } of movieOptions(video, seconds)) {
+      signal?.throwIfAborted()
+      const quality = new m.Quality({ bitrate })
+      if (
+        await m
+          .canEncodeVideo('avc', { width, height, quality, frameRate: fps, latencyMode: 'quality' })
+          .catch(() => false)
       )
-      .finally(() => dispose?.())
-    return () => {
-      cancelled = true
-      dispose?.()
+        codecs.push(value)
     }
+  }
+  return { video, seconds, codecs, decodable, codec, hdr }
+}
+
+type Sources = File | File[]
+export function useVideoCheck(
+  file: Sources | undefined,
+  known?: Meta,
+  duration?: number,
+): { loading: boolean; check?: Check; failed?: boolean } {
+  const [result, setResult] = useState<{ file: Sources; check?: Check; failed?: boolean }>()
+  const active =
+    !!file &&
+    (!!known ||
+      (!Array.isArray(file) &&
+        (/^video\//i.test(file.type) || /\.(mp4|mov|m4v|webm|mkv)$/i.test(file.name))))
+  useEffect(() => {
+    if (!file || !active) return
+    const control = new AbortController()
+    void inspectVideos(Array.isArray(file) ? file : [file], known, duration, control.signal).then(
+      (check) => {
+        if (!control.signal.aborted) setResult({ file, check })
+      },
+      () => {
+        if (!control.signal.aborted) setResult({ file, failed: true })
+      },
+    )
+    return () => control.abort()
   }, [active, file, known, duration])
   if (!file || !active) return { loading: false }
   if (file !== result?.file) return { loading: true }

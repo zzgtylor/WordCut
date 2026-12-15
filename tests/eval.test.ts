@@ -106,13 +106,14 @@ test('exact labels count once and partial matches, overcuts and duplicates never
   }
 })
 
-test('real local detector reports misses by language with no false positives on this corpus', () => {
+test('local review suggestions match both labels per language without removing protected phrases', () => {
   for (const lang of ['en', 'zh'] as const) {
     const c = evalCases[lang]
     const proposals = localRetakes(c.tokens)
     const report = measure('local', lang, proposals)
     assert.equal(report.falsePositives, 0)
-    assert.equal(report.correct, lang === 'en' ? 1 : 0)
+    assert.equal(report.correct, c.cut.length)
+    assert.equal(proposals.filter((p) => p.reviewFirst).length, lang === 'en' ? 1 : 2)
     assert.equal(report.missed, c.cut.length - report.correct)
     assert.deepEqual(
       c.keep.filter((k) => proposals.some((p) => p.start <= k.end && k.start <= p.end)),
@@ -135,10 +136,14 @@ test('declining misleading rows preserves the exact tokens, one undo restores al
     assert.deepEqual(rows.map(bounds), modelByLang[lang].filter((r) => r.start !== quote).map(bounds))
     const keep = rows.filter((r) => c.keep.some((k) => r.start <= k.end && r.end >= k.start))
     assert.deepEqual(keep.map(bounds), [modelByLang[lang][0], modelByLang[lang][2]].map(bounds))
-    const selected = selectRows(selectRows(new Set(), rows, true), keep, false)
+    let selected = selectRows(selectRows(new Set(), rows, true), keep, false)
+    for (const r of rows.filter((r) => r.reviewFirst)) {
+      assert.ok(!selected.has(r.id))
+      selected = selectRows(selected, [r], true, true)
+    }
     const accepted = rows.filter((r) => selected.has(r.id))
     assert.equal(accepted.length, 2)
-    const after = edit(before, roughAction(accepted))
+    const after = edit(before, roughAction(accepted, 0.3, { confirmedRepeats: [...selected] }))
     assert.equal(after.undo.length, 1)
     snapshot.forEach((token, i) => {
       if (c.cut.some((r) => i >= r.start && i <= r.end)) assert.ok(after.tokens[i].deleted, lang + ' ' + i)

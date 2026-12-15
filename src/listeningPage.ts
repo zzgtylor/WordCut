@@ -1,4 +1,5 @@
 import './listening.css'
+import { copyNote } from './copyNote'
 import { prepareListening, levelPair } from './listening'
 import { makeTrack } from './media'
 
@@ -158,12 +159,11 @@ for (const [id, en, cn] of defects) {
   get('observations').append(row)
 }
 
-function note() {
-  const device = get<HTMLInputElement>('device').value.trim()
-  const lines = [
-    'WordCut · ' + mode.value + ' · mono 24 kHz · 1 listener · round ' + round,
-    'Device / 设备 = ' + (device || '—'),
-  ]
+function note(share = false) {
+  get('copy-state').textContent = ''
+  const format = ['preview', 'wav', 'mp3'].includes(mode.value) ? mode.value : 'preview'
+  const lines = ['WordCut · ' + format + ' · mono 24 kHz · 1 listener · round ' + round]
+  if (!share) lines.push('Device / 设备 = ' + (get<HTMLInputElement>('device').value.trim() || '—'))
   for (const [i, key] of ['a', 'b'].entries()) {
     const heard = defects.filter(([id]) => get<HTMLInputElement>(key + '-' + id).checked).map(([id]) => id)
     const version =
@@ -175,6 +175,13 @@ function note() {
   notes.value = lines.join('\n')
 }
 
+get('copy').onclick = async () => {
+  if (report.hidden) return
+  note(true)
+  const current = notes.value
+  const message = await copyNote(notes, zh)
+  if (current === notes.value) get('copy-state').textContent = message
+}
 mode.onchange = start
 get('again').onclick = () => {
   start()

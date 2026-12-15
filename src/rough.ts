@@ -10,12 +10,26 @@ import {
   type Token,
 } from './edl'
 import { tr } from './i18n'
+import { reviewRetakes } from './reviewRetakes'
 
 export type RoughItem = Suggestion & {
   id: string
   kind: 'repeat' | 'filler' | 'gap'
-  reviewFirst?: boolean
+  /** Another complete take at its own timestamps. Requires a fresh selection. */
+  alternate?: { start: number; end: number }
 }
+export function otherTake(row: RoughItem): RoughItem | undefined {
+  if (!row.alternate || row.kind !== 'repeat' || !row.reviewFirst) return
+  const { start, end } = row.alternate
+  return {
+    ...row,
+    start,
+    end,
+    id: `repeat-${start}-${end}`,
+    alternate: { start: row.start, end: row.end },
+  }
+}
+
 type Options = { threshold: number; keep: number; fillers: readonly string[] }
 
 // Some recognizers return a Chinese clause in one timestamp, others split the
@@ -74,7 +88,8 @@ export function quotationMask(tokens: readonly Token[]) {
   }
   return mask
 }
-const sentenceEnd = /[。.…]["'”’）)]?$/u
+const sentenceEnd = /[。．.…⋯]["'”’）)]?$/u
+const interruptedEnd = /(?:[…⋯—-]|[。．.]{3})$/u
 const han = /\p{Script=Han}/u
 const speech = /[\p{L}\p{N}]/u
 
@@ -89,8 +104,8 @@ function units(text: string) {
   )
 }
 
-function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array): Suggestion[] {
-  const found: Suggestion[] = []
+function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array) {
+  const found: (Suggestion & { retained: [number, number] })[] = []
   const keys: string[] = []
   const owners: number[] = []
 
@@ -115,25 +130,35 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array): Suggesti
         const prefix = keys.slice(i, i + n)
         if (new Set(prefix).size < 2) continue
         const identical = i + n === next
+        let reviewFirst = false
         if (prefix.every((k) => han.test(k)) && n < (identical ? 5 : 4)) continue
         if (identical) {
           // Do not discard a statement just because the next sentence starts
           // with it. Both copies must end on a complete word and clause.
           const otherEnd = owners[next + n - 1]
-          if (otherEnd === owners[next + n]) continue
+          // An explicitly interrupted opening can restart inside a longer
+          // timestamp. Only the first, fully timed attempt is editable.
+          reviewFirst = prefix.some((k) => han.test(k)) && interruptedEnd.test(tokens[end].text)
+          if (otherEnd === owners[next + n] && !reviewFirst) continue
           // Repeating a prohibition or quote can be intentional emphasis.
           // Explicit restart cues are evaluated separately below.
           if (prefix.some((k) => negation.test(k))) continue
           if (
             owners[next + n] === otherEnd + 1 &&
             !sentenceEnd.test(tokens[otherEnd].text) &&
-            !/[…—-]$/u.test(tokens[end].text)
+            !reviewFirst &&
+            !/[…⋯—-]$/u.test(tokens[end].text)
           )
             continue
           if (tokens.slice(owners[next], otherEnd + 1).some((t) => emphasis.test(t.text))) continue
         } else {
           const tail = keys.slice(i + n, next)
-          if (tail.length > 18 || (!resetEn.test(tail.join(' ')) && !resetZh.test(tail.join('')))) continue
+          if (tail.length > 18) continue
+          const chineseCue = resetZh.test(tail.join(''))
+          if (!chineseCue && !resetEn.test(tail.join(' '))) continue
+          // A shared opening alone does not mean a place, number or
+          // negation in the first take was repeated in the correction.
+          reviewFirst = chineseCue || prefix.some((word) => han.test(word))
         }
         const take = tokens.slice(start, end + 1)
         if (take.some((t) => emphasis.test(t.text))) continue
@@ -142,15 +167,22 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array): Suggesti
         found.push({
           start,
           end,
-          reason: identical
+          retained: [owners[next], owners[next + n - 1]],
+          ...(reviewFirst ? { reviewFirst: true } : {}),
+          reason: reviewFirst
             ? tr(
-                '同一说话人连续说了两遍，保留后一遍。',
-                'Same speaker repeats this phrase. Keep the second take.',
+                '两次开头相似。请试听，确认前一遍没有需要保留的信息。',
+                'Similar openings. Listen for details you need from the first take.',
               )
-            : tr(
-                '说话人提示重录，随后用相同的开头重说。',
-                'A restart cue is followed by the same opening words.',
-              ),
+            : identical
+              ? tr(
+                  '同一说话人连续说了两遍，保留后一遍。',
+                  'Same speaker repeats this phrase. Keep the second take.',
+                )
+              : tr(
+                  '说话人提示重录，随后用相同的开头重说。',
+                  'A restart cue is followed by the same opening words.',
+                ),
         })
         i = next - 1
         break
@@ -163,7 +195,7 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array): Suggesti
     if (quoted[i] || t.mediaOnly || t.deleted || t.protected || t.keep !== undefined || t.text.length > 128)
       return scan()
     if (t.kind === 'pause') {
-      if (t.end - t.start > 2) scan()
+      if (t.end - t.start > 2 || needsGapReview(t)) scan()
       return
     }
     const parts = units(t.text)
@@ -181,7 +213,13 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array): Suggesti
 export function localRetakes(tokens: readonly Token[]): Suggestion[] {
   return roughItems(tokens, [], { threshold: Infinity, fillers: [] })
     .filter((r) => r.kind === 'repeat')
-    .map(({ start, end, reason }) => ({ start, end, reason, local: true }))
+    .map(({ start, end, reason, reviewFirst }) => ({
+      start,
+      end,
+      reason,
+      local: true,
+      ...(reviewFirst ? { reviewFirst } : {}),
+    }))
 }
 
 // Gaps and previously cut words do not count as the rest of a speaker's turn.
@@ -198,7 +236,7 @@ export function selectedFiller(
   tokens: readonly Token[],
   i: number,
   enabled: Set<string>,
-  quoted?: Uint8Array,
+  guards?: CleanupGuards,
 ) {
   const t = tokens[i]
   const key = fillerKey(t)
@@ -209,10 +247,11 @@ export function selectedFiller(
     t.protected ||
     t.kind !== 'word' ||
     t.end - t.start > 2.5 ||
-    (quoted ?? quotationMask(tokens))[i] ||
     t.text.toLowerCase().replace(/^\p{P}+|\p{P}+$/gu, '') !== key
   )
     return false
+  const { quoted, reserved } = guards ?? quickEditGuards(tokens)
+  if (quoted[i] || reserved[i]) return false
   const prev = nearbyWord(tokens, i, -1)
   const next = nearbyWord(tokens, i, 1)
   // Keep one-word replies, emphatic answers and questions, including ASR
@@ -221,6 +260,14 @@ export function selectedFiller(
     (prev?.speaker !== t.speaker && next?.speaker !== t.speaker) ||
     /[。.!?！？]/u.test(t.text) ||
     /^[。.!?！？]/u.test(tokens[i + 1]?.text ?? '')
+  )
+    return false
+  // Optional connectors can be meaningful. A question, punctuation or a
+  // third copy can rule out a retake without making either copy disposable.
+  if (
+    (key === '然后' || key === '那个' || key === '就是') &&
+    ((prev && prev.speaker === t.speaker && t.start - prev.end <= MIN_PAUSE && fillerKey(prev) === key) ||
+      (next && next.speaker === t.speaker && next.start - t.end <= MIN_PAUSE && fillerKey(next) === key))
   )
     return false
   if (key === '嗯' || key === '唔') {
@@ -259,6 +306,74 @@ export function selectedFiller(
   return true
 }
 
+type CleanupGuards = { quoted: Uint8Array; reserved: Uint8Array }
+
+// Protect both sides of a possible restart before wider local or model
+// suggestions compete for display. Quick edits uses the same protection.
+function classifyRetakes(tokens: readonly Token[], quoted: Uint8Array) {
+  const review = reviewRetakes(tokens, quoted)
+  const reserved = new Uint8Array(tokens.length)
+  const paired = new Uint8Array(tokens.length)
+  const alternatives = new Map<number, [number, number]>()
+  const text = (a: number, b: number) =>
+    tokens
+      .slice(a, b + 1)
+      .map((t) => t.text)
+      .join('')
+  for (const r of review) {
+    reserved.fill(1, r.start, r.end + 1)
+    if (!r.preserve) continue
+    const [from, to] = r.preserve
+    reserved.fill(1, from, to + 1)
+    paired.fill(1, Math.min(from, r.start), Math.max(to, r.end) + 1)
+    const words = text(r.start, r.end)
+    if (words === text(from, to) && tokens[to].end - tokens[from].start <= 0.46 * words.length)
+      alternatives.set(r.start, r.preserve)
+  }
+  const repeats = repeatedPhrases(tokens, quoted).filter(
+    (r) => !(r.reviewFirst ? paired : reserved).subarray(r.start, r.end + 1).some(Boolean),
+  )
+  for (const r of repeats) {
+    if (r.reviewFirst) reserved.fill(1, r.start, r.end + 1)
+    // An independent suggestion must not remove the copy that would remain.
+    reserved.fill(1, r.retained[0], r.retained[1] + 1)
+  }
+  for (const r of review) {
+    // Changing a short pause next to a correction destroys the context
+    // needed to recognize it on the next scan. Leave its manual trim intact.
+    for (const i of [r.start - 1, r.end + 1]) {
+      const gap = tokens[i]
+      if (
+        gap?.kind === 'pause' &&
+        gap.speaker === tokens[r.start].speaker &&
+        gap.end - gap.start <= 0.75 &&
+        gap.keep === undefined &&
+        !needsGapReview(gap)
+      )
+        reserved[i] = 1
+    }
+  }
+  return { review, repeats, reserved, alternatives }
+}
+
+export function quickEditGuards(tokens: readonly Token[]): CleanupGuards {
+  const quoted = quotationMask(tokens)
+  // Large, densely timed transcripts often have no cleanup candidates.
+  // Do not build an entire rough cut on every keystroke in that case.
+  const needed = tokens.some(
+    (t) =>
+      !t.deleted &&
+      !t.mediaOnly &&
+      (t.kind === 'pause'
+        ? t.end - t.start <= 2
+        : t.text.length <= 16 && fillerWords.includes(fillerKey(t))),
+  )
+  return {
+    quoted,
+    reserved: needed ? classifyRetakes(tokens, quoted).reserved : new Uint8Array(tokens.length),
+  }
+}
+
 export function roughItems(
   tokens: readonly Token[],
   suggestions: readonly Suggestion[] = [],
@@ -282,13 +397,17 @@ export function roughItems(
       ...(reviewFirst ? { reviewFirst } : {}),
     })
     claimed.fill(1, start, end + 1)
+    return items[items.length - 1]
   }
 
-  // A broad discarded take accounts for any filler or shorter cue inside it.
-  // Review, selection counts, preview and apply all use these disjoint ranges.
-  const candidates = [...suggestions.filter((s) => !s.local), ...repeatedPhrases(tokens, quoted)]
+  const { review, repeats, reserved, alternatives } = classifyRetakes(tokens, quoted)
+  const candidates = [
+    ...suggestions.filter((s) => !s.local && !reserved.subarray(s.start, s.end + 1).some(Boolean)),
+    ...repeats,
+    ...review,
+  ]
   candidates.sort((a, b) => a.start - b.start || b.end - a.end)
-  for (const { start, end, reason } of candidates) {
+  for (const { start, end, reason, reviewFirst } of candidates) {
     if (
       !Number.isInteger(start) ||
       !Number.isInteger(end) ||
@@ -316,14 +435,27 @@ export function roughItems(
     )
       continue
     const words = range.filter((t) => t.kind === 'word' && speech.test(t.text))
-    if (words.length >= remaining || words.every((t) => fillerWords.includes(fillerKey(t)))) continue
-    add('repeat', start, end, reason)
+    if (
+      !words.length ||
+      words.length >= remaining ||
+      (!(reviewFirst && reserved[start]) && words.every((t) => fillerWords.includes(fillerKey(t))))
+    )
+      continue
+    const row = add('repeat', start, end, reason, reviewFirst)
+    const alt = alternatives.get(start)
+    if (alt && reviewFirst) {
+      row.alternate = { start: alt[0], end: alt[1] }
+      row.reason = tr(
+        '两遍文字相同。请试听并选择要剪的一遍。',
+        'Same words twice. Listen and choose which take to cut.',
+      )
+    }
     remaining -= words.length
   }
 
   const enabled = new Set(fillers)
   tokens.forEach((t, i) => {
-    if (claimed[i] || t.protected || t.deleted) return
+    if (claimed[i] || reserved[i] || t.protected || t.deleted) return
     if (t.kind === 'pause') {
       const status = gapStatus(t, threshold, keep)
       if (status !== 'skip') {
@@ -338,7 +470,7 @@ export function roughItems(
           reviewFirst,
         )
       }
-    } else if (remaining > 1 && selectedFiller(tokens, i, enabled, quoted)) {
+    } else if (remaining > 1 && selectedFiller(tokens, i, enabled, { quoted, reserved })) {
       add('filler', i, i, tr('匹配已勾选的语气词。', 'Matches a selected filler word.'))
       remaining--
     }
@@ -362,8 +494,8 @@ export function selectRows(
   return next
 }
 
-/** Preserve rejections across overlapping proposals. A new long gap is
- * always off unless that exact gap was individually selected before. */
+/** Preserve rejections across overlapping proposals. A new review-only row is
+ * always off unless that exact row was individually selected before. */
 export function refreshSelection(
   rows: readonly RoughItem[],
   selected: ReadonlySet<string>,
@@ -384,11 +516,13 @@ export function refreshSelection(
 export function roughAction(
   items: readonly RoughItem[],
   keep = 0.3,
-  options: { threshold?: number; confirmedGaps?: number[] } = {},
+  options: { threshold?: number; confirmedGaps?: number[]; confirmedRepeats?: string[] } = {},
 ): Edit {
   const indices: number[] = [],
     gaps: number[] = []
-  for (const { kind, start, end } of items) {
+  const confirmed = new Set(options.confirmedRepeats)
+  for (const { kind, start, end, reviewFirst, id } of items) {
+    if (kind === 'repeat' && reviewFirst && !confirmed.has(id)) continue
     if (
       !Number.isSafeInteger(start) ||
       !Number.isSafeInteger(end) ||

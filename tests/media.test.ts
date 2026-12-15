@@ -84,21 +84,15 @@ test('8 h WAV reads bounded slices at head, page boundary and tail, without a wh
   }
   file.slice = (start = 0, end = size) => {
     assert.ok(start >= 0 && start < size && start % 2 === 0)
-    const part = new Blob()
+    assert.ok(end - start <= 2 ** 21, 'Open-ended WAV slice')
+    const chunk = new Uint8Array(end - start)
+    new Int16Array(chunk.buffer).fill(16384)
+    if (start < 44) chunk.set(bytes.subarray(start))
+    supplied += chunk.length
+    const part = new Blob([chunk])
+    // Reproduce WebKit tearing down a live read-ahead stream on reload.
     part.stream = () => {
-      let pos = start
-      return new ReadableStream({
-        pull(controller) {
-          const n = Math.min(end - pos, 65536)
-          if (!n) return controller.close()
-          const chunk = new Uint8Array(n)
-          new Int16Array(chunk.buffer).fill(16384)
-          if (pos < 44) chunk.set(bytes.subarray(pos))
-          pos += n
-          supplied += n
-          controller.enqueue(chunk)
-        },
-      })
+      throw new DOMException('The I/O read operation failed.', 'NotReadableError')
     }
     return part
   }
@@ -212,22 +206,12 @@ test('one-hour stereo original renders interleaved audio across page boundaries 
   Object.defineProperty(file, 'size', { value: size })
   let supplied = 0
   file.slice = (start = 0, end = size) => {
-    const part = new Blob()
-    part.stream = () => {
-      let pos = start
-      return new ReadableStream({
-        pull(controller) {
-          const n = Math.min(end - pos, 65536)
-          if (!n) return controller.close()
-          const data = new Uint8Array(n)
-          for (let i = 0; i < n; i++) data[i] = pos + i < 44 ? bytes[pos + i] : [0, 32, 0, 192][(pos + i) % 4]
-          supplied += n
-          pos += n
-          controller.enqueue(data)
-        },
-      })
-    }
-    return part
+    assert.ok(end - start <= 2 ** 21, 'Open-ended stereo WAV slice')
+    const data = new Uint8Array(end - start)
+    for (let i = 0; i < data.length; i++)
+      data[i] = start + i < 44 ? bytes[start + i] : [0, 32, 0, 192][(start + i) % 4]
+    supplied += data.length
+    return new Blob([data])
   }
   const track = await makeTrack(file, false, undefined, undefined, 'b'.repeat(64))
   try {
@@ -297,4 +281,71 @@ test('editing format stays unchanged on short or already full-quality material',
   } finally {
     track.buffer.dispose?.()
   }
+})
+
+test('a failed speculative read cannot crash the editor or conceal a failed requested read', async (t) => {
+  const warnings = t.mock.method(console, 'warn', () => {})
+  const failing = (rate: number) => {
+    const bytes = Buffer.concat([header(20, rate, 1), Buffer.alloc(40 * rate)])
+    const file = new File([bytes], 'prefetch.wav', { type: 'audio/wav' })
+    file.slice = (start = 0, end = file.size) => {
+      const blob = new Blob()
+      blob.stream = () => {
+        let pos = start
+        return new ReadableStream<Uint8Array<ArrayBuffer>>(
+          {
+            pull(c) {
+              if (pos === end) return c.close()
+              if (pos >= 131072)
+                return c.error(new DOMException('The I/O read operation failed.', 'NotReadableError'))
+              const stop = Math.min(131072, end)
+              c.enqueue(new Uint8Array(bytes.subarray(pos, stop)))
+              pos = stop
+            },
+          },
+          { highWaterMark: 0 },
+        )
+      }
+      return blob
+    }
+    return makeTrack(file, false, undefined, undefined, 'b'.repeat(64))
+  }
+  const media = await failing(6000)
+  try {
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(warnings.mock.callCount(), 1)
+    assert.equal((await media.buffer.read(0, 8))[0].length, 8)
+    await assert.rejects(media.buffer.read(17 * media.buffer.sampleRate, 18 * media.buffer.sampleRate))
+  } finally {
+    media.buffer.dispose?.()
+  }
+  await assert.rejects(failing(8000))
+})
+test('page exit releases the current readers once and keeps cached pages resumable', async () => {
+  const { releaseOnExit } = await import('../src/source')
+  const target = new EventTarget()
+  let count = 0
+  const first = { dispose: () => count++ },
+    second = { dispose: () => (count += 2) }
+  let sources = [first]
+  const off = releaseOnExit(target as Window, () => sources)
+  const hide = (persisted: boolean) =>
+    target.dispatchEvent(Object.assign(new Event('pagehide'), { persisted }))
+  hide(true)
+  assert.equal(count, 0)
+  sources = [first, second, first]
+  hide(false)
+  assert.equal(count, 3)
+  off()
+  hide(false)
+  assert.equal(count, 3)
+})
+
+test('fingerprinting rejects a truncated or extended stream even if it closes without an error', async () => {
+  for (const text of ['ab', 'abcde']) {
+    const source = new File(['abcd'], 'track.wav')
+    source.stream = () => new Blob([text]).stream()
+    await assert.rejects(fingerprint(source), { name: 'NotReadableError' })
+  }
+  assert.equal(await fingerprint(new Blob()), createHash('sha256').digest('hex'))
 })

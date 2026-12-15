@@ -16,8 +16,8 @@ We prioritize loss of edits, incorrect timing, missing words and failed recovery
 | Question | Evidence so far | Smallest useful next result |
 | --- | --- | --- |
 | Does transcription keep what people say? | [Local recognition and tail checks](./e2e/local.spec.ts) and [cloud fixtures](./tests/gemini.test.ts) | Compare the last sentence of a consented recording with a local transcript. For optional live Gemini evidence, see [#1](https://github.com/zzgtylor/WordCut/issues/1). |
-| Can I recover a long edit? | [Chrome WAV and MP3 runs at 1, 3 and 8 hours](./docs/benchmarks.md) | [#2](https://github.com/zzgtylor/WordCut/issues/2) Add a Safari result or a reproducible storage limit. Start with one hour. |
-| Will picture and sound stay together? | [Synthetic VFR and rotation checks plus a native Final Cut Pro round trip](./docs/edit-safety.md) | [#3](https://github.com/zzgtylor/WordCut/issues/3) Test the generated FCP 7 XML in Premiere or a real phone clip. Report drift in frames. |
+| Can I recover a long edit? | [Desktop Safari and Chrome at 1, 3 and 8 hours, including recovery after a quota failure](./docs/benchmarks.md) | [#2](https://github.com/zzgtylor/WordCut/issues/2) Try a long conversation on a different computer or tablet and check undo after reload. |
+| Will picture and sound stay together? | [Phone recordings in Studio and the CLI](./docs/benchmarks.md#phone-recordings) and [a synthetic Final Cut Pro round trip](./docs/edit-safety.md) | [#3](https://github.com/zzgtylor/WordCut/issues/3) Relink phone footage in Final Cut Pro or Premiere and report drift in frames. |
 | Can I hear the join? | [Randomized, level-matched playback](./docs/listening.md#blind-listening-with-matched-playback-levels) | [#4](https://github.com/zzgtylor/WordCut/issues/4) Report one blind comparison of preview, WAV or MP3, including a result where both sound the same. |
 | What should automatic editing leave alone? | [Retake labels](./docs/evaluate-retakes.md) and [protected phrases](./tests/roughLocal.test.ts) | Submit a minimal pair of invented sentences with a word to keep and a word to cut. Include timestamps and speakers. |
 | Can a developer adopt the editor without the UI? | [Example job](./examples/two-takes.json), [CLI](./tools/cli.test.mjs), [Python](./python/tests/test_wordcut.py) and [MCP](./tools/mcp.test.mjs) checks | Try a real integration and share a small, redacted example. Note where another tool interpreted time differently. |
@@ -28,6 +28,6 @@ Try [the blind listening page](https://zzgtylor.github.io/WordCut/listening.html
 
 ## 中文
 
-0.5 系列已开放开发者工具，加入多素材剪辑、草稿备份、中文语义保护和混排字幕换行。图像与声音已使用合成视频做时间校验，Final Cut Pro 已实测一条固定帧率时间线。真实手机变帧率、Premiere 导入、Safari 长录音和真人盲听仍需样本。
+0.5 系列已支持开发者工具、多素材剪辑、草稿备份、中文语义保护和混排字幕换行。桌面 Safari 和 Chrome 已试剪 1、3、8 小时的音频及两台手机拍摄的变帧率竖屏素材。Final Cut Pro 已验证一条合成固定帧率时间线。仍需验证手机端编辑、更多真实对话、手机片段在桌面剪辑软件中的回链和真人盲听。[欢迎分享一次试用](https://github.com/zzgtylor/WordCut/discussions/21)。
 
 想参与可以先做一轮[剪口盲听](https://zzgtylor.github.io/WordCut/listening.html)，或用虚构的中英文句子报告误剪。请说明版本、复现步骤、预期与实际效果。请勿公开密钥、私人录音或保留已删台词的草稿。

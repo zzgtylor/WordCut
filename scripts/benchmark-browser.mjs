@@ -1,7 +1,8 @@
 // Opt-in desktop benchmark. Run after npm run build. Never reads user-supplied media.
 import { strict as assert } from 'node:assert'
 import { execFile as callback } from 'node:child_process'
-import { mkdtemp, readFile, rm, stat, statfs } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdtemp, open, readFile, rm, stat, statfs } from 'node:fs/promises'
 import { tmpdir, totalmem, freemem, platform, release } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -11,7 +12,11 @@ const exec = promisify(callback)
 const mib = (n) => Math.round(n / 1048576)
 const now = () => Math.round(performance.now())
 const demo = JSON.parse(await readFile('src/demo-en.json', 'utf8'))
-const cases = process.argv.slice(2)
+const args = process.argv.slice(2)
+const ephemeral = args.includes('--ephemeral')
+const draftsOnly = args.includes('--drafts-only')
+const dense = args.includes('--dense')
+const cases = args.filter((arg) => !['--ephemeral', '--drafts-only', '--dense'].includes(arg))
 if (!cases.length) cases.push('1:wav', '1:mp3', '3:wav', '3:mp3', '8:wav', '8:mp3')
 for (const id of cases) assert.match(id, /^(1|3|8):(wav|mp3)$/)
 const executablePath = process.env.WORDCUT_CHROME
@@ -43,8 +48,18 @@ async function fixture(path, seconds, codec) {
   assert.equal(+info.sample_rate, 24000)
   assert.equal(info.channels, 1)
   assert.ok(Math.abs(+info.duration - seconds) < 0.1)
+  // A dense transcript stresses the virtualized editor and IndexedDB.
+  // The labels over the tone are synthetic. Only the final 30 s contain speech.
+  const labels = dense
+    ? Array.from({ length: (seconds - 30) * 3 }, (_, i) => ({
+        start: i / 3,
+        end: i / 3 + 0.25,
+        speaker: Math.floor(i / 30) % 2 ? 'A' : 'B',
+        text: '标记' + i + (i % 15 === 14 ? '。' : ''),
+      }))
+    : [{ text: 'Tone.', speaker: 'Test', start: 0, end: 1 }]
   return [
-    { text: 'Tone.', speaker: 'Test', start: 0, end: 1 },
+    ...labels,
     ...demo.map(({ start, end, ...rest }) => ({
       ...rest,
       start: seconds - 30 + start,
@@ -74,6 +89,74 @@ function compareTail(samples, ref) {
   return +best.toFixed(4)
 }
 
+// A temporary context can reject a large OPFS commit even when its quota
+// estimate looks generous. Check every ordinary download, in timeline order.
+async function downloadSections(page, button) {
+  const menu = page.locator('.wav-section select')
+  const sections = (await menu.locator('option').count()) - 1
+  assert.ok(sections > 0)
+  const targetSize = () =>
+    page.evaluate(async () => (await (await window.showSaveFilePicker()).getFile()).size)
+  assert.equal(await targetSize(), 0, 'a failed commit left a partial file')
+  const hash = createHash('sha256')
+  let size = 0,
+    frames = 0,
+    tail
+  for (let i = 1; i <= sections; i++) {
+    if (i > 1) await button('Export').click()
+    await menu.selectOption(String(i))
+    const wait = page.waitForEvent('download')
+    await button('Export WAV').click()
+    const item = await wait
+    assert.ok(
+      item
+        .suggestedFilename()
+        .endsWith(
+          '-part-' + String(i).padStart(String(sections).length, '0') + '-of-' + sections + '-edited.wav',
+        ),
+    )
+    const file = await open(await item.path(), 'r')
+    try {
+      const bytes = (await file.stat()).size
+      const h = Buffer.alloc(44)
+      await file.read(h, 0, 44, 0)
+      assert.equal(h.toString('ascii', 0, 4), 'RIFF')
+      assert.equal(h.readUInt32LE(4), bytes - 8)
+      assert.equal(h.readUInt32LE(40), bytes - 44)
+      assert.equal(h.readUInt16LE(22), 1)
+      assert.equal(h.readUInt32LE(24), 24000)
+      assert.equal(h.readUInt16LE(34), 16)
+      assert.ok(bytes > 44 && bytes <= 128e6 + 44)
+      size += bytes
+      frames += (bytes - 44) / 2
+      if (i === sections) {
+        const last = Buffer.alloc(48000)
+        assert.equal((await file.read(last, 0, 48000, bytes - 48000)).bytesRead, 48000)
+        tail = Array.from(new Int16Array(last.buffer, last.byteOffset, 24000))
+      }
+      for await (const chunk of file.createReadStream({ start: 44, autoClose: false })) hash.update(chunk)
+    } finally {
+      await file.close()
+      await item.delete()
+    }
+    console.error('WAV section', i, 'of', sections, 'verified')
+  }
+  assert.equal(await targetSize(), 0)
+  const originMiB = await page.evaluate(async () =>
+    Math.round((await navigator.storage.estimate()).usage / 1048576),
+  )
+  return {
+    size,
+    rate: 24000,
+    channels: 1,
+    frames,
+    tail,
+    originMiB,
+    sections,
+    pcmSha256: hash.digest('hex'),
+  }
+}
+
 async function run(id, url, dir) {
   const [hours, codec] = id.split(':')
   const duration = Number(hours) * 3600
@@ -81,6 +164,7 @@ async function run(id, url, dir) {
   const disk = await statfs(dir)
   const result = {
     id,
+    session: ephemeral ? 'ephemeral' : 'persistent',
     os: platform() + ' ' + release(),
     ramMiB: mib(totalmem()),
     freeMiB: mib(freemem()),
@@ -90,14 +174,18 @@ async function run(id, url, dir) {
   }
   assert.ok(result.diskMiB > mib(duration * 48000) * 4 + 1024, 'Insufficient working space')
   const words = await fixture(media, duration, codec)
+  result.timedWords = words.length
   result.sourceBytes = (await stat(media)).size
-  const context = await chromium.launchPersistentContext(join(dir, 'profile'), {
-    locale: 'en-US',
-    viewport: { width: 1366, height: 768 },
+  const display = { locale: 'en-US', viewport: { width: 1366, height: 768 } }
+  const options = {
     executablePath,
     channel: executablePath ? undefined : 'chrome',
     args: ['--disable-webgpu', '--enable-precise-memory-info'],
-  })
+  }
+  const opened = ephemeral ? await chromium.launch(options) : null
+  const context = opened
+    ? await opened.newContext(display)
+    : await chromium.launchPersistentContext(join(dir, 'profile'), { ...display, ...options })
   const errors = []
   let interval, diagnosticPage
   try {
@@ -197,6 +285,18 @@ async function run(id, url, dir) {
       await button('Pause').click()
       result.seekMs.push(now() - start)
     }
+    const showEnd = async () => {
+      if (!dense) return
+      await page.waitForFunction(() => {
+        const scroller = document.querySelector('.page')
+        if (!scroller) return false
+        scroller.scrollTop = scroller.scrollHeight
+        return Array.from(scroller.querySelectorAll('.words .token')).some(
+          (token) => token.textContent.trim() === 'cat.',
+        )
+      })
+    }
+    await showEnd()
     const last = button('cat.')
     await last.click()
     await page.keyboard.press('Backspace')
@@ -208,9 +308,25 @@ async function run(id, url, dir) {
     }
     console.error(id, 'seek + cut', result.seekMs)
     await saved()
-    console.error(id, 'saved')
+    result.savedMs = now() - mark
+    result.relink = await page.locator('.save-compact').isVisible()
+    if (result.relink) {
+      await button('Back up JSON').click()
+      const pending = page.waitForEvent('download')
+      await button('Export JSON').click()
+      const file = await (await pending).path()
+      const project = JSON.parse(await readFile(file, 'utf8'))
+      assert.ok(project.tokens.some((t) => t.text === 'cat.' && t.deleted))
+      result.backupBytes = (await stat(file)).size
+    }
+    console.error(id, 'saved', result.relink ? 'edits only' : 'including original', result.savedMs)
     const reload = now()
     await page.reload()
+    if (result.relink) {
+      await page.locator('.draft-list input[type=file]').setInputFiles(media)
+      await page.locator('.save-compact').waitFor()
+    }
+    await showEnd()
     await page.locator('.token.deleted').filter({ hasText: 'cat.' }).waitFor({ timeout: 600000 })
     result.reloadMs = now() - reload
     await button('Undo').click()
@@ -220,6 +336,12 @@ async function run(id, url, dir) {
       Math.round((await navigator.storage.estimate()).usage / 1048576),
     )
     console.error(id, 'reload + undo OK', result.reloadMs)
+    if (draftsOnly) {
+      await sample()
+      assert.deepEqual(errors, [])
+      console.log(JSON.stringify(result))
+      return
+    }
     const render = async () => {
       await button('Export').click()
       await button('Export WAV').click()
@@ -241,29 +363,39 @@ async function run(id, url, dir) {
       undefined,
       { timeout: 2700000 },
     )
-    if (await page.locator('.export-panel').isVisible())
-      throw Error(await page.locator('.export-panel [role=alert]').innerText())
+    let output
+    if (await page.locator('.export-panel').isVisible()) {
+      const alert = await page.locator('.export-panel [role=alert]').innerText()
+      if (!ephemeral || !alert.includes('Storage limit reached')) throw Error(alert)
+      output = await downloadSections(page, button)
+      result.sections = output.sections
+      result.pcmSha256 = output.pcmSha256
+      result.singleFile = 'quota exceeded'
+    } else {
+      result.singleFile = 'saved'
+      output = await page.evaluate(async () => {
+        const file = await (await window.showSaveFilePicker()).getFile()
+        const h = new DataView(await file.slice(0, 44).arrayBuffer())
+        if (
+          h.getUint32(0) !== 0x52494646 ||
+          h.getUint32(4, true) !== file.size - 8 ||
+          h.getUint32(40, true) !== file.size - 44
+        )
+          throw Error('invalid RIFF size')
+        const channels = h.getUint16(22, true),
+          rate = h.getUint32(24, true)
+        return {
+          size: file.size,
+          rate,
+          channels,
+          frames: (file.size - 44) / 2 / channels,
+          tail: Array.from(new Int16Array(await file.slice(-48000).arrayBuffer())),
+          originMiB: Math.round((await navigator.storage.estimate()).usage / 1048576),
+        }
+      })
+    }
     result.renderMs = now() - retry
-    const { size, rate, channels, frames, tail, originMiB } = await page.evaluate(async () => {
-      const file = await (await window.showSaveFilePicker()).getFile()
-      const h = new DataView(await file.slice(0, 44).arrayBuffer())
-      if (
-        h.getUint32(0) !== 0x52494646 ||
-        h.getUint32(4, true) !== file.size - 8 ||
-        h.getUint32(40, true) !== file.size - 44
-      )
-        throw Error('invalid RIFF size')
-      const channels = h.getUint16(22, true),
-        rate = h.getUint32(24, true)
-      return {
-        size: file.size,
-        rate,
-        channels,
-        frames: (file.size - 44) / 2 / channels,
-        tail: Array.from(new Int16Array(await file.slice(-48000).arrayBuffer())),
-        originMiB: Math.round((await navigator.storage.estimate()).usage / 1048576),
-      }
-    })
+    const { size, rate, channels, frames, tail, originMiB } = output
     assert.equal(rate, 24000)
     assert.equal(channels, 1)
     assert.equal(frames, Math.round(max * rate))
@@ -317,6 +449,7 @@ async function run(id, url, dir) {
   } finally {
     clearInterval(interval)
     await context.close()
+    await opened?.close()
   }
 }
 

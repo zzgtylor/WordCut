@@ -25,6 +25,9 @@ export async function digestBlob(file: Blob, signal?: AbortSignal, progress?: (n
         if (typeof document !== 'undefined') await new Promise<void>((resolve) => setTimeout(resolve, 0))
       }
     }
+    // A clean EOF on a short stream still cannot identify the original.
+    if (doneBytes !== file.size)
+      throw new DOMException('Media size changed during verification.', 'NotReadableError')
     return bytesToHex(hash.digest())
   } finally {
     signal?.removeEventListener('abort', cancel)

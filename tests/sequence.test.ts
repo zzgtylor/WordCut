@@ -745,3 +745,126 @@ test('decoder padding past EOF is silent, including reads which straddle the las
     assert.deepEqual(combined.slice(actualEnd - first), padding)
   }
 })
+
+test('quota on a new clip only requires relinking that clip and preserves the cached original', async (t) => {
+  const { fingerprint } = await import('../src/project')
+  const assets = [material(), material(1)]
+  for (const a of assets) a.hash = await fingerprint(a.file)
+  const id = 'add-at-quota'
+  const first = initial(doc().tokens)
+  await saveDraft(id, 0, assets[0], first)
+  const x = join([fromTrack(first.tokens, 3), fromTrack(doc().tokens, 3, 1)])
+  const h = edit(first, { type: 'compose', document: x })
+  const put = IDBObjectStore.prototype.put
+  let attempts = 0
+  t.mock.method(
+    IDBObjectStore.prototype,
+    'put',
+    function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+      if (this.name === 'media') {
+        attempts++
+        throw new DOMException('full', 'QuotaExceededError')
+      }
+      return put.apply(this, args)
+    },
+  )
+  const track = renderTrack(assets, h.sequence)
+  await saveDraft(id, 1, track, h)
+  await saveDraft(id, 2, track, h)
+  assert.equal(attempts, 1)
+  assert.deepEqual((await listDrafts()).find((row) => row.id === id)?.external, [1])
+  const loaded = await loadDraft(
+    id,
+    undefined,
+    undefined,
+    async (file) => {
+      const hash = await fingerprint(file)
+      const original = assets.find((a) => a.hash === hash)!
+      return { ...original, file }
+    },
+    true,
+    [assets[1].file],
+  )
+  assert.deepEqual(loaded.history, h)
+  assert.equal(loaded.extras?.length, 1)
+  assert.deepEqual(edit(loaded.history, { type: 'undo' }).tokens, first.tokens)
+  await deleteDraft(id, 3)
+})
+
+test('a new multi-source draft reuses a shared primary even when its second file exceeds quota', async (t) => {
+  const { fingerprint } = await import('../src/project')
+  const assets = [material(), material(1)]
+  for (const a of assets) a.hash = await fingerprint(a.file)
+  const first = initial(doc().tokens)
+  await saveDraft('shared-main', 0, assets[0], first)
+  const x = join([fromTrack(first.tokens, 3), fromTrack(doc().tokens, 3, 1)])
+  const h = edit(first, { type: 'compose', document: x })
+  const put = IDBObjectStore.prototype.put
+  t.mock.method(
+    IDBObjectStore.prototype,
+    'put',
+    function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+      if (this.name === 'media') throw new DOMException('full', 'QuotaExceededError')
+      return put.apply(this, args)
+    },
+  )
+  const id = 'more-than-space'
+  await saveDraft(id, 0, renderTrack(assets, h.sequence), h)
+  assert.deepEqual((await listDrafts()).find((r) => r.id === id)?.external, [1])
+  await deleteDraft('shared-main', 1)
+  const restored = await loadDraft(
+    id,
+    undefined,
+    undefined,
+    async (file) => {
+      const hash = await fingerprint(file)
+      return { ...assets.find((a) => a.hash === hash)!, file }
+    },
+    false,
+    [assets[1].file],
+  )
+  assert.deepEqual(restored.history, h)
+  await deleteDraft(id, 1)
+})
+
+test('MP4 preflight follows rendered frames, excluding removed pictures and duplicate and audio-only sources', async () => {
+  const { exportVideoFiles } = await import('../src/videoCheck')
+  const video = { width: 1280, height: 720, fps: 30 }
+  const a = { ...material(0, 2), video },
+    b = { ...material(1, 2), video },
+    voice = material(2, 2)
+  const sequence = [0, 1, 2, 1].map((asset) => ({ asset, start: 0, end: 2 }))
+  const track = renderTrack([a, b, voice], sequence)
+  const words = tokenize(
+    sequence.map(({ asset }, i) => ({ text: 'clip' + asset, start: i * 2, end: i * 2 + 2, speaker: 'A' })),
+    8,
+  )
+  const plan = (omit: number[]) =>
+    buildPlan(
+      words.map((t, i) => ({ ...t, deleted: omit.includes(i) })),
+      8,
+    )
+  assert.deepEqual(exportVideoFiles(track, plan([])), [a.file, b.file])
+  assert.deepEqual(exportVideoFiles(track, plan([0])), [b.file])
+  assert.deepEqual(exportVideoFiles(track, plan([0, 1, 3])), [])
+  assert.equal(exportVideoFiles(track, plan([0, 1, 2, 3])), undefined)
+  assert.equal(exportVideoFiles(voice, plan([])), undefined)
+  assert.deepEqual(
+    exportVideoFiles(a, buildPlan(tokenize([{ text: 'hello', start: 0, end: 2, speaker: 'A' }], 2), 2)),
+    [a.file],
+  )
+  const sliver = renderTrack(
+    [a, b],
+    [
+      { asset: 0, start: 0, end: 0.001 },
+      { asset: 1, start: 0, end: 2 },
+    ],
+  )
+  assert.deepEqual(
+    exportVideoFiles(
+      sliver,
+      buildPlan(tokenize([{ text: 'all', speaker: 'A', start: 0, end: 2.001 }], 2.001), 2.001),
+    ),
+    [b.file],
+  )
+})

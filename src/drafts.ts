@@ -22,6 +22,8 @@ export interface DraftProject {
   tokens: Token[]
 }
 export interface DraftSummary {
+  /** Source indices whose bytes did not fit. Omitted for full and legacy drafts. */
+  external?: number[]
   sources?: SourceInfo[]
   id: string
   revision: number
@@ -45,13 +47,39 @@ export interface DraftSummary {
 const STORES = ['drafts', 'media', 'scripts', 'edits']
 const restored = new WeakMap<History, number>()
 
+const compact = new WeakSet<History>()
+export function editsOnly(history: History) {
+  return compact.has(history)
+}
 export function draftRevision(history: History) {
   return restored.get(history)
 }
 
 class DraftError extends Error {}
-function conflict() {
+export class NeedsOriginal extends DraftError {
+  constructor() {
+    super(
+      tr(
+        '剪辑已保存。请在草稿箱里重新选择原片。',
+        'Edits saved. Choose the original media again in Drafts.',
+      ),
+    )
+  }
+}
+function timedOut() {
   return new DraftError(
+    tr(
+      '本机草稿操作超时，无法确认结果。请保留原片并导出 JSON 备份，再重新打开草稿箱。',
+      'Local storage timed out. The result is unconfirmed. Keep your originals and back up JSON before reopening Drafts.',
+    ),
+  )
+}
+function quota(error: unknown) {
+  return error && typeof error === 'object' && 'name' in error && error.name === 'QuotaExceededError'
+}
+export class DraftConflict extends DraftError {}
+function conflict() {
+  return new DraftConflict(
     tr(
       '另一标签页修改或删除了这个草稿。为避免覆盖，请导出 JSON 项目。',
       'Another tab changed or deleted this draft. Export the project as JSON to keep your edits.',
@@ -69,7 +97,7 @@ function damaged() {
 
 export function draftMessage(error: unknown) {
   if (error instanceof DraftError) return error.message
-  if (error && typeof error === 'object' && 'name' in error && error.name === 'QuotaExceededError')
+  if (quota(error))
     return tr(
       '本机存储空间不足，草稿未保存。请导出 JSON 项目或释放空间。',
       'Not enough space to save the draft. Export the project as JSON or free up space.',
@@ -86,19 +114,31 @@ function connect(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open('wordcut-drafts', 1)
     let blocked = false
+    const timer = setTimeout(() => {
+      blocked = true
+      reject(timedOut())
+    }, 15000)
     req.onupgradeneeded = () => {
       const db = req.result
       db.createObjectStore('drafts', { keyPath: 'id' }).createIndex('byHash', 'hash')
       for (const name of STORES.slice(1)) db.createObjectStore(name)
     }
     req.onblocked = () => {
+      clearTimeout(timer)
       blocked = true
       reject(
         new DraftError(tr('请关闭其他 WordCut 标签页后重试。', 'Close other WordCut tabs and try again.')),
       )
     }
-    req.onsuccess = () => (blocked ? req.result.close() : resolve(req.result))
-    req.onerror = () => reject(req.error)
+    req.onsuccess = () => {
+      clearTimeout(timer)
+      if (blocked) req.result.close()
+      else resolve(req.result)
+    }
+    req.onerror = () => {
+      clearTimeout(timer)
+      reject(req.error)
+    }
   })
 }
 
@@ -116,7 +156,20 @@ async function transact<T>(
     return await new Promise<T>((resolve, reject) => {
       const tx = db.transaction(stores, mode)
       let result: T, problem: unknown
+      // A sleeping tab may deliver a completion late. Report an unknown
+      // outcome, never save over it. The next attempt must still match revision.
+      let expired = false
+      const timer = setTimeout(() => {
+        expired = true
+        reject(timedOut())
+        try {
+          tx.abort()
+        } catch {
+          /* The browser may already be committing. */
+        }
+      }, 90000)
       function guard(fn: () => void) {
+        if (expired) return
         try {
           fn()
         } catch (error) {
@@ -130,8 +183,14 @@ async function transact<T>(
           req.onsuccess = () => guard(() => then(req.result))
         },
       }
-      tx.oncomplete = () => resolve(result)
-      tx.onabort = () => reject(problem ?? tx.error)
+      tx.oncomplete = () => {
+        clearTimeout(timer)
+        resolve(result)
+      }
+      tx.onabort = () => {
+        clearTimeout(timer)
+        reject(problem ?? tx.error)
+      }
       guard(() =>
         run(access, (value) => {
           result = value
@@ -341,6 +400,10 @@ export async function saveDraft(
   track: Track,
   history: History,
 ): Promise<number> {
+  return (await writeDraft(id, revision, track, history)).revision
+}
+
+export async function writeDraft(id: string, revision: number, track: Track, history: History) {
   const { file, hash } = track
   if (!file?.size || !hash || !history.tokens.length) throw damaged()
   const partial = readPartial(track.partial, track.duration)
@@ -363,143 +426,190 @@ export async function saveDraft(
       throw damaged()
   }
   const stores = revision && !structured ? ['drafts', 'edits', 'scripts'] : STORES
-  return transact('readwrite', stores, ({ read, store }, result) => {
-    const index = store('drafts')
-    read(index.get(id), (old?: DraftSummary) => {
-      const boundary = old?.partial?.seconds
-      const completed = boundary !== undefined && !partial
-      const tail = history.tokens.at(-1)!
-      if (
-        old &&
-        !structured &&
-        !old.sources &&
-        !isMp3(track) &&
-        Math.abs(old.duration - track.duration) > DECODER_DRIFT
-      )
-        throw new DraftError(unsafeRecovery(false).message)
-      const corrected = old && (old.duration !== track.duration || old.scriptEnd !== tail.end)
-      const removedGuard =
-        old?.protectedFrom !== undefined &&
-        old.count === history.tokens.length + 1 &&
-        !isMp3(track) &&
-        track.duration <= old.protectedFrom &&
-        old.duration - track.duration <= DECODER_DRIFT
-      const appended =
-        corrected &&
-        history.tokens.length === old.count + 1 &&
-        tail.kind === 'pause' &&
-        tail.protected &&
-        (tail.start === old.duration ||
-          (old.scriptEnd === undefined &&
-            !isMp3(track) &&
-            Math.abs(tail.start - old.duration) <= DECODER_DRIFT)) &&
-        tail.end === track.duration
-      if (
-        (old?.revision ?? 0) !== revision ||
-        (old && old.hash !== hash) ||
-        (old &&
-          !completed &&
-          ((!structured &&
-            !old.sources &&
-            old.count !== history.tokens.length &&
-            !appended &&
-            !removedGuard) ||
-            old.partial?.seconds !== partial?.seconds ||
-            old.partial?.language !== partial?.language ||
-            old.partial?.model !== partial?.model))
-      )
-        throw conflict()
-      if (completed && !history.tokens.some((t) => t.kind === 'word' && t.end > boundary)) throw damaged()
-      if (!old) {
-        const media = store('media')
-        read(media.getKey(hash), (key) => {
-          if (key === undefined) media.add(file.slice(0, file.size, file.type), hash)
-        })
-      }
-      // A single word can replace the preview lock without changing the count.
-      // Replace the script, edits and marker atomically, retaining the same Blob.
-      if (structured) {
-        // Additional blobs belong to this draft. Keep them across undo/redo,
-        // reference the primary blob by its existing shared hash as before.
-        const media = store('media')
-        for (let i = 1; i < assets.length; i++) {
-          if (old?.sources?.[i]?.hash === assets[i].hash) continue
-          const f = assets[i].file
-          media.put(f.slice(0, f.size, f.type), [id, i])
-        }
-        for (let i = assets.length; i < (old?.sources?.length ?? 0); i++) media.delete([id, i])
-      }
-      if (!old || completed || corrected || structured || old.sources) {
-        store('scripts').put(
-          history.tokens.map(
-            ({
-              start,
-              end,
-              text,
-              originalText,
-              kind,
-              protected: guard,
-              reviewBefore,
-              audible,
-              breakBefore,
-              mediaOnly,
-              leadIn,
-              waveCut,
-              trim,
-            }) => ({
-              start,
-              end,
-              text: originalText ?? text,
-              ...(breakBefore ? { breakBefore: true } : {}),
-              ...(mediaOnly ? { mediaOnly: true } : {}),
-              ...(waveCut ? { waveCut: true } : {}),
-              ...(trim ? { trim } : {}),
-              ...(leadIn ? { leadIn } : {}),
-              kind,
-              ...(guard ? { protected: true } : {}),
-              ...(kind === 'pause' && reviewBefore ? { reviewBefore: true } : {}),
-              ...(kind === 'pause' && audible ? { audible: true } : {}),
-            }),
-          ),
-          id,
+  let attemptedMedia = false
+  const persist = (omitNewMedia: boolean) =>
+    transact<{ revision: number; editsOnly: boolean }>('readwrite', stores, ({ read, store }, result) => {
+      const index = store('drafts')
+      read(index.get(id), (old?: DraftSummary) => {
+        const boundary = old?.partial?.seconds
+        const completed = boundary !== undefined && !partial
+        const tail = history.tokens.at(-1)!
+        if (
+          old &&
+          !structured &&
+          !old.sources &&
+          !isMp3(track) &&
+          Math.abs(old.duration - track.duration) > DECODER_DRIFT
         )
-      }
-      const now = Date.now()
-      const meta: DraftSummary = {
-        id,
-        revision: revision + 1,
-        ...(structured
-          ? {
-              sources: assets.map((t) => ({
-                name: t.name,
-                hash: t.hash,
-                type: t.file.type,
-                bytes: t.file.size,
-                lastModified: t.file.lastModified,
-                duration: t.duration,
-                demo: t.demo,
-              })),
+          throw new DraftError(unsafeRecovery(false).message)
+        const corrected = old && (old.duration !== track.duration || old.scriptEnd !== tail.end)
+        const removedGuard =
+          old?.protectedFrom !== undefined &&
+          old.count === history.tokens.length + 1 &&
+          !isMp3(track) &&
+          track.duration <= old.protectedFrom &&
+          old.duration - track.duration <= DECODER_DRIFT
+        const appended =
+          corrected &&
+          history.tokens.length === old.count + 1 &&
+          tail.kind === 'pause' &&
+          tail.protected &&
+          (tail.start === old.duration ||
+            (old.scriptEnd === undefined &&
+              !isMp3(track) &&
+              Math.abs(tail.start - old.duration) <= DECODER_DRIFT)) &&
+          tail.end === track.duration
+        if (
+          (old?.revision ?? 0) !== revision ||
+          (old && old.hash !== hash) ||
+          (old &&
+            !completed &&
+            ((!structured &&
+              !old.sources &&
+              old.count !== history.tokens.length &&
+              !appended &&
+              !removedGuard) ||
+              old.partial?.seconds !== partial?.seconds ||
+              old.partial?.language !== partial?.language ||
+              old.partial?.model !== partial?.model))
+        )
+          throw conflict()
+        if (completed && !history.tokens.some((t) => t.kind === 'word' && t.end > boundary)) throw damaged()
+        const external: number[] = []
+        if (old?.external?.includes(0)) external.push(0)
+        if (!old && !omitNewMedia) {
+          const media = store('media')
+          read(media.getKey(hash), (key) => {
+            if (key === undefined) {
+              const bytes = file.slice(0, file.size, file.type)
+              attemptedMedia = true
+              media.add(bytes, hash)
             }
-          : {}),
-        title: track.title,
-        name: track.name,
-        duration: track.duration,
-        hash,
-        updated: now,
-        opened: now,
-        bytes: file.size,
-        type: file.type,
-        lastModified: file.lastModified,
-        demo: track.demo,
-        demoLang: track.demoLang,
-        partial,
-        count: history.tokens.length,
-        scriptEnd: tail.end,
-        protectedFrom: tail.kind === 'pause' && tail.protected ? tail.start : undefined,
-      }
-      store('edits').put(current, id)
-      index.put(meta)
-      result(meta.revision)
+          })
+        }
+        // A single word can replace the preview lock without changing the count.
+        // Replace the script, edits and marker atomically, retaining the same Blob.
+        if (structured) {
+          // Additional blobs belong to this draft. Keep them across undo/redo,
+          // reference the primary blob by its existing shared hash as before.
+          const media = store('media')
+          for (let i = 1; i < assets.length; i++) {
+            if (old?.sources?.[i]?.hash === assets[i].hash) {
+              if (old.external?.includes(i)) external.push(i)
+              continue
+            }
+            if (omitNewMedia) {
+              external.push(i)
+              if (old?.sources?.[i]) media.delete([id, i])
+              continue
+            }
+            const f = assets[i].file
+            const bytes = f.slice(0, f.size, f.type)
+            attemptedMedia = true
+            media.put(bytes, [id, i])
+          }
+          for (let i = assets.length; i < (old?.sources?.length ?? 0); i++) media.delete([id, i])
+        }
+        if (!old || completed || corrected || structured || old.sources) {
+          store('scripts').put(
+            history.tokens.map(
+              ({
+                start,
+                end,
+                text,
+                originalText,
+                kind,
+                protected: guard,
+                reviewBefore,
+                audible,
+                breakBefore,
+                mediaOnly,
+                leadIn,
+                waveCut,
+                trim,
+              }) => ({
+                start,
+                end,
+                text: originalText ?? text,
+                ...(breakBefore ? { breakBefore: true } : {}),
+                ...(mediaOnly ? { mediaOnly: true } : {}),
+                ...(waveCut ? { waveCut: true } : {}),
+                ...(trim ? { trim } : {}),
+                ...(leadIn ? { leadIn } : {}),
+                kind,
+                ...(guard ? { protected: true } : {}),
+                ...(kind === 'pause' && reviewBefore ? { reviewBefore: true } : {}),
+                ...(kind === 'pause' && audible ? { audible: true } : {}),
+              }),
+            ),
+            id,
+          )
+        }
+        const now = Date.now()
+        const meta: DraftSummary = {
+          id,
+          revision: revision + 1,
+          ...(structured
+            ? {
+                sources: assets.map((t) => ({
+                  name: t.name,
+                  hash: t.hash,
+                  type: t.file.type,
+                  bytes: t.file.size,
+                  lastModified: t.file.lastModified,
+                  duration: t.duration,
+                  demo: t.demo,
+                })),
+              }
+            : {}),
+          title: track.title,
+          name: track.name,
+          duration: track.duration,
+          hash,
+          updated: now,
+          opened: now,
+          bytes: file.size,
+          type: file.type,
+          lastModified: file.lastModified,
+          demo: track.demo,
+          demoLang: track.demoLang,
+          partial,
+          count: history.tokens.length,
+          scriptEnd: tail.end,
+          protectedFrom: tail.kind === 'pause' && tail.protected ? tail.start : undefined,
+        }
+        store('edits').put(current, id)
+        const finish = () => {
+          if (external.length) meta.external = external
+          index.put(meta)
+          result({ revision: meta.revision, editsOnly: external.length > 0 })
+        }
+        if (!old && omitNewMedia) {
+          // The quota failure may have been caused by a later asset. A
+          // primary already cached by another draft takes no extra space.
+          read(store('media').getKey(hash), (key) => {
+            if (key === undefined) external.unshift(0)
+            finish()
+          })
+        } else finish()
+      })
+    })
+  try {
+    return await persist(false)
+  } catch (error) {
+    // A request can succeed before the transaction itself aborts at commit.
+    // Only retry a confirmed quota failure that actually tried to cache bytes.
+    if (!attemptedMedia || !quota(error)) throw error
+    return persist(true)
+  }
+}
+
+/** A focus check should never reopen the media or change draft ordering. */
+export function checkDraftRevision(id: string, revision: number) {
+  return transact<void>('readonly', ['drafts'], ({ store, read }, done) => {
+    read(store('drafts').get(id), (row?: DraftSummary) => {
+      if (row?.revision !== revision) throw conflict()
+      done()
     })
   })
 }
@@ -520,8 +630,10 @@ export function deleteDraft(id: string, revision: number) {
       index.delete(id)
       store('edits').delete(id)
       store('scripts').delete(id)
-      read(index.index('byHash').count(row.hash), (count) => {
-        if (!count) store('media').delete(row.hash)
+      // Edits-only references require a relink and do not own a cached
+      // primary. Keep the Blob only for drafts that actually use it.
+      read(index.index('byHash').getAll(row.hash), (others: DraftSummary[]) => {
+        if (!others.some((d) => !d.external?.includes(0))) store('media').delete(row.hash)
         done()
       })
     })
@@ -541,9 +653,16 @@ export async function loadDraft(
   onStatus?: (s: string) => void,
   decode?: Decode,
   touch = true,
+  originals: readonly File[] = [],
 ): Promise<DraftProject> {
   signal?.throwIfAborted()
-  const { row, blob, script, edits, extraBlobs } = await transact<{
+  const {
+    row,
+    blob: cached,
+    script,
+    edits,
+    extraBlobs,
+  } = await transact<{
     extraBlobs: Blob[]
     row: DraftSummary
     blob: Blob
@@ -552,6 +671,7 @@ export async function loadDraft(
   }>('readonly', STORES, ({ store, read }, result) => {
     read(store('drafts').get(id), (row?: DraftSummary) => {
       if (!row) throw conflict()
+      if (row.external?.length && !originals.length) throw new NeedsOriginal()
       const script = store('scripts').get(id)
       const edits = store('edits').get(id)
       const related = row.sources?.slice(1).map((_, i) => store('media').get([id, i + 1])) ?? []
@@ -568,6 +688,37 @@ export async function loadDraft(
     })
   })
   signal?.throwIfAborted()
+  let blob = cached
+  if (row.external?.length) {
+    // Match by verified bytes, never by a filename, selection order or size alone.
+    const wanted = row.external.map((i) => row.sources?.[i] ?? (i === 0 ? row : undefined))
+    if (wanted.some((s) => !s)) throw damaged()
+    const missing = new Map(wanted.map((s) => [s!.hash, s!.bytes]))
+    const verified = new Map<string, File>()
+    for (const file of originals) {
+      if (!missing.size) break
+      if (![...missing.values()].includes(file.size)) continue
+      onStatus?.(tr('正在校验原片…', 'Verifying original media…'))
+      const hash = await fingerprint(file, signal)
+      if (missing.get(hash) === file.size) {
+        verified.set(hash, file)
+        missing.delete(hash)
+      }
+    }
+    signal?.throwIfAborted()
+    if (missing.size)
+      throw new DraftError(
+        tr(
+          '文件与草稿不匹配。请选择列出的所有原片，未修改草稿。',
+          'Selection does not match. Choose all listed originals. Your draft is unchanged.',
+        ),
+      )
+    row.external.forEach((i, n) => {
+      const original = verified.get(wanted[n]!.hash)!
+      if (i === 0) blob = original
+      else extraBlobs[i - 1] = original
+    })
+  }
   if (!blob || blob.size !== row.bytes) throw damaged()
   let history = unpack(script, edits, row)
   const file = new File([blob], row.name, { type: row.type, lastModified: row.lastModified })
@@ -650,6 +801,7 @@ export async function loadDraft(
       await verify(false)
     }
     signal?.throwIfAborted()
+    if (row.external?.length) compact.add(history)
     const partial = readPartial(row.partial, track.duration)
     return {
       track: { ...track, title: row.title, demoLang: row.demoLang, partial },
@@ -675,6 +827,7 @@ export async function latestDraft(
     return latest ? await loadDraft(latest.id, signal, onStatus, decode, false) : null
   } catch (error) {
     signal?.throwIfAborted()
+    if (error instanceof NeedsOriginal) throw error
     throw new DraftError(draftMessage(error))
   }
 }

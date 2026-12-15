@@ -41,7 +41,11 @@ test('offline retakes compare the words inside Chinese clauses but only cut whol
     assert.deepEqual([s.local, s.start, s.end], [true, 0, original.length - 1])
     const rows = roughItems(tokens, suggestions)
     assert.deepEqual(rows, roughItems(tokens))
-    const h = edit(initial(tokens), roughAction(rows))
+    const before = initial(tokens)
+    const review = original.join('').includes('重说')
+    assert.equal(!!rows[0].reviewFirst, review)
+    if (review) assert.equal(edit(before, roughAction(rows)), before)
+    const h = edit(before, roughAction(rows, 0.3, { confirmedRepeats: [rows[0].id] }))
     assert.equal(h.undo.length, 1)
     assert.ok(transcript(h.tokens).endsWith(corrected.join('')))
     // A stale underline cannot be applied after either take is manually removed.
@@ -265,4 +269,43 @@ test('a complete quoted turn survives cleanup, apostrophes and unrelated speaker
   checkFillers(dialogue, ['um'])
   const quote = timed(['Read', '“', 'We are here.', 'We are here.', '”', 'again.'])
   assert.deepEqual(roughItems(quote, [{ start: 2, end: 2, reason: 'model' }]), [])
+})
+
+test('Quick edits cannot remove either repeated filler or a hesitation inside a reviewed restart', () => {
+  checkFillers(timed(['然后', '然后', '我们继续。']), [], fillerWords)
+  checkFillers(
+    timed(['昨天，', '呃', '等一下，', '我重新说一遍。', '其实是今天。', '嗯，', '好的。']),
+    ['嗯，'],
+    fillerWords,
+  )
+})
+
+test('shortening a neighboring pause cannot erase the context needed to protect a correction', () => {
+  for (const index of [1, 2, 3, 4]) {
+    const tokens = timed(['早上八点，', '呃', '等一下，', '我重新说一遍。', '晚点再来。'], {
+      [index]: 0.55,
+    })
+    const rows = roughItems(tokens, [], { threshold: 0.4, keep: 0.2 })
+    assert.deepEqual(
+      rows.map((r) => [r.kind, r.reviewFirst]),
+      [['repeat', true]],
+      String(index),
+    )
+    const h = initial(tokens)
+    assert.equal(edit(h, roughAction(rows, 0.2, { threshold: 0.4 })), h)
+  }
+})
+
+test('optional Chinese connectors stay out of bulk edits even for ambiguous repeated turns', () => {
+  for (const word of ['然后', '那个', '就是']) {
+    for (const parts of [
+      [word, word + '，', '我们继续。'],
+      [word, '，', word, '我们继续吗？'],
+      [word, word, '不要继续。'],
+      [word, word, word, '这条路。'],
+    ])
+      checkFillers(timed(parts), [], fillerWords)
+    checkFillers(timed(['好，', word, '换个例子。']), [word], fillerWords)
+    checkFillers(timed(['到了，', word, word, '转弯。'], { 2: 1.3 }), [word, word], fillerWords)
+  }
 })

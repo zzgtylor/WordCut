@@ -318,13 +318,11 @@ test('a first draft rejected by Chromium storage still has a restorable backup a
     const inputs = dialog(page).locator('input[type=file]')
     await inputs.first().setInputFiles('public/voice/before.wav')
     await button(page, 'Project / JSON').click()
-    await inputs
-      .last()
-      .setInputFiles({
-        name: 'clock.json',
-        mimeType: 'application/json',
-        buffer: Buffer.from(JSON.stringify(words)),
-      })
+    await inputs.last().setInputFiles({
+      name: 'clock.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(words)),
+    })
     await button(page, 'Open project').click()
     await expect(page.locator('.draft-btn.error')).toBeVisible()
     await cut(page)
@@ -344,4 +342,169 @@ test('a first draft rejected by Chromium storage still has a restorable backup a
     await client.send('Storage.overrideQuotaForOrigin', { origin })
     await client.detach()
   }
+})
+
+test('a compact draft explicitly asks for the original, rejects a lookalike and preserves undo', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const add = IDBObjectStore.prototype.add
+    IDBObjectStore.prototype.add = function (...args: Parameters<typeof add>) {
+      if (this.name === 'media') throw new DOMException('full', 'QuotaExceededError')
+      return add.apply(this, args)
+    }
+  })
+  await open(page)
+  await cut(page)
+  await saved(page)
+  await expect(page.locator('.draft-btn.saved')).toContainText('Edits saved')
+  await expect(page.locator('.save-compact')).toContainText('original')
+  await button(page, 'Back up JSON').click()
+  const pending = page.waitForEvent('download')
+  await button(page, 'Export JSON').click()
+  const backup = JSON.parse(await readFile(await (await pending).path(), 'utf8'))
+  expect(backup.tokens[1].deleted).toBe(true)
+  await page.reload()
+  await expect(dialog(page)).toContainText('before.wav')
+  const files = dialog(page).locator('input[type=file]')
+  const copy = await readFile('public/voice/before.wav')
+  copy[copy.length - 1] ^= 1
+  await files.setInputFiles({ name: 'before.wav', mimeType: 'audio/wav', buffer: copy })
+  await expect(dialog(page).getByRole('alert')).toContainText('does not match')
+  await files.setInputFiles('public/voice/before.wav')
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(word(page, 1)).toHaveClass(/deleted/)
+  await expect(page.locator('.save-compact')).toBeVisible()
+  await button(page, 'Undo').click()
+  await expect(word(page, 1)).not.toHaveClass(/deleted/)
+  await saved(page)
+  await expect(page.locator('.draft-btn.saved')).toContainText('Edits saved')
+})
+
+test('an embedded project accepts a File handed off by the containing page', async ({ page }) => {
+  await page.goto('./')
+  await en(page).click()
+  const fields = dialog(page).locator('input[type=file]')
+  const sameWindow = await fields.first().evaluate(async (field: HTMLInputElement) => {
+    const source = await (await fetch('voice/before.wav')).blob()
+    const frame = document.body.appendChild(document.createElement('iframe'))
+    const other = frame.contentWindow as Window & typeof globalThis
+    const f = new other.File([source], 'handed-off.wav', { type: 'audio/wav' })
+    const transfer = new DataTransfer()
+    transfer.items.add(f)
+    field.files = transfer.files
+    const same = field.files[0] instanceof Blob
+    field.dispatchEvent(new Event('change', { bubbles: true }))
+    return same
+  })
+  expect(sameWindow).toBe(false)
+  await button(page, 'Project / JSON').click()
+  await fields.last().setInputFiles({
+    name: 'embedded.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(words)),
+  })
+  await button(page, 'Open project').click()
+  await expect(dialog(page)).toHaveCount(0, { timeout: 5000 })
+  await saved(page)
+  await expect(word(page, 0)).toContainText('公开介绍')
+})
+
+test('a running export guards navigation independently of an already saved draft', async ({ page }) => {
+  await open(page)
+  const leaving = () =>
+    page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))
+  expect(await leaving()).toBe(true)
+  let resume!: () => void
+  const blocked = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  await page.route('**/wav-*.js', async (route) => {
+    await blocked
+    await route.continue()
+  })
+  const downloads: string[] = []
+  page.on('download', (item) => downloads.push(item.suggestedFilename()))
+  try {
+    await button(page, 'Export').click()
+    await button(page, 'Export WAV').click()
+    await expect(dialog(page).getByRole('progressbar')).toBeVisible()
+    expect(await leaving()).toBe(false)
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })))
+    await expect(dialog(page).getByRole('progressbar')).toBeVisible()
+    await dialog(page).getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog(page)).toHaveCount(0)
+    expect(await leaving()).toBe(true)
+  } finally {
+    resume()
+  }
+  const wave = page.waitForEvent('download')
+  await button(page, 'Export').click()
+  await button(page, 'Export WAV').click()
+  expect((await wave).suggestedFilename()).toBe('before-edited.wav')
+  expect(downloads).toEqual(['before-edited.wav'])
+  expect(await leaving()).toBe(true)
+})
+
+test('a returning tab detects a newer saved edit and can reopen that revision after confirmation', async ({
+  page,
+  context,
+}) => {
+  await open(page)
+  const other = await context.newPage()
+  await other.goto('./')
+  await saved(other)
+  await cut(other, 1)
+  await saved(other)
+  await page.bringToFront()
+  await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))
+  await expect(page.locator('.save-failed')).toContainText('Another tab')
+  await expect(word(page, 1)).not.toHaveClass(/deleted/)
+  await cut(page, 2)
+  await expect(page.locator('.save-failed')).toContainText('Another tab')
+  await button(page, 'Drafts').click()
+  await button(page, 'Switch without saving…').click()
+  await button(page, 'Discard changes').click()
+  await expect(dialog(page).locator('.draft-current')).toContainText('Newer version')
+  await expect(dialog(page).getByRole('button', { name: /Delete draft/ })).toHaveCount(0)
+  await dialog(page).locator('.draft-open').click()
+  await expect(dialog(page)).toHaveCount(0)
+  await saved(page)
+  await expect(word(page, 1)).toHaveClass(/deleted/)
+  await expect(word(page, 2)).not.toHaveClass(/deleted/)
+  await expect(page.locator('.save-failed')).toHaveCount(0)
+})
+
+test('refocusing after a draft was deleted does not recreate it or claim the old tab is saved', async ({
+  page,
+  context,
+}) => {
+  await open(page)
+  await cut(page, 1)
+  await saved(page)
+  const other = await context.newPage()
+  await open(other)
+  await button(other, 'Drafts').click()
+  await expect(dialog(other).locator('.draft-entry')).toHaveCount(2)
+  await dialog(other)
+    .getByRole('button', { name: /^Delete draft / })
+    .click()
+  await button(other, 'Delete draft').click()
+  await expect(dialog(other).locator('.draft-entry')).toHaveCount(1)
+  await page.bringToFront()
+  await page.evaluate(() => dispatchEvent(new Event('focus')))
+  await expect(page.locator('.save-failed')).toContainText('Another tab')
+  await expect(page.locator('.draft-btn.saved')).toHaveCount(0)
+  await expect(word(page, 1)).toHaveClass(/deleted/)
+  await button(page, 'Retry save').click()
+  await expect(page.locator('.save-failed')).toContainText('Another tab')
+  const copy = page.waitForEvent('download')
+  await button(page, 'Back up JSON').click()
+  await button(page, 'Export JSON').click()
+  const snapshot = JSON.parse(await readFile(await (await copy).path(), 'utf8'))
+  expect(snapshot.tokens[1].deleted).toBe(true)
+  await other.reload()
+  await saved(other)
+  await button(other, 'Drafts').click()
+  await expect(dialog(other).locator('.draft-entry')).toHaveCount(1)
 })

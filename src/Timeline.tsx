@@ -27,6 +27,7 @@ export function slider(value: number, min: number, max: number) {
 
 interface Props {
   buffer: AudioSource
+  suspendPeaks?: boolean
   edited: Plan
   original: boolean
   swap: () => void
@@ -34,7 +35,7 @@ interface Props {
   p: Player
   selection?: { start: number; end: number }
 }
-export function Timeline({ buffer, edited, original, swap, p, selection, waveCut }: Props) {
+export function Timeline({ buffer, suspendPeaks, edited, original, swap, p, selection, waveCut }: Props) {
   const [zoom, setZoom] = useState(1)
   const [rateMenu, setRateMenu] = useState(false)
   const [mutedValue, setMutedValue] = useState(0.85)
@@ -145,12 +146,13 @@ export function Timeline({ buffer, edited, original, swap, p, selection, waveCut
     const r = new ResizeObserver(draw)
     r.observe(c)
     draw()
-    const off = buffer.onPeaks?.(draw)
+    // Keep the existing waveform visible while the export owns decoding.
+    const off = suspendPeaks ? undefined : buffer.onPeaks?.(draw)
     return () => {
       off?.()
       r.disconnect()
     }
-  }, [width, peaks, edited, original, buffer])
+  }, [width, peaks, edited, original, buffer, suspendPeaks])
   const seek = (e: PointerEvent<HTMLDivElement>) =>
     p.seek(((e.clientX - e.currentTarget.getBoundingClientRect().left) / width) * duration)
   return (

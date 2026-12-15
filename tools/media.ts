@@ -13,6 +13,9 @@ type Stream = {
   codec_type: string
   width: number
   height: number
+  color_transfer?: string
+  color_primaries?: string
+  color_space?: string
   avg_frame_rate: string
   duration: string
   sample_rate: string
@@ -28,7 +31,7 @@ async function probe(file: string) {
     '-protocol_whitelist',
     'file,pipe',
     '-show_entries',
-    'stream=index,codec_type,width,height,avg_frame_rate,start_time,duration,sample_rate,channels:stream_disposition=attached_pic:stream_side_data=rotation:format=start_time,duration',
+    'stream=index,codec_type,width,height,color_transfer,color_primaries,color_space,avg_frame_rate,start_time,duration,sample_rate,channels:stream_disposition=attached_pic:stream_side_data=rotation:format=start_time,duration',
     '-of',
     'json',
     file,
@@ -118,7 +121,12 @@ export async function initialize(script: string, paths: string[]): Promise<Job> 
 const seconds = (time: number) => time.toFixed(9)
 const even = (n: number) => Math.ceil(n / 2) * 2
 type Clip = CutPlan['clips'][number] & { frames: number; samples: number }
-type Picture = { width: number; height: number; fps: number }
+type Picture = { width: number; height: number; fps: number; rec709: boolean }
+const hdr = (s?: Stream) => s?.color_transfer === 'arib-std-b67' || s?.color_transfer === 'smpte2084'
+// Convert HLG/PQ in linear light. Relabelling BT.2020 pixels as SDR would
+// change their appearance without actually converting the transfer function.
+const toSDR =
+  'zscale=transfer=linear:npl=100,format=gbrpf32le,zscale=primaries=bt709,tonemap=tonemap=mobius:desat=2,zscale=transfer=bt709:matrix=bt709:range=tv,format=yuv420p,'
 
 // Decode bounded batches. Every input seeks independently, so a late cut does
 // not require buffering the preceding hours or decoding intervening speech.
@@ -165,8 +173,10 @@ async function batch(
         // the final picture in place until its actual presentation end.
         const phase = seconds(clip.offset - Math.round(clip.offset * fps) / fps)
         const pts = `if(eq(N,0),${delay}/TB,max(${delay}/TB,PTS+${phase}/TB))`
+        const tone = hdr(file.picture) ? toSDR : ''
+        const color = video.rec709 ? ':out_color_matrix=bt709:out_range=tv' : ''
         filters.push(
-          `[${i}:${file.picture.index}]setpts='${pts}',scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuv420p[fg${i}]`,
+          `[${i}:${file.picture.index}]setpts='${pts}',${tone}scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2${color},setsar=1,format=yuv420p[fg${i}]`,
         )
         v += `[fg${i}]overlay=eof_action=pass:repeatlast=0:x=(W-w)/2:y=(H-h)/2,`
       }
@@ -185,9 +195,14 @@ async function batch(
   const videoLabels = labels.filter((l) => l.startsWith('[v'))
   const audioLabels = labels.filter((l) => l.startsWith('[a'))
   if (video && videoLabels.length) {
+    // The black overlay base has no transfer or primaries. Attach those to
+    // the converted frames as well as the encoder, including after concat.
+    const color = video.rec709
+      ? ',setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=limited'
+      : ''
     filters.push(
       videoLabels.join('') +
-        `concat=n=${videoLabels.length}:v=1:a=0,settb=expr=1/${video.fps},setpts=N[video]`,
+        `concat=n=${videoLabels.length}:v=1:a=0,settb=expr=1/${video.fps},setpts=N${color}[video]`,
     )
   }
   filters.push(audioLabels.join('') + `concat=n=${audioLabels.length}:v=0:a=1,asetpts=N/SR/TB[audio]`)
@@ -210,11 +225,31 @@ async function batch(
       '18',
       '-pix_fmt',
       'yuv420p',
+      ...(video.rec709
+        ? ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv']
+        : []),
+      '-map_metadata',
+      '-1',
+      '-map_chapters',
+      '-1',
     )
   if (intermediate && videoLabels.length) args.push(output + '.mkv')
   const sound = intermediate ? output + '.wav' : output
   args.push('-map', '[audio]', ...encoding(sound), sound)
-  await execute('ffmpeg', args)
+  try {
+    await execute('ffmpeg', args)
+  } catch (error) {
+    if (
+      video &&
+      clips.some((c) => hdr(files[c.asset].picture)) &&
+      error instanceof Error &&
+      /No such filter.*(?:zscale|tonemap)/i.test(error.message)
+    )
+      throw new Error(
+        'HDR to SDR requires FFmpeg with zscale and tonemap. Export an XML timeline to keep the HDR originals.',
+      )
+    throw error
+  }
 }
 function encoding(out: string) {
   switch (extname(out).toLowerCase()) {
@@ -244,10 +279,18 @@ export async function render(job: Job, paths: string[], out: string, fps?: numbe
   const result = plan(job)
   const files = await originals(paths, job.sources)
   const picture = files.find((f) => f.metadata.video)?.metadata.video
+  const pictures = new Set(result.clips.map((c) => files[c.asset].picture).filter(Boolean))
+  const rec709 =
+    [...pictures].some(hdr) ||
+    (pictures.size > 0 &&
+      [...pictures].every(
+        (p) => p?.color_transfer === 'bt709' && p.color_primaries === 'bt709' && p.color_space === 'bt709',
+      ))
   if (ext === '.mp4' && !picture) throw new Error('MP4 needs a video source')
   const video =
     ext === '.mp4' && picture
       ? {
+          rec709,
           width: even(picture.width),
           height: even(picture.height),
           fps: fps ?? Math.round(picture.fps * 1000) / 1000,

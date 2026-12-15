@@ -21,6 +21,7 @@ curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-connrefused
 curl -fsSI "$url/" | grep '200 OK'
 curl -fsS "$url/" | grep '<title>WordCut'
 curl -fsS "$url/listening.html" | grep 'Blind listening'
+curl -fsS "$url/feedback.html" | grep 'WordCut · Feedback'
 curl -fsS "$url/voice/before.wav" -o "$temp/voice.wav"
 cmp "$temp/voice.wav" public/voice/before.wav
 curl -fsS "$url/demo-en.mp3" -o "$temp/demo.mp3"
