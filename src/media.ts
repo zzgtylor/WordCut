@@ -3,7 +3,7 @@ import { PAD, converter } from './resample'
 import type { Input, InputAudioTrack, InputVideoTrack, AudioSampleSink } from 'mediabunny'
 import { tr } from './i18n'
 import { fingerprint, type Track } from './project'
-import type { AudioSource } from './source'
+import { readOptions, type AudioSource } from './source'
 
 type Progress = (text: string) => void
 type Bunny = typeof import('mediabunny')
@@ -24,7 +24,7 @@ function openMedia(m: Bunny, file: File) {
   return new m.Input({
     // Only standalone formats. In particular, do not follow URLs from playlist inputs.
     formats: [m.MP4, m.QTFF, m.MP3, m.WAVE, m.ADTS, m.OGG, m.FLAC, m.WEBM, m.MATROSKA],
-    source: new m.BlobSource(file, { maxCacheSize: 8 * MiB }),
+    source: new m.BlobSource(file, readOptions(8 * MiB)),
   })
 }
 

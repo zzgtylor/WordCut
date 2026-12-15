@@ -21,6 +21,7 @@ import {
 import { paintCaption, activeCues, type BurnIn } from './captionStyle'
 import { sourceFrames } from './exports'
 import { movieDurationPatches } from './movieTiming'
+import { readOptions } from './source'
 import { createMixer } from './mix'
 import { hasPicture } from './videoSync'
 import { tr } from './i18n'
@@ -152,7 +153,7 @@ export async function encodeMp4(
         currentFile = source.file
         input = new Input({
           formats: [MP4, QTFF, WEBM, MATROSKA],
-          source: new BlobSource(source.file, { maxCacheSize: 8 * 1024 ** 2 }),
+          source: new BlobSource(source.file,readOptions(8 * 1024 ** 2)),
         })
       }
       const v = await input.getPrimaryVideoTrack()

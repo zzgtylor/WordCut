@@ -11,3 +11,32 @@ export interface AudioSource {
   dispose?: () => void
   onPeaks?: (fn: () => void) => () => void
 }
+
+/** BlobSource may read ahead after it has fulfilled every pending request.
+ * Those speculative failures have no caller. A requested read still rejects. */
+export function readOptions(maxCacheSize: number) {
+  let warned = false
+  return {
+    maxCacheSize,
+    handleUnhandledError(error: unknown) {
+      if (warned) return
+      warned = true
+      // Avoid including source paths or file names in the console.
+      console.warn(
+        'WordCut: media read-ahead failed.',
+        error instanceof DOMException ? error.name : 'ReadError',
+      )
+    },
+  }
+}
+
+/** Dispose readers before WebKit tears down file access. A bfcache entry
+ * can resume without remounting its editor, so keep those buffers alive. */
+export function releaseOnExit(page: Window, readers: () => Iterable<Pick<AudioSource, 'dispose'>>) {
+  function release(event: PageTransitionEvent) {
+    if (event.persisted) return
+    for (const reader of new Set(readers())) reader.dispose?.()
+  }
+  page.addEventListener('pagehide', release)
+  return () => page.removeEventListener('pagehide', release)
+}

@@ -59,6 +59,7 @@ import { AiDialog } from './AiDialog'
 import { demoTools } from './demoTools'
 import type { Suggestion } from './ai'
 import { DraftDialog } from './DraftDialog'
+import { releaseOnExit } from './source'
 import { latestDraft, NeedsOriginal } from './drafts'
 import { useDrafts } from './useDrafts'
 import { fingerprint, type Track } from './project'
@@ -1098,6 +1099,7 @@ function Editor({
 }
 function App() {
   const latest = useRef<Track[]>([])
+  useEffect(() => releaseOnExit(window, () => latest.current.map((t) => t.buffer)), [])
   const [project, setProject] = useState<Project | null>(null)
   const [error, setError] = useState(false)
   const [version, setVersion] = useState(0)

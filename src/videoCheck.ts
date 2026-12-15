@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { localMediaFile } from './media'
+import { readOptions } from './source'
 import type { Track } from './project'
 import { tr } from './i18n'
 import { AUDIO_BITRATE, DOWNLOAD_LIMIT_MB, videoSettings, type Resolution } from './videoSettings'
@@ -64,7 +65,7 @@ export function useVideoCheck(
       if (cancelled) return
       const input = new m.Input({
         formats: [m.MP4, m.QTFF, m.WEBM, m.MATROSKA],
-        source: new m.BlobSource(localMediaFile(source), { maxCacheSize: 2 * 1024 ** 2 }),
+        source: new m.BlobSource(localMediaFile(source),readOptions(2 * 1024 ** 2)),
       })
       dispose = () => {
         dispose = undefined
