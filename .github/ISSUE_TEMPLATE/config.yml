@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: "Try WordCut and share a result / 试剪反馈"
+    url: https://zzgtylor.github.io/WordCut/feedback.html
+    about: "Prepare a short note without uploading your recording / 本机生成简短反馈，无需上传原片"
   - name: "Help and workflow questions / 使用答疑"
     url: https://github.com/zzgtylor/WordCut/discussions
     about: "Ask how to edit or integrate WordCut / 咨询剪辑及接入方法"

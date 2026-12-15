@@ -5,6 +5,7 @@
 !vite.config.ts
 !index.html
 !listening.html
+!feedback.html
 !LICENSE
 !src/
 !src/**

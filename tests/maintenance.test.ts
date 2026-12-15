@@ -41,3 +41,18 @@ test('package versions, release notes and install examples agree', () => {
     assert.ok(read('docs/developers.md').includes(name), name)
   }
 })
+
+test('the container build includes each Studio HTML entry', async () => {
+  const config = (await import('../vite.config')).default
+  const entries = config.build?.rollupOptions?.input
+  assert.ok(Array.isArray(entries) && entries.length)
+  const allowed = read('.dockerignore').split(/\r?\n/)
+  const inputs = read('Dockerfile')
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith('COPY '))
+    .flatMap((line) => line.split(/\s+/))
+  for (const file of entries) {
+    assert.ok(allowed.includes('!' + file), file + ' excluded from Docker context')
+    assert.ok(inputs.includes(file), file + ' missing from Docker build')
+  }
+})
