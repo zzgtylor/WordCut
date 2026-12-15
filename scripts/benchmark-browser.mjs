@@ -11,7 +11,10 @@ const exec = promisify(callback)
 const mib = (n) => Math.round(n / 1048576)
 const now = () => Math.round(performance.now())
 const demo = JSON.parse(await readFile('src/demo-en.json', 'utf8'))
-const cases = process.argv.slice(2)
+const args = process.argv.slice(2)
+const ephemeral = args.includes('--ephemeral')
+const draftsOnly = args.includes('--drafts-only')
+const cases = args.filter((arg) => arg !== '--ephemeral' && arg !== '--drafts-only')
 if (!cases.length) cases.push('1:wav', '1:mp3', '3:wav', '3:mp3', '8:wav', '8:mp3')
 for (const id of cases) assert.match(id, /^(1|3|8):(wav|mp3)$/)
 const executablePath = process.env.WORDCUT_CHROME
@@ -81,6 +84,7 @@ async function run(id, url, dir) {
   const disk = await statfs(dir)
   const result = {
     id,
+    session: ephemeral ? 'ephemeral' : 'persistent',
     os: platform() + ' ' + release(),
     ramMiB: mib(totalmem()),
     freeMiB: mib(freemem()),
@@ -91,13 +95,16 @@ async function run(id, url, dir) {
   assert.ok(result.diskMiB > mib(duration * 48000) * 4 + 1024, 'Insufficient working space')
   const words = await fixture(media, duration, codec)
   result.sourceBytes = (await stat(media)).size
-  const context = await chromium.launchPersistentContext(join(dir, 'profile'), {
-    locale: 'en-US',
-    viewport: { width: 1366, height: 768 },
+  const display = { locale: 'en-US', viewport: { width: 1366, height: 768 } }
+  const options = {
     executablePath,
     channel: executablePath ? undefined : 'chrome',
     args: ['--disable-webgpu', '--enable-precise-memory-info'],
-  })
+  }
+  const opened = ephemeral ? await chromium.launch(options) : null
+  const context = opened
+    ? await opened.newContext(display)
+    : await chromium.launchPersistentContext(join(dir, 'profile'), { ...display, ...options })
   const errors = []
   let interval, diagnosticPage
   try {
@@ -208,9 +215,24 @@ async function run(id, url, dir) {
     }
     console.error(id, 'seek + cut', result.seekMs)
     await saved()
-    console.error(id, 'saved')
+    result.savedMs = now() - mark
+    result.relink = await page.locator('.save-compact').isVisible()
+    if (result.relink) {
+      await button('Back up JSON').click()
+      const pending = page.waitForEvent('download')
+      await button('Export JSON').click()
+      const file = await (await pending).path()
+      const project = JSON.parse(await readFile(file, 'utf8'))
+      assert.ok(project.tokens.some((t) => t.text === 'cat.' && t.deleted))
+      result.backupBytes = (await stat(file)).size
+    }
+    console.error(id, 'saved', result.relink ? 'edits only' : 'including original', result.savedMs)
     const reload = now()
     await page.reload()
+    if (result.relink) {
+      await page.locator('.draft-list input[type=file]').setInputFiles(media)
+      await page.locator('.save-compact').waitFor()
+    }
     await page.locator('.token.deleted').filter({ hasText: 'cat.' }).waitFor({ timeout: 600000 })
     result.reloadMs = now() - reload
     await button('Undo').click()
@@ -220,6 +242,12 @@ async function run(id, url, dir) {
       Math.round((await navigator.storage.estimate()).usage / 1048576),
     )
     console.error(id, 'reload + undo OK', result.reloadMs)
+    if (draftsOnly) {
+      await sample()
+      assert.deepEqual(errors, [])
+      console.log(JSON.stringify(result))
+      return
+    }
     const render = async () => {
       await button('Export').click()
       await button('Export WAV').click()
@@ -317,6 +345,7 @@ async function run(id, url, dir) {
   } finally {
     clearInterval(interval)
     await context.close()
+    await opened?.close()
   }
 }
 
