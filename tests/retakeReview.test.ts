@@ -112,3 +112,84 @@ test('bulk actions and wider model proposals cannot silently remove facts or bot
   )
   assert.deepEqual(edit(partial, { type: 'undo' }).tokens, before.tokens)
 })
+
+test('spoken correction cues survive alternate Chinese segmentation and brief pauses', () => {
+  for (const cue of [
+    ['我说错了，我重来一遍。'],
+    ['我', '說錯了，', '讓我', '重新說一下。'],
+    ['我刚才说错了。', '重录一次。'],
+    ['抱歉，', '我', '重新讲一遍。'],
+    ['不对，重来。'],
+    ['等一下，', '让我', '重说一遍。'],
+  ]) {
+    const parts = ['车票是周二，', ...cue, '明早出发。']
+    assert.deepEqual(spans(parts), [[1, cue.length, true]], cue.join('|'))
+  }
+  const raw = words(['车票是周二，', '我说错了，', '重来一遍。', '明早出发。'])
+  for (const [i, w] of raw.entries()) {
+    w.start = i * 0.77
+    w.end = w.start + 0.26
+  }
+  const ts = tokenize(raw, 2.61)
+  assert.equal(ts.length, 7)
+  const found = localRetakes(ts)
+  assert.deepEqual(
+    found.map((r) => [r.start, r.end, r.reviewFirst]),
+    [[2, 4, true]],
+  )
+  for (const idx of [1, 3, 5]) {
+    for (const attrs of [
+      { reviewBefore: true },
+      { audible: true },
+      { deleted: true },
+      { keep: 0.25 },
+      { breakBefore: true },
+      { protected: true },
+      { mediaOnly: true },
+      { speaker: 'B' },
+    ]) {
+      const unsafe = ts.map((t, i) => (i === idx ? { ...t, ...attrs } : t))
+      assert.deepEqual(localRetakes(unsafe), [], JSON.stringify({ idx, attrs }))
+    }
+  }
+  const late = ts.map((t, i) => (i > 4 ? { ...t, start: t.start + 1, end: t.end + 1 } : t))
+  assert.deepEqual(localRetakes(late), [])
+})
+
+test('a restarted subject can share its timestamp with a verb, keeping the complete word intact', () => {
+  for (const t of [
+    ['我', '我觉得今天可以。'],
+    ['我，', '我想先试试。'],
+    ['结束。', '他', '他准备好了。'],
+    ['我', '我認為這樣可以。'],
+  ]) {
+    assert.deepEqual(spans(t), [[t.length - 2, t.length - 2, true]])
+    const rows = roughItems(timed(t))
+    assert.equal(selectRows(new Set(), rows, true).size, 0)
+  }
+  for (const t of [
+    ['我我觉得可以。'],
+    ['我', '我们出发。'],
+    ['我', '我不想去。'],
+    ['我', '我想？'],
+    ['她说，', '我', '我觉得可以。'],
+    ['她', '她们先走。'],
+    ['我！', '我想喝茶。'],
+    ['他问，', '我说错了，我重来一遍？', '听众点头。'],
+    ['他没有', '我说错了，重来一遍。', '行了。'],
+    ['我', '我想', '我想要。'],
+    ['不对，', '重来一次。', '我觉得可以。'],
+  ])
+    assert.deepEqual(spans(t), [], t.join('|'))
+})
+
+test('a split preceding quotation or negation cannot expose the tail of a blocked cue', () => {
+  for (const left of [['她', '说，'], ['比如'], ['他', '没', '有'], ['请', '不', '要'], ['对方说，']]) {
+    for (const cue of [
+      ['我', '说错了，', '我重来一次。'],
+      ['等一下，', '让我重说一遍。'],
+    ]) {
+      assert.deepEqual(spans([...left, ...cue, '明早再来。']), [], left.join('|') + cue.join('|'))
+    }
+  }
+})
