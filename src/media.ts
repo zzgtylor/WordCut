@@ -293,6 +293,7 @@ function pagedSource(
     length,
     duration: length / sampleRate,
     numberOfChannels,
+    downmixed: numberOfChannels < channels,
     sampleRate,
     peaks,
     async read(start, end) {

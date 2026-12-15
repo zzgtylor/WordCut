@@ -8,6 +8,7 @@ import { recognitionText } from './recognitionText'
 import { completeHistory } from './partial'
 import { inspectGaps } from './intake'
 import { transcribeLocal, preferredDevice } from './localAsr'
+import { clearCheckpoints, type PendingCheckpoints } from './localCheckpoint'
 import type { History } from './edl'
 
 // Opening from the preview bar starts one local job. A close, retry, or editor
@@ -36,7 +37,9 @@ export function ContinueDialog({
       setStatus(tr('准备继续转写…', 'Preparing to resume…'))
       try {
         signal.throwIfAborted()
+        const pendingCheckpoints: PendingCheckpoints = []
         const raw = await transcribeLocal(track.buffer, {
+          pendingCheckpoints,
           signal,
           device: attempt ? 'cpu' : preferredDevice(),
           startSeconds: partial.seconds,
@@ -57,6 +60,7 @@ export function ContinueDialog({
         next.tokens = await inspectGaps(next.tokens, track.buffer, signal)
         signal.throwIfAborted()
         finish(next, notice)
+        void clearCheckpoints(pendingCheckpoints)
       } catch (e) {
         if (!signal.aborted) setError(message(e))
       }

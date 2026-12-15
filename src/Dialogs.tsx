@@ -26,6 +26,7 @@ import { type LocalModel, modelMB, isModelCached } from './localModel'
 import { recognitionText } from './recognitionText'
 import { diskAvailable, mediaNote, movieAdvice, useVideoCheck } from './videoCheck'
 import { transcribeLocal, preferredDevice, rememberDevice, type DeviceChoice } from './localAsr'
+import { clearCheckpoints, MAX_CHECKPOINT_JOBS, type PendingCheckpoints } from './localCheckpoint'
 import { inspectGaps, parseCaptions, isCaptionFile } from './intake'
 import { partialTokens } from './partial'
 import { Modal } from './Modal'
@@ -108,6 +109,18 @@ export const message = (e: unknown) =>
     : e instanceof Error
       ? e.message
       : tr('操作失败，请重试。', 'Something went wrong. Please try again.')
+export function BatchNotice({ count }: { count: number }) {
+  if (count <= MAX_CHECKPOINT_JOBS) return null
+  return (
+    <p className="warning" role="note">
+      {tr(
+        `浏览器最多保留 ${MAX_CHECKPOINT_JOBS} 个转写任务的进度。这批素材可以一起导入，中断后部分文件可能需要重新转写。`,
+        `This browser keeps progress for up to ${MAX_CHECKPOINT_JOBS} transcription jobs. You can import the whole batch, but a retry may need to transcribe some files again.`,
+      )}
+    </p>
+  )
+}
+
 export function ErrorNote({ error }: { error: string }) {
   return error ? (
     <p className="error" role="alert">
@@ -438,10 +451,12 @@ export function ImportDialog({
       if (!signal.aborted) setStatus(s)
     }
     const warnings: string[] = []
+    const pendingCheckpoints: PendingCheckpoints = []
     function commit(p: Project) {
       signal.throwIfAborted()
       used = true
       load(p, warnings.join(' '))
+      void clearCheckpoints(pendingCheckpoints)
     }
     try {
       setError('')
@@ -468,7 +483,7 @@ export function ImportDialog({
           0,
           signal,
           progress,
-          mode === 'device' ? { language: spoken, model } : undefined,
+          mode === 'device' ? { language: spoken, model, pendingCheckpoints } : undefined,
         )
         track = result.sources[0]
         extras = result.sources.slice(1)
@@ -551,6 +566,7 @@ export function ImportDialog({
           language: spoken,
           model,
           mediaHash: track.pendingHash ?? track.hash,
+          pendingCheckpoints,
           maxSeconds: seconds,
           onProgress: progress,
         })
@@ -832,6 +848,7 @@ export function ImportDialog({
             ' Reimport the same file with matching language and model to resume a long job.',
           )}
       </p>
+      {mode === 'device' && <BatchNotice count={recordings.length} />}
       {hasEdits && (
         <p className="warning">
           {tr(

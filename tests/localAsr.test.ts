@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { transcribeLocal, type AsrRequest, type AsrResponse } from '../src/localAsr'
 import { buildPlan, edit, gapStatus, initial, tokenize, type Word } from '../src/edl'
 import {
+  type Chunk,
   alignedWords,
   mergeWindow,
   readMono,
@@ -13,6 +14,8 @@ import {
   activeTail,
 } from '../src/localAsrAudio'
 import type { AudioSource } from '../src/source'
+import { roughItems, roughAction } from '../src/rough'
+import { repairWindow } from '../src/repair'
 
 function source(duration: number, rate = 24000): AudioSource {
   return {
@@ -221,6 +224,169 @@ function simulate(t: TestContext, respond: (message: AsrRequest, reply: (v: AsrR
   return state
 }
 
+// A timestamp can fall inside the previous syllable on one model and inside
+// the next syllable on another. Keep the transcript and the manual review.
+function cueRecording(mode: 'voice' | 'noise' | 'opposed' | 'short', channels = 1, rate = 16000) {
+  const audio = source(3.6, rate)
+  audio.numberOfChannels = channels
+  audio.read = async (lo, hi) =>
+    Array.from({ length: channels }, (_, c) =>
+      Float32Array.from({ length: hi - lo }, (_, i) => {
+        const at = (i + lo) / rate
+        const quiet =
+          (at >= 1.14 && at < (mode === 'short' ? 1.24 : 1.32)) ||
+          (at >= 2.61 && at < (mode === 'short' ? 2.65 : 2.8))
+        const gain = !quiet ? 0.2 : mode === 'opposed' ? (c ? -0.2 : 0.2) : mode === 'noise' ? 0.03 : 0
+        return gain * Math.sin(2 * Math.PI * 260 * at)
+      }),
+    )
+  return audio
+}
+
+const cueChunks: Chunk[] = [
+  { text: '我们在西门见面', timestamp: [0.1, 1] },
+  { text: '等等，', timestamp: [1, 1.54] },
+  { text: '我重新说一遍。', timestamp: [1.54, 2.64] },
+  { text: '咱们在北门见面', timestamp: [2.94, 3.5] },
+]
+
+test('new Chinese recognition keeps both spoken edges of a reviewed restart cue', async (t) => {
+  simulate(t, (msg, reply) =>
+    reply({ type: 'result', chunks: msg.type === 'run' ? cueChunks : [], detectedLanguage: 'zh' }),
+  )
+  for (const rate of [16000, 22050, 24000, 44100, 48000]) {
+    for (const channels of [1, 2]) {
+      const audio = cueRecording('voice', channels, rate)
+      const words = await transcribeLocal(audio, { language: channels === 1 ? 'auto' : 'zh' })
+      assert.deepEqual(
+        words.map((w) => w.text),
+        cueChunks.map((c) => c.text),
+      )
+      assert.equal(words[0].start, 0.1)
+      assert.equal(words.at(-1)?.end, 3.5)
+      assert.equal(words[1].end, 1.54)
+      assert.equal(words[2].start, 1.54)
+      const before = initial(tokenize(words, audio.duration))
+      const rows = roughItems(before.tokens)
+      assert.deepEqual(
+        rows.map((r) => [r.start, r.end, r.reviewFirst]),
+        [[1, 2, true]],
+      )
+      assert.equal(edit(before, roughAction(rows)), before)
+      const after = edit(before, roughAction(rows, 0.3, { confirmedRepeats: [rows[0].id] }))
+      const cuts = buildPlan(after.tokens, audio.duration).cuts
+      assert.equal(cuts.length, 1)
+      const { start, end } = cuts[0]
+      assert.ok(start >= 1.16 && start <= 1.26, 'cut begins inside the preceding syllable at ' + start)
+      assert.ok(end >= 2.67 && end <= 2.78, 'cut ends inside the next syllable at ' + end)
+      assert.deepEqual(edit(after, { type: 'undo' }).tokens, before.tokens)
+    }
+  }
+})
+
+test('leave the original model clock alone without clear quiet on every channel', async (t) => {
+  let chunks = cueChunks
+  let detectedLanguage = 'zh'
+  simulate(t, (msg, reply) =>
+    reply({ type: 'result', chunks: msg.type === 'run' ? chunks : [], detectedLanguage }),
+  )
+  const unchanged = async (audio: AudioSource) => {
+    const words = await transcribeLocal(audio, { language: 'auto' })
+    assert.deepEqual(
+      words.map((w) => [w.start, w.end]),
+      chunks.map((c) => c.timestamp),
+    )
+  }
+  for (const mode of ['short', 'noise', 'opposed'] as const) await unchanged(cueRecording(mode, 2))
+  await unchanged(source(3.6))
+  detectedLanguage = 'ja'
+  await unchanged(cueRecording('voice'))
+  detectedLanguage = 'zh'
+  chunks = cueChunks.map((c, i) => ({
+    ...c,
+    text: i === 1 ? '“等等，' : i === 2 ? '我重新说一遍。”' : c.text,
+  }))
+  await unchanged(cueRecording('voice'))
+  chunks = cueChunks.map((c, i) => ({ ...c, text: i === 1 || i === 2 ? '原来' : c.text }))
+  await unchanged(cueRecording('voice'))
+})
+
+test('a downmixed preview cannot prove silence for an original recording, even on a repair', async (t) => {
+  simulate(t, (msg, reply) =>
+    reply({ type: 'result', chunks: msg.type === 'run' ? cueChunks : [], detectedLanguage: 'zh' }),
+  )
+  const mix = cueRecording('voice', 1, 24000)
+  let opened = 0
+  mix.original = {
+    sampleRate: 48000,
+    numberOfChannels: 2,
+    open() {
+      opened++
+      return cueRecording('opposed', 2, 48000)
+    },
+  }
+  const selection = tokenize([{ text: '全部', speaker: 'A', start: 0, end: mix.duration }], mix.duration)
+  for (const src of [mix, repairWindow(mix, selection, 0, 0)]) {
+    const words = await transcribeLocal(src, { language: 'zh' })
+    assert.deepEqual(
+      words.map((w) => [w.start, w.end]),
+      cueChunks.map((c) => c.timestamp),
+    )
+  }
+  assert.equal(opened, 0)
+})
+
+test('quotes across model windows keep original times even when there is a nearby pause', async (t) => {
+  let runs = 0
+  const audio = cueRecording('voice')
+  audio.duration = 35
+  audio.length = 35 * audio.sampleRate
+  simulate(t, (msg, reply) => {
+    const chunks: Chunk[] =
+      msg.type === 'load'
+        ? []
+        : ++runs === 1
+          ? [{ text: '第一段“', timestamp: [0, 0.08] }, ...cueChunks]
+          : [{ text: '”这一段', timestamp: [4, 5] }]
+    reply({ type: 'result', chunks, detectedLanguage: 'zh' })
+  })
+  const words = await transcribeLocal(audio)
+  assert.equal(runs, 2)
+  assert.deepEqual(
+    words.slice(1, 5).map((w) => [w.start, w.end]),
+    cueChunks.map((c) => c.timestamp),
+  )
+})
+
+test('a failed or short optional read keeps the estimate, cancellation still stops recognition', async (t) => {
+  const worker = simulate(t, (msg, reply) =>
+    reply({ type: 'result', chunks: msg.type === 'run' ? cueChunks : [], detectedLanguage: 'zh' }),
+  )
+  for (const mode of ['fail', 'short', 'cancel']) {
+    const abort = new AbortController()
+    const audio = cueRecording('voice', 2)
+    const read = audio.read
+    let probes = 0
+    audio.read = async (lo, hi) => {
+      if (hi - lo > audio.sampleRate / 2) return read(lo, hi)
+      probes++
+      if (mode === 'cancel') abort.abort()
+      if (mode === 'short') return read(lo, hi - 1)
+      throw Error('unavailable')
+    }
+    const task = transcribeLocal(audio, { signal: abort.signal })
+    if (mode === 'cancel') await assert.rejects(task, { name: 'AbortError' })
+    else
+      assert.deepEqual(
+        (await task).map((w) => [w.start, w.end]),
+        cueChunks.map((c) => c.timestamp),
+      )
+    assert.ok(probes > 0 && probes <= 2)
+  }
+  assert.equal(worker.opened, 3)
+  assert.equal(worker.closed, 3)
+})
+
 test('GPU loss retries just the current window in WASM and continuation offsets stay absolute', async (t) => {
   let runs = 0
   const loads: boolean[] = []
@@ -422,4 +588,45 @@ test('the local ETA counts down during each window and expires instead of growin
     [3, 2, 1, 0, 0],
   )
   assert.ok(second.every((s) => s.includes('50%')))
+})
+
+test('the 400 ms pause boundary stays consistent in an eight-hour timeline and resumed windows', async (t) => {
+  let chunks: Chunk[] = []
+  simulate(t, (msg, reply) =>
+    reply({ type: 'result', chunks: msg.type === 'run' ? chunks : [], detectedLanguage: 'zh' }),
+  )
+  for (const startSeconds of [0, 3600, 28800]) {
+    for (const gap of [0.4, 0.401]) {
+      const rate = 16000
+      const context = startSeconds ? 2 : 0
+      const audio = source(startSeconds + 3.6, rate)
+      const base = startSeconds * rate
+      audio.numberOfChannels = 1
+      audio.read = async (lo, hi) => {
+        assert.ok(lo >= base - context * rate && hi <= audio.length)
+        return [
+          Float32Array.from({ length: hi - lo }, (_, i) => {
+            const at = (lo + i - base) / rate
+            return at >= 2.71 && at < 2.9 ? 0 : 0.09
+          }),
+        ]
+      }
+      chunks = cueChunks.map((c, i) => ({
+        text: c.text,
+        timestamp: [context + (i === 3 ? 2.64 + gap : c.timestamp[0]), context + c.timestamp[1]!],
+      }))
+      const words = await transcribeLocal(audio, { startSeconds, language: 'zh' })
+      const tokens = tokenize(words, audio.duration)
+      const rows = roughItems(tokens).filter((r) => r.kind === 'repeat')
+      assert.equal(rows.length, 1)
+      const confirmed = edit(initial(tokens), roughAction(rows, 0.3, { confirmedRepeats: [rows[0].id] }))
+      const edge = buildPlan(confirmed.tokens, audio.duration).cuts[0].end - startSeconds
+      if (gap === 0.4)
+        assert.ok(Math.abs(edge - 2.87) < 1e-7, 'clipped onset at ' + startSeconds + ' + ' + edge)
+      else {
+        assert.ok(Math.abs(edge - 2.64) < 1e-7)
+        assert.ok(Math.abs(words[3].start - startSeconds - 3.041) < 1e-7)
+      }
+    }
+  }
 })

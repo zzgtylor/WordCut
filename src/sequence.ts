@@ -10,7 +10,7 @@ import {
 import { mediaStart, validTrim } from './cutRanges'
 import { tr } from './i18n'
 import type { Track } from './project'
-import type { AudioSource } from './source'
+import { isDownmixed, type AudioSource } from './source'
 import { converter, PAD } from './resample'
 
 // Three clocks: immutable file time, document time (including deletions),
@@ -288,6 +288,7 @@ function audioView(sources: AudioSource[], sequence: Span[]): AudioSource {
   return {
     sampleRate,
     numberOfChannels,
+    downmixed: active.some(isDownmixed),
     length,
     duration,
     peaks,

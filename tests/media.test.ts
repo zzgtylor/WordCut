@@ -244,6 +244,7 @@ test('one-hour stereo original renders interleaved audio across page boundaries 
     await assert.rejects(mix.read(0, 1), { name: 'AbortError' })
     assert.equal(track.buffer.sampleRate, 24000)
     assert.equal(track.buffer.numberOfChannels, 1)
+    assert.equal(track.buffer.downmixed, true)
     assert.ok(Math.abs((await track.buffer.read(100, 101))[0][0] + 0.125) < 1e-5)
     const timeline = renderTrack(
       [track],
@@ -252,9 +253,11 @@ test('one-hour stereo original renders interleaved audio across page boundaries 
         { asset: 0, start: 8, end: 9 },
       ],
     )
+    assert.equal(timeline.buffer.downmixed, true)
     const joined = renderAudio(timeline)
     try {
       assert.equal(joined.buffer.numberOfChannels, 2)
+      assert.ok(!joined.buffer.downmixed)
       assert.equal(joined.buffer.sampleRate, rate)
       assert.equal(joined.buffer.duration, 2)
       const [a, b] = await joined.buffer.read(60000, 60001)

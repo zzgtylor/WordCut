@@ -19,6 +19,20 @@ A match uses both inclusive, zero-based token boundaries exactly once. Partial o
 
 The mock deliberately proposes deleting a question echoed by the next speaker, emphasis, and quoted speech. The editor filters the quote before selection. Tests uncheck the other two false positives and compare every retained token before and after applying the other two. The mock tests how suggestions are handled. No live model was evaluated. Reference labels only test the scorer and are excluded from the table. To compare another source, call `measure(source, language, proposals)` once per language, with the original token indices and a distinct source name.
 
+## Local Mandarin audio
+
+Three **synthesized** recordings exercised the path from audio to a saved edit and a downloaded WAV in Chrome on macOS. We used the Tingting voice at 180 words per minute, mono 16 kHz WAV, on-device transcription in Chinese and each of the Base and Tiny models. To repeat the check, record or synthesize these lines separately. Listen before approving each highlighted span. Reload the saved draft, export WAV, undo and export once more.
+
+| Input | What to check |
+| --- | --- |
+| 周五下午，我们在西门见面。等等，让我重新说一遍。咱们在北门见面，记得带好材料。 | Approve only 等等，让我重新说一遍. Listen to 面 and 咱 on either side. Both locations should remain. If the second corrects the first, select the superseded words yourself. |
+| 明天早上，本来打算，本来打算坐火车去北京。现在我决定改坐飞机。 | The separate short-repeat list offered the first 本来打算. Confirming it left one copy. |
+| 明天早上，我们在车站见。请慢慢说。这件事非常非常重要。出发前不要忘记带钥匙。 | Neither model offered to cut 慢慢 or 非常非常. |
+
+On the first recording, the estimated cut began during 面 with Base and ended during 咱 with Tiny. The new Base cut started at 2.64 s instead of 2.44 s. The Tiny cut ended at 5.42 s instead of 5.55 s. Both corrected boundaries landed in quiet audio. The four exports after undo matched the previous uncut renders byte for byte. Recognition errors remained, including 西门 transcribed as 新闻. These cases measure a few joins on synthetic speech. They cannot establish accuracy on human recordings.
+
+Only new local Mandarin transcriptions can adjust the edges of an explicit restart cue. The [timing check](../src/restartTiming.ts) looks for at least 120 ms of quiet on every available channel and can reduce the proposed cut by up to 210 ms per edge. It skips downmixed previews, preserves imported timestamps and leaves the choice to you. Speech in noise, internal pauses and incorrect labels can still mislead it. Use **Fine trim** to adjust a join by ear.
+
 ## Public Mandarin conversations
 
 [Guo et al. (EMNLP 2023)](https://aclanthology.org/2023.emnlp-main.241/) annotate spoken Mandarin for rewriting. We used the [CS2W transcripts at a fixed revision](https://github.com/guozishan/CS2W/tree/be6e0519b433cfa9d8388b23308f1380716254fd) to check which repeated strings the local detector finds. A contiguous run of label `2` is one reference span. These include repairs that a speaker might want to keep. The corpus has no WordCut cut decisions or acoustic boundaries.
@@ -56,6 +70,12 @@ Only the transcript enters detection. Each Unicode code point gets 0.25 seconds 
 同一组样例里，旧版英文命中 1/2，中文命中 0/2。v0.5.1 两种语言都命中 2/2。中文两处和英文口吃都默认不勾选，全选也会跳过。另有 12 句中文重录提示，按整句、两段、逐字三种时间戳做 36 次回归检查。这些变体来自相同的句子，不能当作 36 位用户或 36 份独立录音。另有测试覆盖数字、中英文混写和七种中断标点。带有这些标点的重复开头仍需逐条确认。提示与事实共用一个时间戳时，请先校准边界。
 
 英文样例中说话人把 Friday 改为 spring，标注包含第一次说错的内容和重录提示。中文样例后一句没有重复日期，因此保留日期，仅把重录提示标为可剪。两处单字口吃均留给用户判断。模拟模型的三处误报是刻意构造的测试输入，分别覆盖换人复述、强调和引用。编辑器先过滤引用，测试再取消勾选另外两项，核对保留内容，再执行整批撤销和重做。没有调用在线模型。只有两段合成对话，结果不能代表真实录音的总体准确率。
+
+### 试听中文剪口
+
+用三段[合成普通话](#local-mandarin-audio)分别跑过 Base 和 Tiny 本地转写。示例里的「面」和「咱」曾被截短，校准后两处剪口都落在静音内。两种模型都只提示剪掉「等等，让我重新说一遍」，保留前后两处地点。要把「西门」改成「北门」，仍要试听并选中说错的那句话。识别也会把「西门」听成「新闻」。
+
+只有新做的中文本地转写会检查重录提示两侧的声音。每个声道都至少有 120 毫秒连续静音、两旁有明显声音时，才可能缩小建议移除的范围。每侧最多调整 210 毫秒。已经混成单声道的预览会跳过这一步。导入的文稿和已经保存的剪口保持原时间。噪声、词内停顿和转写错误仍会影响判断，请先试听，必要时打开「剪口微调」。
 
 ### 公开普通话对话
 

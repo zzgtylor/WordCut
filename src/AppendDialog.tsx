@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, FilePlus2, LoaderCircle, X } from 'lucide-react'
 import { Modal } from './Modal'
-import { ErrorNote, message } from './Dialogs'
+import { BatchNotice, ErrorNote, message } from './Dialogs'
 import { tr } from './i18n'
 import { groupImports, readGroups, type MediaPair } from './materials'
 import type { Track } from './project'
 import { join } from './sequence'
+import { clearCheckpoints, type PendingCheckpoints } from './localCheckpoint'
 import type { Arrangement } from './edl'
 
 export function AppendDialog({
@@ -51,6 +52,7 @@ export function AppendDialog({
     if (!items.length || job.current) return
     const ac = (job.current = new AbortController())
     let loaded: Track[] = []
+    const pendingCheckpoints: PendingCheckpoints = []
     try {
       setError('')
       report(tr('正在读取素材…', 'Reading media…'))
@@ -61,11 +63,12 @@ export function AppendDialog({
         (s) => {
           if (!ac.signal.aborted) report(s)
         },
-        mode === 'clip' ? undefined : { model: 'base', language: mode },
+        mode === 'clip' ? undefined : { model: 'base', language: mode, pendingCheckpoints },
       )
       loaded = sources
       ac.signal.throwIfAborted()
       apply(join([doc, ...clips]), sources)
+      void clearCheckpoints(pendingCheckpoints)
       loaded = []
     } catch (e) {
       if (!ac.signal.aborted) setError(message(e))
@@ -158,6 +161,7 @@ export function AppendDialog({
           'The first video sets the frame size. Audio-only clips use black frames. Clip filenames stay out of captions.',
         )}
       </p>
+      {mode !== 'clip' && <BatchNotice count={items.filter((item) => !item.data).length} />}
       <ErrorNote error={error} />
       {status && (
         <p role="status" className="studio-hint">

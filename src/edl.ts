@@ -35,7 +35,7 @@ export type Clip = Range & { offset: number }
 export const MIN_PAUSE = 0.4
 export { PRE_ROLL } from './cutRanges'
 export const TAIL_LIMIT = 120
-const epsilon = 1e-7
+export const TIME_EPSILON = 1e-7
 
 export { needsGapReview } from './cutRanges'
 
@@ -44,7 +44,7 @@ export function gapStatus(t: Token, threshold: number, keep: number) {
     t.kind !== 'pause' ||
     t.deleted ||
     t.protected ||
-    !(keep > 0 && (t.keep ?? t.end - t.start) > Math.max(threshold, keep) + epsilon)
+    !(keep > 0 && (t.keep ?? t.end - t.start) > Math.max(threshold, keep) + TIME_EPSILON)
   )
     return 'skip'
   return needsGapReview(t) ? 'review' : 'ready'
@@ -83,7 +83,7 @@ export function tokenize(words: readonly Word[], duration: number): Token[] {
       typeof word.speaker === 'string' && word.speaker.trim()
         ? word.speaker.trim()
         : tr('说话人 1', 'Speaker 1')
-    if (start - prevEnd > MIN_PAUSE + epsilon) {
+    if (start - prevEnd > MIN_PAUSE + TIME_EPSILON) {
       out.push({
         kind: 'pause',
         text: '',
@@ -112,13 +112,13 @@ export function tokenize(words: readonly Word[], duration: number): Token[] {
         'No word timestamps match this recording. Check that it contains clear speech.',
       ),
     )
-  if (duration - prevEnd > MIN_PAUSE + epsilon)
+  if (duration - prevEnd > MIN_PAUSE + TIME_EPSILON)
     out.push({
       kind: 'pause',
       text: '',
       start: prevEnd,
       end: duration,
-      ...(duration - prevEnd > TAIL_LIMIT + epsilon ? { protected: true } : {}),
+      ...(duration - prevEnd > TAIL_LIMIT + TIME_EPSILON ? { protected: true } : {}),
       speaker: out.at(-1)!.speaker,
       deleted: false,
     })
@@ -434,7 +434,7 @@ export function edit(h: History, action: Edit): History {
 }
 
 export const fmt = (seconds: number, tenth = false) => {
-  const s = Math.max(0, Math.floor(seconds * (tenth ? 10 : 1) + epsilon))
+  const s = Math.max(0, Math.floor(seconds * (tenth ? 10 : 1) + TIME_EPSILON))
   const t = tenth ? Math.floor(s / 10) : s
   const pad = (n: number) => String(n).padStart(2, '0')
   return (

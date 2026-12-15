@@ -565,3 +565,51 @@ test('a model proposal must not erase the take that a local repeat would keep', 
     assert.equal(after.tokens[0].deleted, true)
   }
 })
+
+test('Mandarin review limits mean the same thing at the start and hours into a recording', () => {
+  const at = (offset: number, parts: [string, number, number][]) => {
+    // Translate the same tokens. An artificial leading pause would also
+    // change whether a pronoun is at the start of a sentence.
+    const tokens = tokenize(
+      parts.map(([text, start, end]) => ({ text, start, end, speaker: 'A' })),
+      4,
+    ).map((t) => ({ ...t, start: t.start + offset, end: t.end + offset }))
+    const items = roughItems(tokens, [], { moreChinese: true }).filter((r) => r.kind === 'repeat')
+    assert.ok(items.every((r) => r.reviewFirst))
+    return items.map((r) => [!!r.supplemental, !!r.alternate])
+  }
+  for (const offset of [0, 60, 3600, 28800]) {
+    const cue = (gap: number): [string, number, number][] => [
+      ['上周五', 0.1, 1],
+      ['等等，', 1, 1.5],
+      ['我重新说一遍。', 1.5 + gap, 3.15],
+      ['咱们在北门见面', 3.45, 3.9],
+    ]
+    assert.deepEqual(at(offset, cue(0.55)), [[false, false]])
+    assert.deepEqual(at(offset, cue(0.551)), [])
+    assert.deepEqual(
+      at(offset, [
+        ['我', 0, 0.45],
+        ['我', 0.8, 1.25],
+        ['准备出门', 1.5, 2.1],
+      ]),
+      [[false, true]],
+    )
+    assert.deepEqual(
+      at(offset, [
+        ['本来', 0, 0.96],
+        ['本来', 1.31, 2.27],
+        ['打算出门', 2.6, 3.5],
+      ]),
+      [[true, true]],
+    )
+    assert.deepEqual(
+      at(offset, [
+        ['我们', 0, 0.92],
+        ['我们', 1.27, 2.19],
+        ['准备出门', 2.22, 3.1],
+      ]),
+      [[false, true]],
+    )
+  }
+})
