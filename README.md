@@ -62,7 +62,7 @@ The default **On device** mode runs multilingual Whisper Base. Tiny is faster an
 
 - With **Try 60 s**, WordCut verifies the file in the background after reading the timeline. Start editing the first minute while it finishes. Wait for verification before continuing transcription or saving a draft or JSON backup. Shorter recordings are transcribed in full. **The rest of a longer recording stays in audio and video exports.** WordCut locks that section against cuts until you continue transcription. Captions and text only cover recognized speech.
 - Choose **Continue transcription** to process the rest with your edits and undo history intact. Check the words around the one-minute boundary. A phrase that crosses it may be split.
-- If a long local transcription stops, reopen the same file in the same browser and site with the same language and model, then restart the same operation. For an interrupted continuation, use **Continue transcription** in the saved preview. WordCut can resume at the last saved window. Unverified previews do not use checkpoints.
+- If a long local transcription stops, reopen the same file in the same browser and site with the same language and model, then restart the same operation. For an interrupted continuation, use **Continue transcription** in the saved preview. WordCut can resume at the last saved window. If a later file fails in a batch, try the completed files again with the same settings. Unverified previews do not use checkpoints.
 - Click a word and choose **Correct word** to fix the transcript and captions while keeping the original sound and timestamps. You can undo a correction. A lock on a word marks overlapping speech on one track. Both speakers stay in the transcript.
 - Whisper starts with a single speaker label. Choose **Speakers → Detect speakers** for experimental local grouping or import labeled timings. Review short turns, names and word boundaries by ear. Select a phrase and choose **Retranscribe** to replace only that passage.
 
@@ -116,7 +116,7 @@ The app has no application server. IndexedDB normally stores media, transcripts,
 
 Keep the originals and a private JSON backup before closing a temporary session, switching devices or clearing site data. JSON includes deleted words. The system clipboard gets retained text only. The project has its own temporary media clipboard.
 
-Interrupted local jobs can leave partial transcripts and timing information in IndexedDB. WordCut keeps up to eight jobs, clears completed ones and discards checkpoints older than seven days when it next opens a resumable job. Clearing site data deletes checkpoints along with drafts and model caches.
+Local transcription can leave partial or complete text and timing information in IndexedDB until the editor accepts an import. At that point WordCut requests cleanup. Storage errors can delay it. Up to eight jobs are retained, so a larger batch may need to run again. Opening a resumable job discards checkpoints older than seven days. Clearing site data deletes checkpoints along with drafts and model caches.
 
 Only enable cloud functions for content you can send to Google. New keys use this tab’s sessionStorage by default. **Remember on this device** opts into localStorage. Older remembered keys remain available until you remove them or uncheck the option and save. Scripts running on the same origin can access browser storage. For real recordings, use localhost or a dedicated domain you trust. Other projects under the same GitHub Pages origin can read the same browser storage. Remove your key on shared computers. Keys stay out of projects and drafts. The app requests removal of the uploaded file after transcription and sets `store: false` on interactions. A failed or interrupted request may leave a remote copy. Retake and chapter requests send only retained text and indices. Optional highlight reranking sends candidate text and IDs. The glossary is saved locally only when requested. Google’s terms, quotas and charges apply. Long texts may require multiple requests.
 
@@ -212,7 +212,7 @@ Can you test a short timeline in your video editor, or share a case where a fill
 3. 保留默认勾选的「转写后预览智能粗剪」，就能在转写完成时直接查看建议。先听效果，再勾选要应用的修改。想手动剪时，关闭预览即可。
 4. 导入视频后，在编辑器或智能粗剪中按文稿跳转，画面会跟随试听。导入时会检查编解码器并估计成片大小。「导出 → MP4」会按剪后时长重新估算。浏览器需要能解码原片并通过 WebCodecs 编码 H.264，音频采用 AAC。默认最高 1080p，不会放大小画面。也可选 720p、480p、360p 或设备支持的原始分辨率。字幕可单独导出，也可调整颜色、字号和位置后烧录到 MP4。
 
-长录音本地转写中断后，在同一浏览器和站点重新导入原片，选择相同模型和语言并重新启动相同任务，可从上次保存的片段接续。如果中断的是试剪后的续转，请打开试剪草稿再点「继续转写」。浏览器最多保留 8 个任务的识别文字和时间戳，成功后清除。下次启动可接续任务时，会清理超过 7 天的断点。
+长录音本地转写中断后，在同一浏览器和站点重新导入原片，选择相同模型和语言并重新启动相同任务，可从上次保存的片段接续。如果中断的是试剪后的续转，请打开试剪草稿再点「继续转写」。批量导入中途失败，可用原来的设置重新导入已识别的素材。浏览器最多保留 8 个任务的部分或完整文字和时间戳，超出后可能重新计算。编辑器接收结果后会请求清理断点，存储异常时清理可能延迟。下次启动可接续任务时，会清理超过 7 天的断点。
 
 本地转写初始使用一位说话人，可在「说话人 → 自动区分」中按音色分组并逐段试听。该功能仍在试验中。自动转写有时会输出繁体字或把几个汉字合成一个词。选择「中文 · 简体」会将本地识别结果转为简体。识别失败时不会自动改用 Gemini。已有逐词 JSON 或 SRT、VTT 字幕时，可和原片一起导入，跳过模型下载。字幕默认按整句剪辑，选中一句可局部重新转写。也可以选择 Gemini，输入自己的密钥并确认上传音轨。该模式支持最长 8 小时的素材，仅对不超过 15 分钟的录音请求说话人识别。
 
