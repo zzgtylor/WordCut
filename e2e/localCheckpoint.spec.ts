@@ -105,3 +105,32 @@ test('a failed second import keeps every window of the first recording until ret
   expect(await page.locator('.words .token:not(.silence)').count()).toBeGreaterThan(10)
   await expect.poll(() => savedParts(page)).toBe(0)
 })
+
+test('large batches explain the resume limit only for local transcription', async ({ page }) => {
+  const files = Array.from({ length: 9 }, (_, i) => ({
+    name: 'clip-' + i + '.wav',
+    mimeType: 'audio/wav',
+    buffer: Buffer.from([i]),
+  }))
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const dialog = page.getByRole('dialog')
+  const input = dialog.locator('input[type=file]').first()
+  const notice = dialog.getByText(/progress for up to 8 transcription jobs/)
+  await input.setInputFiles(files.slice(0, 8))
+  await expect(notice).toHaveCount(0)
+  await input.setInputFiles(files)
+  await expect(notice).toBeVisible()
+  await expect(button(page, 'Transcribe locally')).toBeEnabled()
+  await button(page, 'Project / JSON').click()
+  await expect(notice).toHaveCount(0)
+  await button(page, 'Close').click()
+  await button(page, 'Add media').click()
+  await input.setInputFiles(files)
+  await expect(notice).toHaveCount(0)
+  await dialog.getByRole('combobox').selectOption('zh')
+  await expect(notice).toBeVisible()
+  await expect(button(page, 'Append clips')).toBeEnabled()
+  await button(page, 'Remove clip-0.wav').click()
+  await expect(notice).toHaveCount(0)
+})

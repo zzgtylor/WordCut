@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, FilePlus2, LoaderCircle, X } from 'lucide-react'
 import { Modal } from './Modal'
-import { ErrorNote, message } from './Dialogs'
+import { BatchNotice, ErrorNote, message } from './Dialogs'
 import { tr } from './i18n'
 import { groupImports, readGroups, type MediaPair } from './materials'
 import type { Track } from './project'
@@ -161,6 +161,7 @@ export function AppendDialog({
           'The first video sets the frame size. Audio-only clips use black frames. Clip filenames stay out of captions.',
         )}
       </p>
+      {mode !== 'clip' && <BatchNotice count={items.filter((item) => !item.data).length} />}
       <ErrorNote error={error} />
       {status && (
         <p role="status" className="studio-hint">

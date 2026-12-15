@@ -4,7 +4,7 @@ import models from './localModels.json'
 import type { LocalModel } from './localModel'
 
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000
-const MAX_JOBS = 8
+export const MAX_CHECKPOINT_JOBS = 8
 const DB = 'wordcut-local-asr'
 type Job = { id: string; owner: string; updated: number }
 type Part = AsrWindow & {
@@ -161,7 +161,7 @@ export async function openCheckpoint(
         recent
           .filter((j) => j.id !== id)
           .sort((a, b) => b.updated - a.updated)
-          .slice(0, MAX_JOBS - 1)
+          .slice(0, MAX_CHECKPOINT_JOBS - 1)
           .map((j) => j.id),
       )
       for (const job of records) {
