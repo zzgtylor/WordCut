@@ -15,11 +15,12 @@ import './drafts.css'
 
 type Props = {
   currentId: string
+  currentRevision?: number
   close: () => void
   load: (project: DraftProject) => void
 }
 
-export function DraftDialog({ currentId, close, load }: Props) {
+export function DraftDialog({ currentId, currentRevision, close, load }: Props) {
   const [rows, setRows] = useState<DraftSummary[] | null>(null)
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState('')
@@ -48,7 +49,7 @@ export function DraftDialog({ currentId, close, load }: Props) {
     close()
   }
   async function perform(row: DraftSummary, remove: boolean, originals?: File[]) {
-    if (cancel.current || row.id === currentId) return
+    if (cancel.current || (remove && row.id === currentId)) return
     const controller = (cancel.current = new AbortController())
     const { signal } = controller
     setBusy(
@@ -123,7 +124,9 @@ export function DraftDialog({ currentId, close, load }: Props) {
       ) : (
         <div className="draft-list">
           {rows.map((row) => {
-            const current = row.id === currentId
+            const sameProject = row.id === currentId
+            const current =
+              sameProject && (currentRevision === undefined || row.revision === currentRevision)
             const missing = row.external?.map((i) => row.sources?.[i] ?? row) ?? []
             const relink = missing.length > 0 && !current
             const Icon =
@@ -174,10 +177,10 @@ export function DraftDialog({ currentId, close, load }: Props) {
                       }}
                     />
                   )}
-                  {current ? (
+                  {sameProject ? (
                     <span className="draft-current">
-                      <Check size={14} />
-                      {tr('当前', 'Open')}
+                      {current && <Check size={14} />}
+                      {current ? tr('当前', 'Open') : tr('有新版本', 'Newer version')}
                     </span>
                   ) : (
                     <button

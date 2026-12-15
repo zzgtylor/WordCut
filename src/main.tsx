@@ -171,7 +171,7 @@ function Editor({
     setBackup(true)
     open('export')
   }
-  const pending = (dirty || !track.demo) && drafts.status !== 'saved'
+  const pending = (dirty || !track.demo || !!project.draftId) && drafts.status !== 'saved'
   const saving = pending && drafts.status === 'saving'
   const [slowSave, setSlowSave] = useState(false)
   useEffect(() => {
@@ -601,7 +601,9 @@ function Editor({
           ? tr('剪辑已保存', 'Edits saved')
           : tr('已保存', 'Saved')
         : drafts.status === 'error'
-          ? tr('保存失败', 'Save failed')
+          ? saved.stale
+            ? tr('草稿已变更', 'Draft changed')
+            : tr('保存失败', 'Save failed')
           : tr('草稿箱', 'Drafts')
   return (
     <div className="studio" data-locale={locale}>
@@ -1003,7 +1005,9 @@ function Editor({
           }}
         />
       )}
-      {modal === 'drafts' && <DraftDialog currentId={drafts.id} close={close} load={load} />}
+      {modal === 'drafts' && (
+        <DraftDialog currentId={drafts.id} currentRevision={saved.revision} close={close} load={load} />
+      )}
       {(modal === 'retakes' || modal === 'notes') && (
         <AiDialog
           mode={modal}

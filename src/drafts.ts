@@ -77,8 +77,9 @@ function timedOut() {
 function quota(error: unknown) {
   return error && typeof error === 'object' && 'name' in error && error.name === 'QuotaExceededError'
 }
+export class DraftConflict extends DraftError {}
 function conflict() {
-  return new DraftError(
+  return new DraftConflict(
     tr(
       '另一标签页修改或删除了这个草稿。为避免覆盖，请导出 JSON 项目。',
       'Another tab changed or deleted this draft. Export the project as JSON to keep your edits.',
@@ -601,6 +602,16 @@ export async function writeDraft(id: string, revision: number, track: Track, his
     if (!attemptedMedia || !quota(error)) throw error
     return persist(true)
   }
+}
+
+/** A focus check should never reopen the media or change draft ordering. */
+export function checkDraftRevision(id: string, revision: number) {
+  return transact<void>('readonly', ['drafts'], ({ store, read }, done) => {
+    read(store('drafts').get(id), (row?: DraftSummary) => {
+      if (row?.revision !== revision) throw conflict()
+      done()
+    })
+  })
 }
 
 export async function listDrafts(): Promise<DraftSummary[]> {

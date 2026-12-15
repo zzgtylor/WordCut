@@ -3,6 +3,7 @@ import { test, beforeEach } from 'node:test'
 import 'fake-indexeddb/auto'
 import { edit, initial, tokenize } from '../src/edl'
 import {
+  checkDraftRevision,
   deleteDraft,
   draftMessage,
   draftRevision,
@@ -567,4 +568,31 @@ test('an edits-only reference never pins another draft’s media after deletion'
   )
   assert.deepEqual(restored.history.tokens, history().tokens)
   await deleteDraft('compact', 1)
+})
+
+test('the writer keeps the last confirmed revision across a stale save', async () => {
+  const write = draftWriter('stale', 0, (state) => {
+    if (state.status !== 'saving') finish(state)
+  })
+  let finish!: (value: { status: string; revision?: number }) => void
+  const run = () =>
+    new Promise<{ status: string; revision?: number }>((resolve) => {
+      finish = resolve
+      write(track(), history())
+    })
+  const saved = await run()
+  assert.equal(saved.status, 'saved')
+  assert.equal(saved.revision, 1)
+  await checkDraftRevision('stale', 1)
+  await saveDraft('stale', 1, { ...track(), title: 'Other tab' }, history())
+  const failed = await run()
+  assert.equal(failed.status, 'error')
+  assert.equal(failed.revision, 1)
+  const [latest] = await listDrafts()
+  assert.equal(latest.revision, 2)
+  assert.equal(latest.title, 'Other tab')
+  await assert.rejects(checkDraftRevision('stale', 1), /另一标签页/)
+  await checkDraftRevision('stale', 2)
+  await deleteDraft('stale', 2)
+  await assert.rejects(checkDraftRevision('stale', 2), /另一标签页/)
 })
