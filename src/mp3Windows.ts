@@ -1,4 +1,4 @@
-import type { AudioSample, EncodedPacketSink, InputAudioTrack } from 'mediabunny'
+import type { AudioSample, AudioSampleSink, EncodedPacketSink, InputAudioTrack } from 'mediabunny'
 
 // The paging and overview paths only read planar float PCM.
 type Block = Pick<
@@ -24,11 +24,13 @@ export function mp3Windows(
   rate: number,
   channels: number,
   audioEnd: number,
-  fallback: SampleReader,
+  fallback: AudioSampleSink,
 ): SampleReader {
   let context: OfflineAudioContext | undefined
   let preRoll: number | undefined
   let disabled = false
+  let advance: number | undefined
+  const decoderDelay = 529
 
   async function windowAt(start: number, end: number): Promise<Block | null> {
     preRoll ??= (await track.getPreRollDuration()) ?? 1
@@ -74,6 +76,17 @@ export function mp3Windows(
     // Some decoders apply their own trimming, or return a partial buffer.
     // Never silently move a cut or substitute silence in that case.
     if (pcm.length !== frames || pcm.sampleRate !== rate || pcm.numberOfChannels !== channels) return null
+    const planes = Array.from({ length: channels }, (_, i) => pcm.getChannelData(i))
+    // WebKit can consume Layer III's 529 decoder samples at the start and
+    // append zeros to keep the length. The packet clock already accounts for
+    // encoder padding. Detect the decoder's tail once, never on each seek.
+    if (advance === undefined) {
+      if (planes.some((p) => p.subarray(-decoderDelay).some((v) => v !== 0))) advance = 0
+      else if (planes.some((p) => p[frames - decoderDelay - 1] !== 0)) advance = decoderDelay
+    }
+    // A silent first window is inconclusive. Keep the WebKit convention
+    // until there is a non-silent boundary at which to measure the delay.
+    const offsetInPcm = from - first - (advance ?? decoderDelay)
     return {
       timestamp: from / rate,
       duration: (to - from) / rate,
@@ -81,8 +94,11 @@ export function mp3Windows(
       numberOfChannels: channels,
       numberOfFrames: to - from,
       copyTo(dest, { planeIndex, frameOffset, frameCount }) {
-        const i = from - first + frameOffset
-        dest.set(pcm.getChannelData(planeIndex).subarray(i, i + frameCount))
+        const i = offsetInPcm + frameOffset
+        // Untagged streams start at zero, before decoder warm-up ends.
+        const warmup = Math.max(0, Math.min(-i, frameCount))
+        if (warmup) dest.fill(0, 0, warmup)
+        if (warmup < frameCount) dest.set(planes[planeIndex].subarray(i + warmup, i + frameCount), warmup)
       },
       close() {}, // AudioBuffer has no native handle to close.
     }
@@ -97,7 +113,27 @@ export function mp3Windows(
         if (!block) {
           disabled = true
           context = undefined
-          yield* fallback.samples(start, end)
+          const shift = (advance ?? 0) / rate
+          // Keep the same warm-up interval when a later seek has switched
+          // to individual packets and we revisit the first untagged frame.
+          if (shift && start < shift && (await track.getFirstTimestamp()) === 0) {
+            const priming: Block = {
+              timestamp: 0,
+              duration: shift,
+              sampleRate: rate,
+              numberOfChannels: channels,
+              numberOfFrames: decoderDelay,
+              copyTo(dest, { frameCount }) {
+                dest.fill(0, 0, frameCount)
+              },
+              close() {},
+            }
+            yield priming
+          }
+          for await (const sample of fallback.samples(start - shift, end - shift)) {
+            if (shift) sample.setTimestamp(sample.timestamp + shift)
+            yield sample
+          }
           return
         }
         yield block

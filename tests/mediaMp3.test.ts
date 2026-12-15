@@ -199,7 +199,7 @@ test('an overview subscriber arriving during decoder shutdown still sees the tai
 // packet and channel distinguishable at the decoder boundaries.
 function webAudio(
   t: import('node:test').TestContext,
-  mode: 'ok' | 'short' | 'error' | 'mono' | 'trailing-silence',
+  mode: 'ok' | 'short' | 'error' | 'mono' | 'trailing-silence' | 'advanced',
 ) {
   const spans: number[] = []
   const values = {
@@ -224,7 +224,8 @@ function webAudio(
             const out = new Float32Array(length)
             for (const [i, n] of frames.entries())
               out.fill(((channel ? -1 : 1) * n) / 256, i * 1152, (i + 1) * 1152)
-            if (mode === 'trailing-silence') out.fill(0, length - 529)
+            if (mode === 'advanced') out.copyWithin(0, 529)
+            if (mode === 'trailing-silence' || mode === 'advanced') out.fill(0, length - 529)
             return out
           },
         }
@@ -383,5 +384,59 @@ test('WebKit trailing decoder padding never becomes silence at an internal eight
     }
   } finally {
     pcm.dispose?.()
+  }
+})
+
+test('WebKit leading trim keeps the packet clock through the last non-silent sample', async (t) => {
+  webAudio(t, 'advanced')
+  const count = 12000
+  const packets = Array.from({ length: count }, (_, i) => {
+    const b = frame(i % 7 !== 0)
+    b[12] = (i % 250) + 1
+    return b
+  })
+  const tag = frame(false)
+  tag.write('Xing', 36)
+  tag.writeUInt32BE(1, 40)
+  tag.writeUInt32BE(count, 44)
+  tag.write('LAME', 48)
+  tag[69] = 36
+  for (const tagged of [true, false]) {
+    const offset = tagged ? 1105 : 0
+    const data = Buffer.concat(tagged ? [tag, ...packets] : packets)
+    const s = (await makeTrack(new File([data], 'live.mp3'))).buffer
+    try {
+      assert.equal(s.length, count * 1152 - offset)
+      for (const at of [0, 44100 * 8 - 600, 44100 * 249, s.length - 1200]) {
+        const [left, right] = await s.read(at, at + 1200)
+        for (let i = 0; i < left.length; i++) {
+          const src = at + i + offset
+          const value = src < 529 ? 0 : (1 + (Math.floor(src / 1152) % 250)) / 256
+          assert.equal(left[i], value)
+          assert.equal(right[i], value ? -value : 0)
+        }
+      }
+    } finally {
+      s.dispose?.()
+    }
+  }
+})
+
+test('falling back after successful WebKit windows retains the clock when seeking back to zero', async (t) => {
+  webAudio(t, 'advanced')
+  const packet = frame(true)
+  packet[12] = 64
+  const s = (await makeTrack(new File([Buffer.concat(Array(12000).fill(packet))], 'no-xing.mp3'))).buffer
+  try {
+    t.mock.method(OfflineAudioContext.prototype, 'decodeAudioData', async () => {
+      throw new DOMException('This window needs the packet decoder', 'EncodingError')
+    })
+    const calls = t.mock.method(AudioSampleSink.prototype, 'samples')
+    for (let i = 1; i <= 4; i++) await s.read(8 * i * s.sampleRate, 8 * i * s.sampleRate + 1)
+    const [again] = await s.read(0, 529)
+    assert.ok(again.every((x) => x === 0))
+    assert.equal(calls.mock.callCount(), 5)
+  } finally {
+    s.dispose?.()
   }
 })
