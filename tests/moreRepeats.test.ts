@@ -1,7 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { tokenize, initial, edit, type Token } from '../src/edl'
-import { roughItems, selectRows, otherTake, roughAction, refreshSelection } from '../src/rough'
+import {
+  roughItems,
+  selectRows,
+  otherTake,
+  roughAction,
+  refreshSelection,
+  selectedFiller,
+  quickEditGuards,
+} from '../src/rough'
 
 function timed(parts: string[]) {
   return tokenize(
@@ -241,4 +249,51 @@ test('a long repeat following a prohibition or a quote is never preselected', ()
     const t = timed(parts)
     assert.equal(selectRows(new Set(), roughItems(t), true).size, 0, parts.join('|'))
   }
+})
+
+test('model hits on one side must cover exactly one whole copy and get manual approval', () => {
+  const tokens = timed(['本来', '打算', '本来打算', '周末去。'])
+  for (const [start, end] of [
+    [0, 0],
+    [1, 1],
+    [2, 3],
+  ]) {
+    const model = [{ start, end, reason: 'partial or overlong' }]
+    assert.deepEqual(roughItems(tokens, model), [])
+    assert.equal(roughItems(tokens, model, options)[0].supplemental, true)
+  }
+  for (const [start, end] of [
+    [0, 1],
+    [2, 2],
+  ]) {
+    const rows = roughItems(tokens, [{ start, end, reason: 'one complete take' }], options)
+    assert.equal(rows.length, 1)
+    assert.deepEqual([rows[0].start, rows[0].end], [start, end])
+    assert.equal(rows[0].reviewFirst, true)
+    assert.equal(selectRows(new Set(), rows, true).size, 0)
+    assert.ok(otherTake(rows[0]))
+  }
+})
+test('negated long phrases remain protected across word and character boundaries', () => {
+  for (const lead of [
+    ['绝对不', '要'],
+    ['我没', '有'],
+    ['我不', '是'],
+    ['我不', '能'],
+    ['他沒', '有，'],
+  ]) {
+    const a = timed([...lead, '忘记带钥匙。', '忘记带钥匙。', '就进不去了。'])
+    assert.equal(selectRows(new Set(), roughItems(a), true).size, 0, lead.join('|'))
+  }
+})
+
+test('quick fillers cannot punch matching holes in two adjacent phrases', () => {
+  const t = timed(['那个', '人', '那个', '人', '来了。'])
+  const allowed = new Set(['那个'])
+  const guards = quickEditGuards(t)
+  for (const i of [0, 2]) assert.equal(selectedFiller(t, i, allowed, guards), false)
+  assert.deepEqual(roughItems(t, [], { fillers: [...allowed] }), [])
+  const rows = roughItems(t, [], { moreChinese: true, fillers: [...allowed] })
+  assert.equal(rows.length, 1)
+  assert.ok(rows[0].supplemental && rows[0].reviewFirst)
 })

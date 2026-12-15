@@ -108,6 +108,26 @@ function units(text: string) {
   )
 }
 
+// A recognizer can split 不要 and 没有 between two timestamps.
+function protectedLead(tokens: readonly Token[], start: number) {
+  let lead = ''
+  for (let i = start - 1; i >= 0 && i >= start - 2; i--) {
+    const t = tokens[i],
+      next = tokens[i + 1]
+    if (
+      next.breakBefore ||
+      t.kind !== 'word' ||
+      t.deleted ||
+      t.mediaOnly ||
+      t.speaker !== next.speaker ||
+      next.start - t.end > MIN_PAUSE
+    )
+      break
+    lead = t.text.trim().slice(-5) + lead
+  }
+  return /(?:[“‘「『«"'＂＇:：]|不要|不是|不能|[没沒]有|[别別])[,，]?$/u.test(lead)
+}
+
 function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array) {
   const found: (Suggestion & { retained: [number, number] })[] = []
   const keys: string[] = []
@@ -147,16 +167,7 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array) {
           // Repeating a prohibition or quote can be intentional emphasis.
           // Explicit restart cues are evaluated separately below.
           if (prefix.some((k) => negation.test(k))) continue
-          const previous = tokens[start - 1]
-          if (
-            previous &&
-            !tokens[start].breakBefore &&
-            previous.speaker === tokens[start].speaker &&
-            previous.kind === 'word' &&
-            !previous.deleted &&
-            /(?:[“‘「『«"'＂＇:：]|不要|不是|不能|[没沒]有|[别別])$/u.test(previous.text.trim())
-          )
-            continue
+          if (protectedLead(tokens, start)) continue
           if (
             owners[next + n] === otherEnd + 1 &&
             !sentenceEnd.test(tokens[otherEnd].text) &&
@@ -384,7 +395,7 @@ export function quickEditGuards(tokens: readonly Token[]): CleanupGuards {
   )
   return {
     quoted,
-    reserved: needed ? classifyRetakes(tokens, quoted).reserved : new Uint8Array(tokens.length),
+    reserved: needed ? inspectRetakes(tokens, quoted, []).reserved : new Uint8Array(tokens.length),
   }
 }
 
@@ -392,12 +403,7 @@ export function quickEditGuards(tokens: readonly Token[]): CleanupGuards {
 // takes. Resolve their combined coverage before either the side panel or
 // Rough Cut offers any of them. A one-sided request also rules out removing
 // fillers from the surviving copy.
-function inspectRetakes(
-  tokens: readonly Token[],
-  quoted: Uint8Array,
-  suggestions: readonly Suggestion[],
-  moreChinese: boolean,
-) {
+function inspectRetakes(tokens: readonly Token[], quoted: Uint8Array, suggestions: readonly Suggestion[]) {
   const local = classifyRetakes(tokens, quoted)
   const { reserved } = local
   const external = suggestions.filter(
@@ -412,23 +418,37 @@ function inspectRetakes(
       !quoted.subarray(start, end + 1).some(Boolean) &&
       !reserved.subarray(start, end + 1).some(Boolean),
   )
-  const pairs =
-    moreChinese || external.length ? moreChinesePairs(tokens, (i) => !!(quoted[i] || reserved[i])) : []
-  if (external.length && pairs.length) {
-    const covered = new Uint8Array(tokens.length)
-    for (const { start, end } of external) covered.fill(1, start, end + 1)
-    for (const { first, end, last } of pairs) {
-      if (covered.subarray(first, end + 1).some(Boolean)) reserved.fill(1, end + 1, last + 1)
-      if (covered.subarray(end + 1, last + 1).some(Boolean)) reserved.fill(1, first, end + 1)
-    }
+  const pairs = tokens.some((t) => t.kind === 'word' && han.test(t.text))
+    ? moreChinesePairs(tokens, (i) => !!(quoted[i] || reserved[i]))
+    : []
+  if (!pairs.length) return { ...local, pairs, safe: external }
+  // Reserve both copies against filler edits, regardless of whether the
+  // user opens the second list. Only an exact, one-sided model hit may
+  // replace that review, and it still requires fresh, explicit consent.
+  const covered = external.length ? new Uint8Array(tokens.length) : undefined
+  for (const { start, end } of external) covered?.fill(1, start, end + 1)
+  const whole = new Map<number, number>()
+  for (const { first, end, last } of pairs) {
+    reserved.fill(1, first, last + 1)
+    if (!covered) continue
+    const left = covered.subarray(first, end + 1).some(Boolean)
+    const right = covered.subarray(end + 1, last + 1).some(Boolean)
+    if (left === right) continue
+    const start = left ? first : end + 1
+    whole.set(start, left ? end : last)
+    local.alternatives.set(start, left ? [end + 1, last] : [first, end])
   }
-  const safe = external.filter(({ start, end }) => !reserved.subarray(start, end + 1).some(Boolean))
+  const safe: Suggestion[] = []
+  for (const s of external) {
+    if (!reserved.subarray(s.start, s.end + 1).some(Boolean)) safe.push(s)
+    else if (whole.get(s.start) === s.end) safe.push({ ...s, reviewFirst: true })
+  }
   return { ...local, pairs, safe }
 }
 
 export function filterModelRetakes(tokens: readonly Token[], suggestions: Suggestion[]) {
   if (!suggestions.length) return []
-  return inspectRetakes(tokens, quotationMask(tokens), suggestions, false).safe
+  return inspectRetakes(tokens, quotationMask(tokens), suggestions).safe
 }
 
 export function roughItems(
@@ -461,7 +481,6 @@ export function roughItems(
     tokens,
     quoted,
     suggestions,
-    moreChinese,
   )
   const candidates = [...safe, ...repeats, ...review]
   candidates.sort((a, b) => a.start - b.start || b.end - a.end)

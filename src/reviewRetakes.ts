@@ -250,7 +250,7 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
 }
 
 // A second, explicitly requested list. Ambiguous repetitions must not
-// affect the normal detector, Quick edits, gap cleanup or model decisions.
+// become automatic cuts in the normal detector or Quick edits.
 // Match only complete, separately timed copies, even when their ASR word
 // boundaries differ. Never invent a cut point inside a word.
 const single = /^[我你他她它咱就在这這那是有还還会會也都要为為]$/u

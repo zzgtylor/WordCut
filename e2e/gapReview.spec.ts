@@ -388,3 +388,53 @@ test('short repeat review works when ordinary rough cut has no matches', async (
   await expect(page.locator('.words .token.deleted')).toHaveCount(1)
   await expect(page.locator('.words .token[data-idx="0"]')).toHaveClass(/deleted/)
 })
+
+test('model conflicts stay out of the side panel and never preselect either take', async ({ page }) => {
+  const dialog = await shortTakes(page, ['原来', '原来', '是你。', '算了，', '明天出发。'])
+  await page.keyboard.press('Escape')
+  await button(page, 'API key').click()
+  await page.getByLabel('Google AI Studio API Key', { exact: true }).fill('test-placeholder-never-sent')
+  await button(page, 'Save key').click()
+  // Intercept all cross-origin traffic. Only in-memory fixtures reach this branch.
+  let calls = 0
+  const local = new URL(page.url()).origin
+  await page.route('**/*', async (route) => {
+    const req = route.request()
+    if (new URL(req.url()).origin === local) return route.continue()
+    if (req.method() !== 'POST' || new URL(req.url()).hostname !== 'generativelanguage.googleapis.com')
+      return route.abort()
+    calls++
+    const suggestions =
+      calls === 1
+        ? [
+            { start: 0, end: 1, reason: 'both copies' },
+            { start: 3, end: 3, reason: 'single separate edit' },
+          ]
+        : [
+            { start: 0, end: 0, reason: 'first' },
+            { start: 1, end: 1, reason: 'second' },
+          ]
+    await route.fulfill({
+      json: {
+        id: '1',
+        model: 'gemini-3.5-flash-lite',
+        status: 'completed',
+        steps: [
+          { type: 'model_output', content: [{ type: 'text', text: JSON.stringify({ suggestions }) }] },
+        ],
+      },
+    })
+  })
+  await button(page, 'Find retakes').click()
+  await dialog.getByRole('button', { name: 'Find retakes', exact: true }).click()
+  await expect(page.locator('.suggestions .reason')).toHaveText([/single separate edit/])
+  await button(page, 'AI Rough Cut').click()
+  await button(page, 'Check with Gemini').click()
+  await expect.poll(() => calls).toBe(2)
+  await expect(button(page, 'Check 1 more short repeat')).toBeEnabled()
+  await button(page, 'Check 1 more short repeat').click()
+  await expect(dialog.getByRole('checkbox')).not.toBeChecked()
+  await expect(button(page, 'Cut selected takes')).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.words .token.deleted')).toHaveCount(0)
+})
