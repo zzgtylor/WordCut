@@ -20,7 +20,7 @@ import { transcript, fmt, type Plan, type Token } from './edl'
 import { CaptionOptions } from './CaptionOptions'
 import { defaultStyle } from './captionStyle'
 import { splitPlan } from './sequence'
-import { canStageAudio, stageAudio, wavParts } from './audioDownload'
+import { audioSaveHint, canStageAudio, stageAudio, wavParts } from './audioDownload'
 import { qualityFor, renderAudio } from './exportAudio'
 import { timelineXml, cues, captions, timelineRates } from './exports'
 import { videoSettings, DOWNLOAD_LIMIT_MB, AUDIO_BITRATE, type Resolution } from './videoSettings'
@@ -99,11 +99,11 @@ export function ExportDialog({
       ? (plan.total * quality.sampleRate * quality.numberOfChannels * 2) / 1e6
       : plan.total * 0.016
   const riffOverflow = kind === 'wav' && mb * 1e6 + 68 > 0xffffffff
-  const needsStorage = mb > DOWNLOAD_LIMIT_MB && !diskAvailable()
+  const direct = mb > 96 && diskAvailable()
+  const needsStorage = mb > DOWNLOAD_LIMIT_MB && !direct
+  // A picker may exist but fail to write. Sections always bypass the picker.
   const parts =
-    kind === 'wav' && (riffOverflow || needsStorage)
-      ? wavParts(plan.total, quality.sampleRate, channels)
-      : []
+    kind === 'wav' && (needsStorage || direct) ? wavParts(plan.total, quality.sampleRate, channels) : []
   // The final section follows the actual mixed frame count. Cumulative
   // rounding at cut boundaries can differ from the estimated duration.
   const span = section > 0 ? parts[section - 1] : undefined
@@ -158,7 +158,7 @@ export function ExportDialog({
       let blob: Blob
       if (audio || movie) {
         const picker = (window as Window & { showSaveFilePicker?: FilePicker }).showSaveFilePicker
-        const streamLarge = !part && mb > 96 && window.self === window.top && picker
+        const streamLarge = !part && direct && picker
         if (!part && !stage && mb > DOWNLOAD_LIMIT_MB && !streamLarge)
           throw new Error(
             tr(
@@ -245,24 +245,8 @@ export function ExportDialog({
       done(kind === 'json')
     } catch (e) {
       if (!ac.signal.aborted) {
-        if (
-          stage &&
-          e instanceof DOMException &&
-          [
-            'QuotaExceededError',
-            'NotAllowedError',
-            'SecurityError',
-            'InvalidStateError',
-            'NotSupportedError',
-          ].includes(e.name)
-        ) {
-          setError(
-            tr(
-              '临时文件写入失败。请按段导出 WAV 或释放浏览器空间。',
-              'Temporary storage unavailable. Export WAV in sections or free up browser space.',
-            ),
-          )
-        } else if (!(e instanceof DOMException && e.name === 'AbortError')) setError(message(e))
+        if (audio && !part && (direct || stage)) setError(audioSaveHint(e, stage) ?? message(e))
+        else if (!(e instanceof DOMException && e.name === 'AbortError')) setError(message(e))
         setProgress(null)
       }
     } finally {
@@ -371,17 +355,24 @@ export function ExportDialog({
                   <option value={0}>{tr('完整音频', 'Full recording')}</option>
                   {parts.map((span, i) => (
                     <option key={span.start} value={i + 1}>
-                      {i + 1}/{parts.length} · {fmt(span.start / quality.sampleRate)} –{' '}
-                      {fmt(span.end / quality.sampleRate)}
+                      {parts.length === 1
+                        ? tr('浏览器下载', 'Browser download')
+                        : i + 1 + '/' + parts.length}{' '}
+                      · {fmt(span.start / quality.sampleRate)} – {fmt(span.end / quality.sampleRate)}
                     </option>
                   ))}
                 </select>
               </label>
               <small>
-                {tr(
-                  '需要小文件时，逐段选择并下载。分段按剪辑后的时间排列。',
-                  'For smaller files, select and download one section at a time, in edited order.',
-                )}
+                {parts.length === 1
+                  ? tr(
+                      '无法写入所选位置时，可改用浏览器下载。',
+                      'Choose Browser download if direct saving fails.',
+                    )
+                  : tr(
+                      '需要小文件时，逐段选择并下载。分段按剪辑后的时间排列。',
+                      'For smaller files, select and download one section at a time, in edited order.',
+                    )}
               </small>
             </>
           )}
@@ -393,7 +384,7 @@ export function ExportDialog({
               )}
             </small>
           )}
-          {mb > 96 && diskAvailable() && !part && (
+          {direct && !part && (
             <small>
               {tr('大文件将直接写入所选磁盘。', 'Large exports will stream to your chosen file.')}
             </small>

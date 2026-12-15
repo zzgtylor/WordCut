@@ -1,7 +1,8 @@
 // Opt-in desktop benchmark. Run after npm run build. Never reads user-supplied media.
 import { strict as assert } from 'node:assert'
 import { execFile as callback } from 'node:child_process'
-import { mkdtemp, readFile, rm, stat, statfs } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdtemp, open, readFile, rm, stat, statfs } from 'node:fs/promises'
 import { tmpdir, totalmem, freemem, platform, release } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -75,6 +76,74 @@ function compareTail(samples, ref) {
     if (left && right) best = Math.max(best, cross / Math.sqrt(left * right))
   }
   return +best.toFixed(4)
+}
+
+// A temporary context can reject a large OPFS commit even when its quota
+// estimate looks generous. Check every ordinary download, in timeline order.
+async function downloadSections(page, button) {
+  const menu = page.locator('.wav-section select')
+  const sections = (await menu.locator('option').count()) - 1
+  assert.ok(sections > 0)
+  const targetSize = () =>
+    page.evaluate(async () => (await (await window.showSaveFilePicker()).getFile()).size)
+  assert.equal(await targetSize(), 0, 'a failed commit left a partial file')
+  const hash = createHash('sha256')
+  let size = 0,
+    frames = 0,
+    tail
+  for (let i = 1; i <= sections; i++) {
+    if (i > 1) await button('Export').click()
+    await menu.selectOption(String(i))
+    const wait = page.waitForEvent('download')
+    await button('Export WAV').click()
+    const item = await wait
+    assert.ok(
+      item
+        .suggestedFilename()
+        .endsWith(
+          '-part-' + String(i).padStart(String(sections).length, '0') + '-of-' + sections + '-edited.wav',
+        ),
+    )
+    const file = await open(await item.path(), 'r')
+    try {
+      const bytes = (await file.stat()).size
+      const h = Buffer.alloc(44)
+      await file.read(h, 0, 44, 0)
+      assert.equal(h.toString('ascii', 0, 4), 'RIFF')
+      assert.equal(h.readUInt32LE(4), bytes - 8)
+      assert.equal(h.readUInt32LE(40), bytes - 44)
+      assert.equal(h.readUInt16LE(22), 1)
+      assert.equal(h.readUInt32LE(24), 24000)
+      assert.equal(h.readUInt16LE(34), 16)
+      assert.ok(bytes > 44 && bytes <= 128e6 + 44)
+      size += bytes
+      frames += (bytes - 44) / 2
+      if (i === sections) {
+        const last = Buffer.alloc(48000)
+        assert.equal((await file.read(last, 0, 48000, bytes - 48000)).bytesRead, 48000)
+        tail = Array.from(new Int16Array(last.buffer, last.byteOffset, 24000))
+      }
+      for await (const chunk of file.createReadStream({ start: 44, autoClose: false })) hash.update(chunk)
+    } finally {
+      await file.close()
+      await item.delete()
+    }
+    console.error('WAV section', i, 'of', sections, 'verified')
+  }
+  assert.equal(await targetSize(), 0)
+  const originMiB = await page.evaluate(async () =>
+    Math.round((await navigator.storage.estimate()).usage / 1048576),
+  )
+  return {
+    size,
+    rate: 24000,
+    channels: 1,
+    frames,
+    tail,
+    originMiB,
+    sections,
+    pcmSha256: hash.digest('hex'),
+  }
 }
 
 async function run(id, url, dir) {
@@ -269,29 +338,39 @@ async function run(id, url, dir) {
       undefined,
       { timeout: 2700000 },
     )
-    if (await page.locator('.export-panel').isVisible())
-      throw Error(await page.locator('.export-panel [role=alert]').innerText())
+    let output
+    if (await page.locator('.export-panel').isVisible()) {
+      const alert = await page.locator('.export-panel [role=alert]').innerText()
+      if (!ephemeral || !alert.includes('Storage limit reached')) throw Error(alert)
+      output = await downloadSections(page, button)
+      result.sections = output.sections
+      result.pcmSha256 = output.pcmSha256
+      result.singleFile = 'quota exceeded'
+    } else {
+      result.singleFile = 'saved'
+      output = await page.evaluate(async () => {
+        const file = await (await window.showSaveFilePicker()).getFile()
+        const h = new DataView(await file.slice(0, 44).arrayBuffer())
+        if (
+          h.getUint32(0) !== 0x52494646 ||
+          h.getUint32(4, true) !== file.size - 8 ||
+          h.getUint32(40, true) !== file.size - 44
+        )
+          throw Error('invalid RIFF size')
+        const channels = h.getUint16(22, true),
+          rate = h.getUint32(24, true)
+        return {
+          size: file.size,
+          rate,
+          channels,
+          frames: (file.size - 44) / 2 / channels,
+          tail: Array.from(new Int16Array(await file.slice(-48000).arrayBuffer())),
+          originMiB: Math.round((await navigator.storage.estimate()).usage / 1048576),
+        }
+      })
+    }
     result.renderMs = now() - retry
-    const { size, rate, channels, frames, tail, originMiB } = await page.evaluate(async () => {
-      const file = await (await window.showSaveFilePicker()).getFile()
-      const h = new DataView(await file.slice(0, 44).arrayBuffer())
-      if (
-        h.getUint32(0) !== 0x52494646 ||
-        h.getUint32(4, true) !== file.size - 8 ||
-        h.getUint32(40, true) !== file.size - 44
-      )
-        throw Error('invalid RIFF size')
-      const channels = h.getUint16(22, true),
-        rate = h.getUint32(24, true)
-      return {
-        size: file.size,
-        rate,
-        channels,
-        frames: (file.size - 44) / 2 / channels,
-        tail: Array.from(new Int16Array(await file.slice(-48000).arrayBuffer())),
-        originMiB: Math.round((await navigator.storage.estimate()).usage / 1048576),
-      }
-    })
+    const { size, rate, channels, frames, tail, originMiB } = output
     assert.equal(rate, 24000)
     assert.equal(channels, 1)
     assert.equal(frames, Math.round(max * rate))

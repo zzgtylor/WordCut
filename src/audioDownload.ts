@@ -99,3 +99,31 @@ export function wavParts(seconds: number, rate: number, channels: number) {
     pieces.push({ start, end: Math.min(frames, start + step) })
   return pieces
 }
+
+/** Undefined preserves a codec or source error. Cancellation stays silent. */
+export function audioSaveHint(error: unknown, staged: boolean) {
+  const name = error && typeof error === 'object' && 'name' in error ? error.name : undefined
+  if (name === 'AbortError') return ''
+  if (
+    name !== 'QuotaExceededError' &&
+    name !== 'NotAllowedError' &&
+    name !== 'SecurityError' &&
+    name !== 'InvalidStateError' &&
+    name !== 'NotSupportedError'
+  )
+    return undefined
+  if (staged)
+    return tr(
+      '临时文件写入失败。请按段导出 WAV 或释放浏览器空间。',
+      'Temporary storage unavailable. Export WAV in sections or free up browser space.',
+    )
+  return name === 'QuotaExceededError'
+    ? tr(
+        '保存空间不足。请换一个保存位置，或在 WAV 的导出范围中逐段下载。',
+        'Storage limit reached. Choose another location or select a section under WAV → Export range.',
+      )
+    : tr(
+        '无法写入所选位置。请换一个位置，或在 WAV 的导出范围中逐段下载。',
+        'Cannot write to this location. Choose another location or select a section under WAV → Export range.',
+      )
+}

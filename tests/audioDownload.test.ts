@@ -158,3 +158,13 @@ test('reload resumes cleanup of finished files while a second tab is still writi
     records.slice(0, 2).map((r) => r.key),
   )
 })
+
+test('a rejected file picker offers WAV downloads and cancelling stays quiet', async () => {
+  const { audioSaveHint } = await import('../src/audioDownload')
+  assert.match(audioSaveHint({ name: 'QuotaExceededError' }, false) ?? '', /空间.*WAV/)
+  assert.match(audioSaveHint(new DOMException('blocked', 'SecurityError'), false) ?? '', /WAV/)
+  assert.match(audioSaveHint(new DOMException('blocked', 'NotAllowedError'), true) ?? '', /临时文件/)
+  assert.equal(audioSaveHint({ name: 'AbortError' }, false), '')
+  assert.equal(audioSaveHint(new Error('decoder failed'), true), undefined)
+  assert.equal(audioSaveHint(null, true), undefined)
+})
