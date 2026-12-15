@@ -35,6 +35,16 @@ console.log(restored.duration) // 4
 
 Advanced integrations can use the same low-level functions as Studio, including `tokenize`, `edit`, `buildPlan`, `editedAt`, `sourceAt`, `roughItems`, `splitPlan` and `parseCaptions`. The low-level `cues(tokens, plan)` helper uses integer milliseconds internally. High-level `plan(job).cues` uses seconds like the rest of the public plan.
 
+### Cut a cue from SRT and export WebVTT
+
+After building the toolkit above, run the [transcript-only example](../examples/transcript-only.mjs):
+
+```sh
+node examples/transcript-only.mjs
+```
+
+The example prints the original tokens, including the pause before the second cue. It finds the one-second cue by its text rather than using its SRT number, then cuts that token. The export starts with `WEBVTT`, retains “Meet at the library.” and “Bring the blue notebook.”, and ends at `00:00:03.000`. The example checks those results without requiring a specific number of cues. No recording, model download, API key or media encoder is needed.
+
 ## Interchange and editing rules
 
 - **Job v1** is a replayable recipe. Set `version` to 1. Each source needs `name`, positive `duration` in seconds and either `words` or one SRT/WebVTT string in `captions`. A caption cue is edited as a whole. Words require positive spans in start order, inside the original duration. Overlapping speech is locked. Set `locale` to `zh` for Chinese defaults and suggestions.
