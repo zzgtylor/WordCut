@@ -314,12 +314,17 @@ export function roughItems(
   // not turn any review-only range into a preselected deletion.
   const covered = new Uint8Array(tokens.length)
   for (const r of repeats) covered.fill(1, r.start, r.end + 1)
-  const review = reviewRetakes(tokens, quoted).filter(
-    (r) => !covered.subarray(r.start, r.end + 1).some(Boolean),
-  )
+  const review = reviewRetakes(tokens, quoted).filter((r) => {
+    const [from, to] = r.preserve ?? [r.start, r.end]
+    return !covered.subarray(Math.min(from, r.start), Math.max(to, r.end) + 1).some(Boolean)
+  })
   const uncertain = new Uint8Array(tokens.length)
   for (const r of repeats) if (r.reviewFirst) uncertain.fill(1, r.start, r.end + 1)
-  for (const r of review) uncertain.fill(1, r.start, r.end + 1)
+  for (const r of review) {
+    uncertain.fill(1, r.start, r.end + 1)
+    // A filler rule or a second model proposal must not cut the retained copy.
+    if (r.preserve) uncertain.fill(1, r.preserve[0], r.preserve[1] + 1)
+  }
   const candidates = [
     ...suggestions.filter((s) => !s.local && !uncertain.subarray(s.start, s.end + 1).some(Boolean)),
     ...repeats,
@@ -354,14 +359,19 @@ export function roughItems(
     )
       continue
     const words = range.filter((t) => t.kind === 'word' && speech.test(t.text))
-    if (words.length >= remaining || words.every((t) => fillerWords.includes(fillerKey(t)))) continue
+    if (
+      !words.length ||
+      words.length >= remaining ||
+      (!uncertain[start] && words.every((t) => fillerWords.includes(fillerKey(t))))
+    )
+      continue
     add('repeat', start, end, reason, reviewFirst)
     remaining -= words.length
   }
 
   const enabled = new Set(fillers)
   tokens.forEach((t, i) => {
-    if (claimed[i] || t.protected || t.deleted) return
+    if (claimed[i] || uncertain[i] || t.protected || t.deleted) return
     if (t.kind === 'pause') {
       const status = gapStatus(t, threshold, keep)
       if (status !== 'skip') {

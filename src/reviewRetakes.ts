@@ -27,10 +27,21 @@ const stop = /[。．.…⋯]$/u
 const context =
   /(?:[说說讲講读讀写寫叫讓让]|例如|比如|不是|不要|[没沒]有|不能|[别別])[哎诶誒欸唉呃哦嗯]?我?(?:[刚剛][才刚剛]我?)?(?:那一?句)?$/u
 
+// Only grammatical openings. Ordinary reduplication (看看, 慢慢, 妈妈),
+// repeated numbers, emphasis and negation should not become retakes.
+const shortOpening =
+  /^(?:因[为為]|所以|如果|然[后後]|但是|其[实實]|[现現]在|[当當][时時]|而且|[虽雖]然|[还還]有|[已曾][经經]|以前|只有|可能|[应應][该該]|或者|[这這]些|[我你他她它咱][们們]|[我你他她它](?:就|也|[觉覺]得?|[认認][为為]))$/u
+const incompleteWord =
+  /^(?:因[为為]|如果|所以|然[后後]|但是|其[实實]|[现現]在|[当當][时時]|[这這](?:些|[个個])|[虽雖]然|已[经經]|或者|可能|比[较較])/u
+const clauseLead =
+  /(?:但是|可是|其[实實]|如果|因[为為]|所以|然[后後]|就是|[觉覺]得|[认認][为為]|[当當][时時]|[现現]在|的[话話]|[后後][来來]|[时時]候|今天|那|[，,])$/u
+
+type Review = Suggestion & { preserve?: [number, number] }
+
 /** Only return spans that can be removed at real word timestamps. These are
  * ambiguous suggestions: a user must select each one, even after a rescan. */
 export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
-  const found: Suggestion[] = []
+  const found: Review[] = []
   const clean = (i: number) => {
     const t = tokens[i]
     return (
@@ -74,6 +85,57 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
     const duration = step === 1 ? tokens[j].start - tokens[index].end : tokens[index].start - tokens[j].end
     return duration >= -1e-6 && duration <= 0.75 ? j : -1
   }
+  // Compare up to four characters of a timed false start with the next
+  // words. Only the second copy may share a timestamp with the continuation.
+  const shortRestart = (start: number) => {
+    if (!/^\p{Script=Han}{1,4}[,，]?$/u.test(tokens[start].text.trim())) return
+    let before = ''
+    for (let j = start - 1; j >= 0 && j >= start - 5; j--) {
+      if (!clean(j) || !follows(j + 1, 0.35) || stop.test(tokens[j].text)) break
+      before = tokens[j].text.trim() + before
+    }
+    if (context.test(before.replace(/[,，:：]/gu, '')) || /[问問:：]$/u.test(before)) return
+    let fragment = ''
+    for (let end = start; end < start + 4; end++) {
+      if (end > start && (!follows(end, 0.35) || /[,，]$/u.test(tokens[end - 1].text))) break
+      const word = tokens[end].text.trim()
+      if (!/^\p{Script=Han}{1,4}[,，]?$/u.test(word)) break
+      fragment += word.replace(/[,，]$/u, '')
+      const n = fragment.length
+      if (n > 4 || tokens[end].end - tokens[start].start > n * 0.46) break
+      if (n > 1 && !shortOpening.test(fragment)) continue
+      if (before.replace(/[,，]$/u, '').endsWith(fragment)) continue
+      let next = '',
+        last = end
+      for (let k = end + 1; next.length <= 2 * n && follows(k, 0.35); k++) {
+        const part = tokens[k].text.trim()
+        if (!part) break
+        if (next.length < n) last = k
+        next += part
+        if (!fragment.startsWith(next) && !next.startsWith(fragment)) break
+      }
+      if (!next.startsWith(fragment) || /[!?！？]/u.test(next)) continue
+      const rest = next.slice(n)
+      if (
+        !/^\p{Script=Han}/u.test(rest) ||
+        /^[不未勿没沒别別無无非莫]/u.test(rest) ||
+        rest.startsWith(fragment)
+      )
+        continue
+      if (n === 1) {
+        const subject =
+          /^[我你他她它]$/u.test(fragment) && clauseLead.test(before) && !/^[们們的]/u.test(rest)
+        const functionWord = /^[就也]$/u.test(fragment) && !/[成迁遷造讲講将將铸鑄]/u.test(before)
+        if (
+          !subject &&
+          !functionWord &&
+          !(incompleteWord.test(next) && (!before || clauseLead.test(before)))
+        )
+          continue
+      }
+      return { end, last }
+    }
+  }
   for (let i = 0; i < tokens.length; i++) {
     if (!clean(i)) continue
     const t = tokens[i],
@@ -93,6 +155,7 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
         found.push({
           start: i + 1,
           end: i + 1,
+          preserve: [i, i],
           reviewFirst: true,
           reason: tr(
             '开头的代词可能说了两次。请试听，确认是否删去第二次。',
@@ -118,6 +181,7 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
         found.push({
           start: i,
           end: i,
+          preserve: [i + 1, i + 1],
           reviewFirst: true,
           reason: tr(
             '开头的代词可能重复。请试听单独的第一个词，保留后面完整的句子。',
@@ -125,6 +189,21 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
           ),
         })
       }
+    }
+    const short = shortRestart(i)
+    if (short) {
+      found.push({
+        start: i,
+        end: short.end,
+        preserve: [short.end + 1, short.last],
+        reviewFirst: true,
+        reason: tr(
+          '短语连续起了两次头。请试听，确认是否保留后一遍。',
+          'A short phrase starts twice. Listen before keeping the second take.',
+        ),
+      })
+      i = short.last
+      continue
     }
     if (!cueStart.test(word)) continue
     const previous = adjacent(i, -1)

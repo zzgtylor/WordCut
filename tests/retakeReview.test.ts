@@ -365,3 +365,118 @@ test('Mandarin interruption marks stay out of bulk edits across writing systems'
   assert.deepEqual(spans(['我們不要出門⋯⋯', '我們不要出門了。']), [])
   assert.deepEqual(spans(['周二出發，', '等一下⋯⋯', '讓我重新說一遍。', '明天出發。']), [[1, 2, true]])
 })
+
+test('short Mandarin restarts are opt-in across word, character, and joined timing boundaries', () => {
+  const phrases: [string[], number, number][] = [
+    [['因为', '因为', '今天下雨。'], 0, 0],
+    [['昨晚，', '因', '为', '因为路上堵车。'], 1, 2],
+    [['然后，', '然后', '我们转弯了。'], 0, 0],
+    [['其', '實', '其', '實', '我', '知道。'], 0, 1],
+    [['我们', '我们已经到了。'], 0, 0],
+    [['我觉得', '我', '觉得', '可以再试试。'], 0, 0],
+    [['她', '就', '她就', '先回去了。'], 0, 1],
+    [['因', '因为', '时间有限。'], 0, 0],
+    [['比', '比较方便。'], 0, 0],
+    [['我', '就', '就', '先走了。'], 1, 1],
+    [['其实', '我', '我', '已经明白了。'], 1, 1],
+    [['如', '果', '你', '你觉得合适。'], 2, 2],
+    [['我', '觉', '得', '他', '他', '还是会来的。'], 3, 3],
+  ]
+  for (const [parts, start, end] of phrases) {
+    const tokens = timed(parts)
+    assert.deepEqual(spans(parts), [[start, end, true]], parts.join('|'))
+    const rows = roughItems(tokens, [{ start: 0, end: end + 1, reason: 'wide cut' }])
+    assert.deepEqual(
+      rows.map((r) => [r.start, r.end, r.reviewFirst]),
+      [[start, end, true]],
+    )
+    assert.equal(selectRows(new Set(), rows, true).size, 0)
+    const h = initial(tokens)
+    assert.equal(edit(h, roughAction(rows)), h)
+    const cut = edit(h, roughAction(rows, 0.3, { confirmedRepeats: [rows[0].id] }))
+    assert.deepEqual(
+      cut.tokens.filter((t) => !t.deleted).map((t) => t.text),
+      parts.filter((_, i) => i < start || i > end),
+    )
+    assert.deepEqual(edit(cut, { type: 'undo' }).tokens, tokens)
+  }
+})
+
+test('short restarts cannot silently rewrite emphasis, common words, negation or quotes', () => {
+  for (const parts of [
+    ['姐姐', '姐姐', '快看。'],
+    ['好', '好', '休息。'],
+    ['慢', '慢', '说。'],
+    ['看', '看', '这个。'],
+    ['非常', '非常', '好。'],
+    ['谢谢', '谢谢', '大家。'],
+    ['人人', '人人', '都有。'],
+    ['不', '不', '不是。'],
+    ['没有', '没有', '你说的事。'],
+    ['因为', '因为', '不合适。'],
+    ['我问', '你', '你', '明白吗？'],
+    ['请告诉', '我', '我', '哪里错了。'],
+    ['她说，', '其实', '其实', '有人在。'],
+    ['她说“', '我们', '我们', '应该走了。”'],
+    ['昨天，', '我们', '我们', '不要走。'],
+    ['我们！', '我们', '来了。'],
+    ['我们', '我们', '真的可以吗？'],
+    ['因为', '因为'],
+    ['因为', '因为', '因为', '天气冷。'],
+    ['我就', '我就', '我就', '这么想。'],
+    ['成', '就', '就', '是今天。'],
+    ['他会', '比', '比较对象更好。'],
+    ['我想', '我想', '要。'],
+    ['我们我们现在出发。'],
+    ['上周我们', '我们开会了。'],
+    ['就是', '就是', '！'],
+    ['嗯', '嗯', '好的。'],
+    ['如果', '如果', '2026年。'],
+    ['我', '我的朋友来过。'],
+  ])
+    assert.deepEqual(spans(parts), [], parts.join('|'))
+})
+
+test('a short restart breaks at unsafe timestamps on either side', () => {
+  for (const index of [0, 1, 2, 3, 4]) {
+    for (const attrs of [
+      { speaker: 'B' },
+      { mediaOnly: true },
+      { protected: true },
+      { deleted: true },
+      { keep: 0.1 },
+      { breakBefore: true },
+    ]) {
+      const t = timed(['因', '为', '因', '为', '天气好。'])
+      Object.assign(t[index], attrs)
+      assert.deepEqual(localRetakes(t), [], JSON.stringify({ index, attrs }))
+    }
+  }
+  const t = timed(['因', '为', '因', '为', '天气好。'])
+  t[2].start = t[1].end - 0.05
+  assert.deepEqual(localRetakes(t), [])
+  const wordsWithPause = words(['因为', '因为', '天气好。'])
+  for (const w of wordsWithPause.slice(1)) {
+    w.start += 0.7
+    w.end += 0.7
+  }
+  assert.deepEqual(localRetakes(tokenize(wordsWithPause, 2)), [])
+})
+
+test('a neighboring copy cannot reappear as a bulk filler or model deletion', () => {
+  for (const [parts, kept] of [
+    [['然后，', '然后', '现在开始。'], 1],
+    [['然后', '然', '后', '继续。'], 2],
+    [['我', '我', '可以。'], 0],
+    [['我', '我觉得很好。', '还有个问题。'], 1],
+  ] as [string[], number][]) {
+    const tokens = timed(parts)
+    const rows = roughItems(tokens, [{ start: kept, end: kept, reason: 'other take' }], {
+      fillers: ['然后'],
+    })
+    assert.equal(rows.length, 1, parts.join('|'))
+    assert.equal(rows[0].reviewFirst, true)
+    assert.equal(selectRows(new Set(), rows, true).size, 0)
+    assert.equal(edit(initial(tokens), roughAction(rows)).tokens[kept].deleted, false)
+  }
+})
