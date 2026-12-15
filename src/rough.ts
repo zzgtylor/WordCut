@@ -123,7 +123,7 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array): Suggesti
           const otherEnd = owners[next + n - 1]
           // An explicitly interrupted opening can restart inside a longer
           // timestamp. Only the first, fully timed attempt is editable.
-          reviewFirst = prefix.every((k) => han.test(k)) && /(?:…|\.{3}|—|-)$/u.test(tokens[end].text)
+          reviewFirst = prefix.some((k) => han.test(k)) && /(?:…|\.{3}|—|-)$/u.test(tokens[end].text)
           if (otherEnd === owners[next + n] && !reviewFirst) continue
           // Repeating a prohibition or quote can be intentional emphasis.
           // Explicit restart cues are evaluated separately below.

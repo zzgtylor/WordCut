@@ -311,3 +311,26 @@ test('an unfinished opening can repeat inside a longer timestamp only as a liste
   ])
     assert.deepEqual(spans(parts), [], parts.join('|'))
 })
+
+test('numbers and Latin text in a Mandarin restart never bypass listen-first review', () => {
+  for (const text of ['明天早上8点', '明天早上八点', '今天我们讲AI', '今天我们讲人工智能']) {
+    for (const rest of [[text, '还有新内容。'], [text + '还有新内容。']]) {
+      const tokens = timed([text + '……', ...rest])
+      const rows = roughItems(tokens)
+      assert.deepEqual(
+        rows.map((r) => [r.start, r.end, r.reviewFirst]),
+        [[0, 0, true]],
+        text,
+      )
+      assert.equal(selectRows(new Set(), rows, true).size, 0)
+      const before = initial(tokens)
+      assert.equal(edit(before, roughAction(rows)), before)
+      const after = edit(before, roughAction(rows, 0.3, { confirmedRepeats: [rows[0].id] }))
+      assert.deepEqual(
+        after.tokens.filter((t) => !t.deleted).map((t) => t.text),
+        rest,
+      )
+      assert.deepEqual(edit(after, { type: 'undo' }).tokens, before.tokens)
+    }
+  }
+})
