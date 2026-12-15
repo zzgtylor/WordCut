@@ -475,7 +475,7 @@ export async function writeDraft(id: string, revision: number, track: Track, his
           throw conflict()
         if (completed && !history.tokens.some((t) => t.kind === 'word' && t.end > boundary)) throw damaged()
         const external: number[] = []
-        if (old?.external?.includes(0) || (!old && omitNewMedia)) external.push(0)
+        if (old?.external?.includes(0)) external.push(0)
         if (!old && !omitNewMedia) {
           const media = store('media')
           read(media.getKey(hash), (key) => {
@@ -548,7 +548,6 @@ export async function writeDraft(id: string, revision: number, track: Track, his
         const meta: DraftSummary = {
           id,
           revision: revision + 1,
-          ...(external.length ? { external } : {}),
           ...(structured
             ? {
                 sources: assets.map((t) => ({
@@ -579,8 +578,19 @@ export async function writeDraft(id: string, revision: number, track: Track, his
           protectedFrom: tail.kind === 'pause' && tail.protected ? tail.start : undefined,
         }
         store('edits').put(current, id)
-        index.put(meta)
-        result({ revision: meta.revision, editsOnly: external.length > 0 })
+        const finish = () => {
+          if (external.length) meta.external = external
+          index.put(meta)
+          result({ revision: meta.revision, editsOnly: external.length > 0 })
+        }
+        if (!old && omitNewMedia) {
+          // The quota failure may have been caused by a later asset. A
+          // primary already cached by another draft takes no extra space.
+          read(store('media').getKey(hash), (key) => {
+            if (key === undefined) external.unshift(0)
+            finish()
+          })
+        } else finish()
       })
     })
   try {
@@ -609,8 +619,10 @@ export function deleteDraft(id: string, revision: number) {
       index.delete(id)
       store('edits').delete(id)
       store('scripts').delete(id)
-      read(index.index('byHash').count(row.hash), (count) => {
-        if (!count) store('media').delete(row.hash)
+      // Edits-only references require a relink and do not own a cached
+      // primary. Keep the Blob only for drafts that actually use it.
+      read(index.index('byHash').getAll(row.hash), (others: DraftSummary[]) => {
+        if (!others.some((d) => !d.external?.includes(0))) store('media').delete(row.hash)
         done()
       })
     })

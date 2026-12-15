@@ -790,3 +790,39 @@ test('quota on a new clip only requires relinking that clip and preserves the ca
   assert.deepEqual(edit(loaded.history, { type: 'undo' }).tokens, first.tokens)
   await deleteDraft(id, 3)
 })
+
+test('a new multi-source draft reuses a shared primary even when its second file exceeds quota', async (t) => {
+  const { fingerprint } = await import('../src/project')
+  const assets = [material(), material(1)]
+  for (const a of assets) a.hash = await fingerprint(a.file)
+  const first = initial(doc().tokens)
+  await saveDraft('shared-main', 0, assets[0], first)
+  const x = join([fromTrack(first.tokens, 3), fromTrack(doc().tokens, 3, 1)])
+  const h = edit(first, { type: 'compose', document: x })
+  const put = IDBObjectStore.prototype.put
+  t.mock.method(
+    IDBObjectStore.prototype,
+    'put',
+    function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+      if (this.name === 'media') throw new DOMException('full', 'QuotaExceededError')
+      return put.apply(this, args)
+    },
+  )
+  const id = 'more-than-space'
+  await saveDraft(id, 0, renderTrack(assets, h.sequence), h)
+  assert.deepEqual((await listDrafts()).find((r) => r.id === id)?.external, [1])
+  await deleteDraft('shared-main', 1)
+  const restored = await loadDraft(
+    id,
+    undefined,
+    undefined,
+    async (file) => {
+      const hash = await fingerprint(file)
+      return { ...assets.find((a) => a.hash === hash)!, file }
+    },
+    false,
+    [assets[1].file],
+  )
+  assert.deepEqual(restored.history, h)
+  await deleteDraft(id, 1)
+})

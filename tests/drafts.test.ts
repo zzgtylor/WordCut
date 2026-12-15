@@ -536,3 +536,35 @@ test('a stalled write aborts, exits saving state and ignores late completion', a
   assert.deepEqual(states, ['saving', 'error'])
   assert.ok(aborted && closed)
 })
+
+test('an edits-only reference never pins another draft’s media after deletion', async (t) => {
+  const source = { ...track(), hash: await fingerprint(file) }
+  const add = IDBObjectStore.prototype.add
+  const mock = t.mock.method(
+    IDBObjectStore.prototype,
+    'add',
+    function (this: IDBObjectStore, ...args: Parameters<typeof add>) {
+      if (this.name === 'media') throw new DOMException('full', 'QuotaExceededError')
+      return add.apply(this, args)
+    },
+  )
+  await saveDraft('compact', 0, source, history())
+  mock.mock.restore()
+  await saveDraft('one', 0, source, history())
+  await saveDraft('two', 0, source, history())
+  await deleteDraft('one', 1)
+  assert.equal((await rawStore('media')).length, 1)
+  await deleteDraft('two', 1)
+  assert.equal((await rawStore('media')).length, 0)
+  assert.deepEqual((await listDrafts())[0].external, [0])
+  const restored = await loadDraft(
+    'compact',
+    undefined,
+    undefined,
+    async (f) => ({ ...source, file: f }),
+    false,
+    [file],
+  )
+  assert.deepEqual(restored.history.tokens, history().tokens)
+  await deleteDraft('compact', 1)
+})
