@@ -19,6 +19,28 @@ A match uses both inclusive, zero-based token boundaries exactly once. Partial o
 
 The mock deliberately proposes deleting a question echoed by the next speaker, emphasis, and quoted speech. The editor filters the quote before selection. Tests uncheck the other two false positives and compare every retained token before and after applying the other two. The mock tests how suggestions are handled. No live model was evaluated. Reference labels only test the scorer and are excluded from the table. To compare another source, call `measure(source, language, proposals)` once per language, with the original token indices and a distinct source name.
 
+## Public Mandarin conversations
+
+[Guo et al. (EMNLP 2023)](https://aclanthology.org/2023.emnlp-main.241/) annotate spoken Mandarin for rewriting. We used the [CS2W transcripts at a fixed revision](https://github.com/guozishan/CS2W/tree/be6e0519b433cfa9d8388b23308f1380716254fd) to check which repeated strings the local detector finds. A contiguous run of label `2` is one reference span. These include repairs that a speaker might want to keep. The corpus has no WordCut cut decisions or acoustic boundaries.
+
+| Split and detector | Reference spans | With an adjacent copy | Suggestions | Exact | Other copy | Unmatched suggestions | Missed spans |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Validation, before short repeats | 588 | 359 | 52 | 3 | 46 | 3 | 585 |
+| Validation, v0.5.1 | 588 | 359 | 88 | 34 | 46 | 8 | 554 |
+| Test, before short repeats | 553 | 280 | 18 | 0 | 17 | 1 | 553 |
+| Test, v0.5.1 | 553 | 280 | 53 | 23 | 19 | 11 | 530 |
+
+The [baseline](https://github.com/zzgtylor/WordCut/commit/d3b7e5d81e396674cf56f4b5123ad7116d5513d5) is a development build immediately before the short repeat rule. We used training and validation data while developing the rule and fetched the test split after fixing the detector settings. All 23 exact test matches had an adjacent identical copy. **257 of those 280 spans still lacked an exact match.** All 53 suggestions required individual review. The table scores the initially suggested interval once per reference, even when Studio lets you choose either take. An adjacent identical string may sound different. We count it separately and leave the original span missed. Unmatched suggestions include partial overlaps.
+
+To reproduce with your own local copy of the dataset, run the [scorer](../scripts/eval-spoken.mjs) from the WordCut checkout.
+
+```sh
+node --import tsx scripts/eval-spoken.mjs < /path/to/CS2W/data/val.jsonl
+node --import tsx scripts/eval-spoken.mjs < /path/to/CS2W/data/test.jsonl
+```
+
+Only the transcript enters detection. Each Unicode code point gets 0.25 seconds and the same speaker. Rows with whitespace or unequal character and label counts are skipped. We used 724 of 724 validation rows and 723 of 724 test rows. The script prints aggregate counts and does not copy the dataset. These results cannot measure speech recognition, the quality of a join, or the rate of accidental cuts in actual recordings.
+
 ## 中文
 
 执行 `npm run --silent eval:rough` 可以离线评估本地重复检测。表中按语言和来源分别列出提议数、精确命中、误报和漏检。每个标注只能命中一次，首尾都要一致。少剪、多剪、重复提议或波及保留内容都算误报。
@@ -26,3 +48,9 @@ The mock deliberately proposes deleting a question echoed by the next speaker, e
 同一组样例里，旧版英文命中 1/2，中文命中 0/2。v0.5.1 两种语言都命中 2/2。中文两处和英文口吃都默认不勾选，全选也会跳过。另有 12 句中文重录提示，按整句、两段、逐字三种时间戳做 36 次回归检查。这些变体来自相同的句子，不能当作 36 位用户或 36 份独立录音。另有测试覆盖数字、中英文混写和七种中断标点。带有这些标点的重复开头仍需逐条确认。提示与事实共用一个时间戳时，请先校准边界。
 
 英文样例中说话人把 Friday 改为 spring，标注包含第一次说错的内容和重录提示。中文样例后一句没有重复日期，因此保留日期，仅把重录提示标为可剪。两处单字口吃均留给用户判断。模拟模型的三处误报是刻意构造的测试输入，分别覆盖换人复述、强调和引用。编辑器先过滤引用，测试再取消勾选另外两项，核对保留内容，再执行整批撤销和重做。没有调用在线模型。只有两段合成对话，结果不能代表真实录音的总体准确率。
+
+### 公开普通话对话
+
+上表还对照了 [CS2W 公开语料](https://github.com/guozishan/CS2W/tree/be6e0519b433cfa9d8388b23308f1380716254fd)。开发阶段使用训练集和验证集，确定规则后再取独立测试集。输入只有文字，按单一说话人、每个字符 0.25 秒模拟时间。连续的 `2` 标注算一处，包含重复和自我修正，不能直接当成应删除的音频。含空白或字数和标注长度不一致的记录会跳过。验证集用到 724 条，测试集用到 723 条，跳过 1 条。
+
+测试集共 553 处标注，其中 280 处紧邻相同文字。新增短重复规则后，默认建议精确命中从 0 处增加到 23 处。相邻重复中仍有 257 处没有精确命中。另有 19 条建议指向另一遍，11 条未匹配，均不计为精确命中。53 条建议都需手动确认。若两遍文字相同且时间戳独立，可在粗剪中切换要剪的一遍，切换后请重新试听并勾选。此评估不衡量真实录音的转写准确率或剪口听感。
