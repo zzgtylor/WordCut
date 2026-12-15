@@ -10,11 +10,13 @@ import {
   type Token,
 } from './edl'
 import { tr } from './i18n'
-import { reviewRetakes } from './reviewRetakes'
+import { moreChinesePairs, reviewRetakes } from './reviewRetakes'
 
 export type RoughItem = Suggestion & {
   id: string
   kind: 'repeat' | 'filler' | 'gap'
+  /** Show separately from the ordinary rough cut. */
+  supplemental?: true
   /** Another complete take at its own timestamps. Requires a fresh selection. */
   alternate?: { start: number; end: number }
 }
@@ -30,7 +32,7 @@ export function otherTake(row: RoughItem): RoughItem | undefined {
   }
 }
 
-type Options = { threshold: number; keep: number; fillers: readonly string[] }
+type Options = { threshold: number; keep: number; fillers: readonly string[]; moreChinese?: boolean }
 
 // Some recognizers return a Chinese clause in one timestamp, others split the
 // same words into individual characters. Compare normalized text, but allow
@@ -377,7 +379,7 @@ export function quickEditGuards(tokens: readonly Token[]): CleanupGuards {
 export function roughItems(
   tokens: readonly Token[],
   suggestions: readonly Suggestion[] = [],
-  { threshold = 0.8, keep = 0.3, fillers = defaultFillers }: Partial<Options> = {},
+  { threshold = 0.8, keep = 0.3, fillers = defaultFillers, moreChinese = false }: Partial<Options> = {},
 ): RoughItem[] {
   const items: RoughItem[] = []
   const claimed = new Uint8Array(tokens.length)
@@ -475,6 +477,23 @@ export function roughItems(
       remaining--
     }
   })
+  if (moreChinese) {
+    const pairs = moreChinesePairs(tokens, (i) => !!(quoted[i] || reserved[i] || claimed[i]))
+    for (const { first, end, last } of pairs) {
+      const row = add(
+        'repeat',
+        first,
+        end,
+        tr(
+          '两遍文字相同，可能是有意重复。请试听后决定是否剪掉其中一遍。',
+          'This repetition may be intentional. Listen before cutting either take.',
+        ),
+        true,
+      )
+      row.supplemental = true
+      row.alternate = { start: end + 1, end: last }
+    }
+  }
   return items.sort((a, b) => a.start - b.start)
 }
 
