@@ -4,17 +4,28 @@ import { tr } from './i18n'
 
 // A speaker can change the entire sentence after a repair cue. In this case
 // we can locate the cue, but cannot infer which earlier facts to discard.
-const cueStart = /^(?:等|不对|不對|不$|抱|对|對|说|說|刚|剛|我)/
-const cue =
-  /^(?:等(?:等|一下|一等|一[会會][儿兒]?)|不[对對]|抱歉|[对對]不起|(?:我(?:[刚剛]才)?|(?:[刚剛]才)我?)?[说說][错錯]了)(?:[让讓]?我)?(?:重(?:新)?(?:[说說講讲錄录]|[来來])|[从從][头頭]再[说說])(?:一遍|一次|一下)$/u
-const shortRestart =
-  /^(?:(?:不[对對]|(?:我)?[说說][错錯]了)(?:我)?重[来來]|(?:等(?:等|一下)|不[对對]|抱歉|[对對]不起)[让讓]?我重(?:新)?[说說录錄讲講])$/u
+const cueStart = /^[哎诶誒欸唉呃哦嗯等不抱对對说說刚剛我那]/u
+// Require both an interruption and a restart. An apology or a request
+// to repeat something is meaningful speech on its own.
+const interruption =
+  /^[哎诶誒欸唉呃哦嗯]?(?:等(?:等|一下|一等|一?[会會][儿兒]?)|(?:不[对對]){1,2}|抱歉|[对對]不起|不好意思|我?(?:[刚剛][才刚剛]我?)?(?:那一?句)?[说說][错錯]了)[啊呀]?/u
+const restart =
+  /^(?:[让讓]?我)?(?:再?重(?:新)?[说說講讲錄录来來]|[从從][头頭]再?[说說])(?:一遍|一次|一下)$/u
+function isRestart(lead: string, rest: string, stopped: boolean) {
+  if (restart.test(rest)) return true
+  if (/(?:不[对對]|[说說][错錯]了)/u.test(lead))
+    return (
+      /^(?:我)?(?:重(?:新)?[来來][过過]|再[来來]一[遍次])$/u.test(rest) ||
+      (stopped && /^我?重[来來]$/u.test(rest))
+    )
+  return stopped && /^[让讓]?我重(?:新)?[说說录錄讲講]$/u.test(rest)
+}
 const joinedSubject = /^([我你他她])(?:[觉覺]得|[认認][为為]|打算|希望|想|[准準][备備]|知道)/u
 const speech = /[\p{L}\p{N}]/u
 const pronoun = /^(?:我|你|他|她|I)$/u
 const stop = /[。.…]$/u
 const context =
-  /(?:[说說]|[讲講]|[读讀]|[写寫]|[叫讓让]|例如|比如|不是|不要|[没沒]有|不能|[别別])[,，：:。…]*(?:我|[刚剛]才我?)?$/u
+  /(?:[说說讲講读讀写寫叫讓让]|例如|比如|不是|不要|[没沒]有|不能|[别別])[哎诶誒欸唉呃哦嗯]?我?(?:[刚剛][才刚剛]我?)?(?:那一?句)?$/u
 
 /** Only return spans that can be removed at real word timestamps. These are
  * ambiguous suggestions: a user must select each one, even after a rescan. */
@@ -123,12 +134,12 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
     // phrase so a blocked quotation cannot match again one token later.
     let lead = before.text
     let k = previous
-    for (let n = 0; n < 3 && lead.length < 12; n++) {
+    for (let n = 0; n < 8 && lead.length < 18; n++) {
       k = adjacent(k, -1)
       if (k < 0) break
       lead = tokens[k].text + lead
     }
-    if (context.test(lead)) continue
+    if (context.test(lead.replace(/[\s,，：:。…]/gu, ''))) continue
     let key = ''
     for (let j = i; j < Math.min(i + 22, tokens.length);) {
       const cur = tokens[j]
@@ -137,8 +148,10 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
       if (key.length > 19) break
       const next = adjacent(j, 1)
       if (next < 0) break
+      const opening = interruption.exec(key)?.[0]
       if (
-        (cue.test(key) || (shortRestart.test(key) && stop.test(cur.text))) &&
+        opening &&
+        isRestart(opening, key.slice(opening.length), stop.test(cur.text)) &&
         speech.test(tokens[next].text) &&
         !/^[!?！？]/u.test(tokens[next].text)
       ) {
@@ -154,8 +167,7 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
         i = j
         break
       }
-      if ((stop.test(cur.text) && !/[说說][错錯]了$/u.test(key)) || tokens[next].start - cur.end > 0.55)
-        break
+      if ((stop.test(cur.text) && opening !== key) || tokens[next].start - cur.end > 0.55) break
       j = next
     }
   }

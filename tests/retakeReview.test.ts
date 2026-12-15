@@ -229,3 +229,85 @@ test('unlabelled audio between two similar clauses blocks automatic retake match
   for (const flag of [{ audible: true }, { reviewBefore: true }])
     assert.deepEqual(localRetakes([tokens[0], { ...tokens[1], ...flag }, tokens[2]]), [])
 })
+
+// The same cue can arrive as a whole caption, two chunks, or one timing
+// per character. Score the entire cue and never let it absorb the date.
+test('spoken Mandarin restarts preserve surrounding facts across three timing granularities', () => {
+  const misses: string[] = []
+  for (const [lead, restart] of [
+    ['哎不对，', '我重说一遍。'],
+    ['哦，不对，', '我再重新说一遍。'],
+    ['嗯，刚才那句说错了，', '我从头说一遍。'],
+    ['等一下啊，', '我重讲一次。'],
+    ['不好意思，', '让我重新录一下。'],
+    ['等会儿，', '重新录一遍。'],
+    ['不对不对，', '重新来过。'],
+    ['不對，', '讓我再重說一遍。'],
+    ['刚刚说错了，', '重来。'],
+    ['不对。', '我重说一遍。'],
+    ['等等。', '让我重说一次。'],
+    ['我说错了。', '再来一次。'],
+  ]) {
+    const whole = lead + restart
+    const characters = whole.match(/[^。，][。，]?/gu)!
+    for (const cue of [[whole], [lead, restart], characters]) {
+      const tokens = timed(['周二在北京，', ...cue, '下午就动身。'])
+      const items = roughItems(tokens, [], { threshold: Infinity, fillers: [] })
+      const [only] = items
+      if (items.length !== 1 || !only.reviewFirst || only.start !== 1 || only.end !== cue.length) {
+        misses.push(cue.join('|'))
+        continue
+      }
+      const before = initial(tokens)
+      assert.equal(edit(before, roughAction(items)), before)
+      const after = edit(before, roughAction(items, 0.3, { confirmedRepeats: [only.id] }))
+      assert.deepEqual(
+        after.tokens.filter((t) => !t.deleted).map((t) => t.text),
+        ['周二在北京，', '下午就动身。'],
+      )
+      assert.deepEqual(edit(after, { type: 'undo' }).tokens, tokens)
+    }
+  }
+  assert.deepEqual(misses, [])
+})
+
+test('a sentence break or filler cannot detach a quoted, negated or unrelated restart', () => {
+  for (const parts of [
+    ['她说，', '哎，', '不对，', '我重说一遍。', '接着走。'],
+    ['他', '说，', '嗯，', '刚才那句', '说错了，', '重来一遍。', '继续。'],
+    ['请不要', '哎不对，', '我重说一遍。', '继续。'],
+    ['他没有', '刚刚', '说错了，', '重来。', '继续。'],
+    ['他说，', '不好意思，', '让我重新录一下。', '继续。'],
+    ['你先去，', '不对。', '别走。', '我重说一遍。', '听好。'],
+    ['下一步，', '等一下，', '我再来一次。', '先歇一会。'],
+    ['下一步，', '不好意思，', '我们重新录一下。', '先歇一会。'],
+    ['走吧。', '等一下啊，', '我重讲一次？', '好。'],
+    ['周二，不好意思，', '让我重新录一下。', '出发。'],
+    ['周二，', '不对，', '让我重新录一次，周五出发。', '结束。'],
+    ['周二，', '我说错了。', '再来一次。'],
+  ])
+    assert.deepEqual(spans(parts), [], parts.join('|'))
+})
+
+test('an unfinished opening can repeat inside a longer timestamp only as a listen-first suggestion', () => {
+  for (const parts of [
+    ['今天我们一起来看……', '今天我们一起来看一个例子。'],
+    ['这次我们', '来聊聊——', '这次我们来聊聊音乐。'],
+    ['今天我们一起来看…', '今天', '我们', '一起来看', '一个例子。'],
+  ]) {
+    const found = localRetakes(timed(parts))
+    assert.deepEqual(
+      found.map((r) => [r.start, r.end, r.reviewFirst]),
+      [[0, parts.length === 3 ? 1 : 0, true]],
+    )
+  }
+  for (const parts of [
+    ['今天我们一起来看，', '今天我们一起来看一个例子。'],
+    ['今天我们一起来看。', '今天我们一起来看一个例子。'],
+    ['我们不要出门……', '我们不要出门了。'],
+    ['大家一定注意……', '大家一定注意安全！'],
+    ['她说“今天我们一起来看……', '今天我们一起来看一个例子。”'],
+    ['明天我们去北京……', '明天我们去上海。'],
+  ])
+    assert.deepEqual(spans(parts), [], parts.join('|'))
+})

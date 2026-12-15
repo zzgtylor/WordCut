@@ -121,13 +121,17 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array): Suggesti
           // Do not discard a statement just because the next sentence starts
           // with it. Both copies must end on a complete word and clause.
           const otherEnd = owners[next + n - 1]
-          if (otherEnd === owners[next + n]) continue
+          // An explicitly interrupted opening can restart inside a longer
+          // timestamp. Only the first, fully timed attempt is editable.
+          reviewFirst = prefix.every((k) => han.test(k)) && /(?:…|\.{3}|—|-)$/u.test(tokens[end].text)
+          if (otherEnd === owners[next + n] && !reviewFirst) continue
           // Repeating a prohibition or quote can be intentional emphasis.
           // Explicit restart cues are evaluated separately below.
           if (prefix.some((k) => negation.test(k))) continue
           if (
             owners[next + n] === otherEnd + 1 &&
             !sentenceEnd.test(tokens[otherEnd].text) &&
+            !reviewFirst &&
             !/[…—-]$/u.test(tokens[end].text)
           )
             continue
@@ -151,8 +155,8 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array): Suggesti
           ...(reviewFirst ? { reviewFirst: true } : {}),
           reason: reviewFirst
             ? tr(
-                '两次开头相似，内容有变化。请试听，确认前一遍没有需要保留的信息。',
-                'Similar opening, different wording. Listen for details you need from the first take.',
+                '两次开头相似。请试听，确认前一遍没有需要保留的信息。',
+                'Similar openings. Listen for details you need from the first take.',
               )
             : identical
               ? tr(
