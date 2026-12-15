@@ -826,3 +826,45 @@ test('a new multi-source draft reuses a shared primary even when its second file
   assert.deepEqual(restored.history, h)
   await deleteDraft(id, 1)
 })
+
+test('MP4 preflight follows rendered frames, excluding removed pictures and duplicate and audio-only sources', async () => {
+  const { exportVideoFiles } = await import('../src/videoCheck')
+  const video = { width: 1280, height: 720, fps: 30 }
+  const a = { ...material(0, 2), video },
+    b = { ...material(1, 2), video },
+    voice = material(2, 2)
+  const sequence = [0, 1, 2, 1].map((asset) => ({ asset, start: 0, end: 2 }))
+  const track = renderTrack([a, b, voice], sequence)
+  const words = tokenize(
+    sequence.map(({ asset }, i) => ({ text: 'clip' + asset, start: i * 2, end: i * 2 + 2, speaker: 'A' })),
+    8,
+  )
+  const plan = (omit: number[]) =>
+    buildPlan(
+      words.map((t, i) => ({ ...t, deleted: omit.includes(i) })),
+      8,
+    )
+  assert.deepEqual(exportVideoFiles(track, plan([])), [a.file, b.file])
+  assert.deepEqual(exportVideoFiles(track, plan([0])), [b.file])
+  assert.deepEqual(exportVideoFiles(track, plan([0, 1, 3])), [])
+  assert.equal(exportVideoFiles(track, plan([0, 1, 2, 3])), undefined)
+  assert.equal(exportVideoFiles(voice, plan([])), undefined)
+  assert.deepEqual(
+    exportVideoFiles(a, buildPlan(tokenize([{ text: 'hello', start: 0, end: 2, speaker: 'A' }], 2), 2)),
+    [a.file],
+  )
+  const sliver = renderTrack(
+    [a, b],
+    [
+      { asset: 0, start: 0, end: 0.001 },
+      { asset: 1, start: 0, end: 2 },
+    ],
+  )
+  assert.deepEqual(
+    exportVideoFiles(
+      sliver,
+      buildPlan(tokenize([{ text: 'all', speaker: 'A', start: 0, end: 2.001 }], 2.001), 2.001),
+    ),
+    [b.file],
+  )
+})

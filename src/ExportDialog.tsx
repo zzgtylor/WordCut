@@ -24,7 +24,7 @@ import { canStageAudio, stageAudio, wavParts } from './audioDownload'
 import { qualityFor, renderAudio } from './exportAudio'
 import { timelineXml, cues, captions, timelineRates } from './exports'
 import { videoSettings, DOWNLOAD_LIMIT_MB, AUDIO_BITRATE, type Resolution } from './videoSettings'
-import { diskAvailable, mediaNote, movieAdvice, useVideoCheck } from './videoCheck'
+import { diskAvailable, exportVideoFiles, mediaNote, movieAdvice, useVideoCheck } from './videoCheck'
 import './videoExport.css'
 
 type FilePicker = (options: {
@@ -62,12 +62,8 @@ export function ExportDialog({
   const [burn, setBurn] = useState(false)
   const [style, setStyle] = useState(defaultStyle)
   const timed = useMemo(() => cues(tokens, plan), [tokens, plan])
-  const movieSource = track.sequence?.map((s) => track.assets?.[s.asset]).find((t) => t?.video) ?? track
-  const { check, loading, failed } = useVideoCheck(
-    track.video && movieSource.file,
-    track.video,
-    track.duration,
-  )
+  const movieFiles = useMemo(() => exportVideoFiles(track, plan), [track, plan])
+  const { check, loading, failed } = useVideoCheck(movieFiles, track.video, plan.total)
   const advice = track.video && movieAdvice(track.video, plan.total, diskAvailable(), check?.codecs)
   const [choice, setResolution] = useState<Resolution>()
   const resolution = choice ?? advice?.best?.value ?? 1080

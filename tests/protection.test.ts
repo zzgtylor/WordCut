@@ -62,3 +62,55 @@ test('phone import guidance distinguishes HDR, missing HEVC decoding and a worki
   }
   assert.match(mediaNote({ codec: 'hevc', hdr: true, decodable: true }), /原片/)
 })
+
+test('a later HDR clip and a blocked HEVC decoder are reported regardless of order', async (t) => {
+  const { inspectVideos } = await import('../src/videoCheck')
+  const { Input } = await import('mediabunny')
+  const meta = { width: 1080, height: 1920, fps: 30 }
+  const files = ['one.mp4', 'two.mov'].map((name) => new File(['bytes'], name))
+  let n = 0,
+    disposed = 0,
+    unavailable = 1
+  const original = Input.prototype.dispose
+  t.mock.method(Input.prototype, 'dispose', function (this: InstanceType<typeof Input>) {
+    disposed++
+    original.call(this)
+  })
+  t.mock.method(Input.prototype, 'getPrimaryVideoTrack', async () => {
+    const i = n++ % 2
+    return {
+      canDecode: async () => i !== unavailable,
+      getCodec: async () => (i ? 'hevc' : 'avc'),
+      hasHighDynamicRange: async () => !!i,
+    }
+  })
+  const check = await inspectVideos(files, meta, 12)
+  assert.equal(check?.decodable, false)
+  assert.equal(check?.codec, 'hevc')
+  assert.equal(check?.hdr, true)
+  assert.deepEqual(check?.codecs, [])
+  unavailable = 0
+  const other = await inspectVideos(files, meta, 12)
+  assert.equal(other?.decodable, false)
+  assert.equal(other?.codec, 'avc')
+  assert.equal(other?.hdr, true)
+  assert.equal(disposed, 4)
+  assert.equal(n, 4)
+  await assert.rejects(inspectVideos(files, meta, 12, AbortSignal.abort()), { name: 'AbortError' })
+  assert.equal(n, 4)
+})
+
+test('preflight reads a real movie on import and can check a video timeline with only black frames', async () => {
+  const { inspectVideos } = await import('../src/videoCheck')
+  const { readFile } = await import('node:fs/promises')
+  const file = new File([await readFile('public/examples/before.mp4')], 'movie.mp4')
+  const check = await inspectVideos([file])
+  assert.equal(check?.codec, 'avc')
+  assert.ok(check && check.seconds > 10 && check.video.height > 0)
+  assert.equal(check.hdr, false)
+  const black = await inspectVideos([], check.video, 1)
+  assert.equal(black?.decodable, true)
+  assert.equal(black?.hdr, false)
+  assert.equal(black?.seconds, 1)
+  assert.equal(await inspectVideos([]), undefined)
+})
