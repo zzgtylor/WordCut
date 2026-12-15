@@ -31,3 +31,34 @@ test('spoken text check distinguishes exact spans, the other copy and missed rep
     unmatched: 1,
   })
 })
+
+test('the optional spoken check scores extra pairs and keeps the default report unchanged', () => {
+  const lines = [
+    { content: '原来原来有事', disfluency_label: '220000' },
+    { content: '姐姐姐姐快看', disfluency_label: '000000' },
+    { content: '去西安去西安吧', disfluency_label: '0002220' },
+    { content: '他他先来', disfluency_label: '0200' },
+  ]
+    .map((row) => JSON.stringify(row))
+    .join('\n')
+  const run = (...args: string[]) =>
+    JSON.parse(
+      execFileSync(process.execPath, ['--import', 'tsx', 'scripts/eval-spoken.mjs', ...args], {
+        input: lines,
+        encoding: 'utf8',
+      }),
+    )
+  assert.equal(run().proposals, 1)
+  assert.deepEqual(run('--more-chinese'), {
+    rows: 4,
+    skipped: 0,
+    rSpans: 3,
+    adjacent: 3,
+    proposals: 3,
+    reviewOnly: 3,
+    exact: 2,
+    adjacentExact: 2,
+    otherCopy: 1,
+    unmatched: 0,
+  })
+})

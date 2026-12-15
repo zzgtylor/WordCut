@@ -288,17 +288,103 @@ test('Quick edits always leaves at least one spoken word', async ({ page }) => {
     { text: '呃', start: 0, end: 0.5 },
     { text: '呃', start: 0.5, end: 1 },
   ]
-  await files
-    .last()
-    .setInputFiles({
-      name: 'words.json',
-      mimeType: 'application/json',
-      buffer: Buffer.from(JSON.stringify(words)),
-    })
+  await files.last().setInputFiles({
+    name: 'words.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(words)),
+  })
   await button(page, 'Open project').click()
   await expect(dialog).toHaveCount(0)
   await button(page, 'Remove 1 filler').click()
   await expect(page.locator('.words .token.deleted')).toHaveCount(1)
   await expect(page.locator('.words .token:not(.deleted)')).toHaveText(['呃'])
   await expect(page.locator('.filler-card .batch')).toBeDisabled()
+})
+
+async function shortTakes(page: Page, parts: string[]) {
+  const words = parts.map((text, i) => ({ text, speaker: 'A', start: i * 0.35, end: i * 0.35 + 0.3 }))
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const dialog = page.getByRole('dialog')
+  const files = dialog.locator('input[type=file]')
+  await files
+    .first()
+    .setInputFiles({ name: 'short.wav', mimeType: 'audio/wav', buffer: silence((parts.length * 35) / 100) })
+  await button(page, 'Project / JSON').click()
+  await files.last().setInputFiles({
+    name: 'spoken.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(words)),
+  })
+  await button(page, 'Open project').click()
+  await expect(dialog).toHaveCount(0)
+  await button(page, 'AI Rough Cut').click()
+  return dialog
+}
+
+test('short repeat review is isolated from selected fillers, supports switching takes and undo', async ({
+  page,
+}) => {
+  const dialog = await shortTakes(page, [
+    '今天',
+    '呃',
+    '原来',
+    '原来',
+    '是这里。',
+    '本来',
+    '打算',
+    '本来打算',
+    '明天去。',
+  ])
+  const more = button(page, 'Check 2 more short repeats')
+  await expect(more).toBeVisible()
+  await button(page, 'Review edits').click()
+  await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(1)
+  await more.click()
+  const checks = dialog.getByRole('checkbox')
+  const apply = button(page, 'Cut selected takes')
+  await expect(checks).toHaveCount(2)
+  await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(0)
+  await expect(button(page, 'Select all')).toHaveCount(0)
+  await expect(apply).toBeDisabled()
+  await checks.first().check()
+  await button(page, 'Back to rough cut').click()
+  await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(1)
+  await more.click()
+  await expect(apply).toBeDisabled()
+  await checks.last().check()
+  await page.setViewportSize({ width: 360, height: 760 })
+  const chooser = dialog.getByRole('combobox', { name: /Which take to cut/ }).last()
+  await chooser.selectOption('second')
+  await expect(checks.last()).not.toBeChecked()
+  await expect(apply).toBeDisabled()
+  await expect(chooser).toHaveValue('second')
+  await expect(dialog.getByRole('button', { name: /Play here/ })).toHaveCount(2)
+  await dialog
+    .getByRole('button', { name: /Play here/ })
+    .last()
+    .click()
+  await expect(button(page, 'Before')).toHaveAttribute('aria-pressed', 'true')
+  await checks.last().check()
+  await expect(button(page, 'After')).toHaveAttribute('aria-pressed', 'true')
+  expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await apply.click()
+  await expect(page.locator('.words .token.deleted')).toHaveText(['本来打算'])
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await page.locator('.draft-btn.saved').waitFor()
+  await page.reload()
+  await expect(page.locator('.words .token.deleted')).toHaveText(['本来打算'])
+  await button(page, 'Undo').click()
+  await expect(page.locator('.words .token.deleted')).toHaveCount(0)
+})
+
+test('short repeat review works when ordinary rough cut has no matches', async ({ page }) => {
+  const dialog = await shortTakes(page, ['我想去', '我想去', '西安。'])
+  await button(page, 'Check 1 more short repeat').click()
+  await expect(dialog.getByRole('checkbox')).toHaveCount(1)
+  await expect(dialog.getByRole('checkbox')).not.toBeChecked()
+  await dialog.getByRole('checkbox').check()
+  await button(page, 'Cut selected takes').click()
+  await expect(page.locator('.words .token.deleted')).toHaveCount(1)
+  await expect(page.locator('.words .token[data-idx="0"]')).toHaveClass(/deleted/)
 })

@@ -2,7 +2,11 @@
 // node --import tsx scripts/eval-spoken.mjs < /path/to/CS2W/data/val.jsonl
 import { createInterface } from 'node:readline'
 import { tokenize } from '../src/edl.ts'
-import { localRetakes } from '../src/rough.ts'
+import { roughItems } from '../src/rough.ts'
+
+const moreChinese = process.argv[2] === '--more-chinese'
+if (process.argv.length !== (moreChinese ? 3 : 2))
+  throw Error('Usage: node --import tsx scripts/eval-spoken.mjs [--more-chinese] < file.jsonl')
 
 const report = {
   rows: 0,
@@ -37,7 +41,11 @@ for await (const line of createInterface({ input: process.stdin })) {
 
   // No labels, references or other annotation fields enter the detector.
   const words = chars.map((text, i) => ({ text, start: i / 4, end: (i + 1) / 4, speaker: 'A' }))
-  const proposals = localRetakes(tokenize(words, words.length / 4))
+  const proposals = roughItems(tokenize(words, words.length / 4), [], {
+    threshold: Infinity,
+    fillers: [],
+    moreChinese,
+  }).filter((row) => row.kind === 'repeat')
   report.proposals += proposals.length
   report.reviewOnly += proposals.filter((p) => p.reviewFirst).length
   const pending = new Set(proposals.map(({ start, end }) => start + '-' + (end + 1)))
