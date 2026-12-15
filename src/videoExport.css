@@ -106,3 +106,7 @@
   border-radius: 6px;
   background: white;
 }
+
+.export-panel .actions {
+  flex-wrap: wrap;
+}

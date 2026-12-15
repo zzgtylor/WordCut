@@ -6,6 +6,15 @@ test('blind listening requires both complete plays, keeps notes local and resets
   page.on('request', (r) => {
     if (/^https?:/.test(r.url()) && new URL(r.url()).hostname !== '127.0.0.1') external.push(r.url())
   })
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (t: string) => {
+          Reflect.set(window, 'copyTest', t)
+        },
+      },
+    })
+  })
   await page.goto('listening.html')
   const a = page.getByRole('button', { name: 'Play A', exact: true })
   const b = page.getByRole('button', { name: 'Play B', exact: true })
@@ -30,6 +39,16 @@ test('blind listening requires both complete plays, keeps notes local and resets
     await expect(page.locator('#notes')).toHaveValue(/Test headphones/)
     await expect(page.locator('#notes')).toHaveValue(/3840.*4370/)
     await expect(page.locator('#notes')).toHaveValue(new RegExp(format, 'i'))
+    await page.locator('#copy').click()
+    const safe = await page.evaluate(() => Reflect.get(window, 'copyTest'))
+    expect(safe).toContain(format)
+    expect(safe).toMatch(/A.*click/)
+    expect(safe).not.toMatch(/Test headphones|Device/)
+    await expect(report.locator('#discuss')).toHaveAttribute(
+      'href',
+      'https://github.com/zzgtylor/WordCut/discussions/21',
+    )
+    await expect(report.locator('#discuss')).toHaveAttribute('rel', /noreferrer/)
   }
   await page.getByRole('button', { name: '中文' }).click()
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh')

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>WordCut · Feedback / 使用反馈</title>
+    <link rel="icon" href="/brand.svg" />
+  </head>
+  <body>
+    <main class="feedback">
+      <header>
+        <a href="./"><img width="28" height="28" src="/brand.svg" alt="" />WordCut</a>
+        <button id="lang" type="button">中文</button>
+      </header>
+      <div class="intro">
+        <p class="kicker"><span lang="en">STUDIO FEEDBACK</span><span lang="zh">使用反馈</span></p>
+        <h1><span lang="en">How did your edit go?</span><span lang="zh">这次剪得顺利吗？</span></h1>
+        <p lang="en">
+          Choose what you tried. Successes and problems both help. Your note stays here until you choose to
+          share it.
+        </p>
+        <p lang="zh">
+          选一次你实际做过的操作。顺利完成或遇到问题都值得分享。记录只在本页生成，你可以自行决定是否公开。
+        </p>
+      </div>
+      <section class="choices" aria-label="Your experience / 使用情况">
+        <label for="task"><span lang="en">What did you try?</span><span lang="zh">试了什么？</span></label>
+        <select id="task"></select>
+        <label for="result"><span lang="en">What happened?</span><span lang="zh">结果如何？</span></label>
+        <select id="result" disabled></select>
+        <label for="device"
+          ><span lang="en">Where did you try it?</span><span lang="zh">在哪个环境试的？</span></label
+        >
+        <select id="device"></select>
+        <label for="length"
+          ><span lang="en">Recording length · optional</span><span lang="zh">素材时长 · 选填</span></label
+        >
+        <select id="length"></select>
+      </section>
+      <section>
+        <h2>
+          <label for="note"
+            ><span lang="en">Review your note</span><span lang="zh">检查这条记录</span></label
+          >
+        </h2>
+        <p lang="en">
+          Copy the note, then paste it into the discussion if you like. Your GitHub name will be public.
+          Leave out private text, file names and recordings.
+        </p>
+        <p lang="zh">
+          复制后可以粘贴到讨论区。GitHub 评论会公开显示你的账号，请勿附上私人文稿、文件名或音视频。
+        </p>
+        <textarea id="note" readonly rows="4"></textarea>
+        <div class="share-note">
+          <button type="button" class="primary" id="copy" disabled>
+            <span lang="en">Copy note</span><span lang="zh">复制记录</span>
+          </button>
+          <a
+            id="discuss"
+            href="https://github.com/zzgtylor/WordCut/discussions/21"
+            rel="noopener noreferrer"
+            target="_blank"
+            ><span lang="en">Open discussion ↗</span><span lang="zh">打开公开讨论 ↗</span></a
+          >
+        </div>
+        <p id="status" role="status"></p>
+      </section>
+      <footer>
+        <a href="./listening.html"
+          ><span lang="en">Try the three-second blind listening test</span
+          ><span lang="zh">试一试三秒剪口盲听</span></a
+        >
+      </footer>
+    </main>
+    <script type="module" src="/src/feedbackPage.ts"></script>
+  </body>
+</html>

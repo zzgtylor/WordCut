@@ -223,3 +223,38 @@ footer {
     width: 42px;
   }
 }
+
+.choices {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.choices label {
+  font-size: 15px;
+  font-weight: 600;
+}
+.choices select + label {
+  margin-top: 10px;
+}
+.choices select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+.share-note {
+  display: flex;
+  align-items: center;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.share-note .primary {
+  width: auto;
+  margin: 0;
+}
+.share-note .primary:disabled {
+  opacity: 0.55;
+}
+.share-note + [role='status'] {
+  min-height: 1.5em;
+  margin-top: 8px;
+}

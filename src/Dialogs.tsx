@@ -288,6 +288,14 @@ export function RepositoryLink({ inHeader = false }: { inHeader?: boolean }) {
   )
 }
 
+export function FeedbackLink() {
+  return (
+    <a className="link" href="./feedback.html" target="_blank" rel="noopener noreferrer">
+      {tr('使用反馈', 'Feedback')}
+    </a>
+  )
+}
+
 export function Help({ close }: { close: () => void }) {
   const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
   const shortcuts = [
@@ -328,6 +336,7 @@ export function Help({ close }: { close: () => void }) {
         )}
       </p>
       <div className="help-footer">
+        <FeedbackLink />
         <RepositoryLink />
         <a className="link" href="./NOTICE.txt" target="_blank" rel="noreferrer">
           {tr('开源许可', 'Licenses')}

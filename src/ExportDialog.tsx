@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { tr } from './i18n'
 import { Modal } from './Modal'
-import { ErrorNote, message, safeName, saveAs } from './Dialogs'
+import { ErrorNote, FeedbackLink, message, safeName, saveAs } from './Dialogs'
 import { projectData, type Track } from './project'
 import { transcript, fmt, type Plan, type Token } from './edl'
 import { CaptionOptions } from './CaptionOptions'
@@ -554,6 +554,7 @@ export function ExportDialog({
       <ErrorNote error={error} />
       {busy && <progress max={1} value={progress} />}
       <div className="actions">
+        {!busy && <FeedbackLink />}
         <button className="btn" onClick={cancel}>
           {tr('取消', 'Cancel')}
         </button>
