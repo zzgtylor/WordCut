@@ -460,6 +460,8 @@ async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progre
       typeof OfflineAudioContext !== 'undefined' &&
       typeof navigator !== 'undefined' &&
       /apple/i.test(navigator.vendor)
+    // Share timing only. Preview and export keep separate decoder buffers.
+    const mp3Clock = {}
     const reader = () => {
       const sink = new m.AudioSampleSink(audioTrack)
       return windowed
@@ -470,6 +472,7 @@ async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progre
             numberOfChannels,
             audioEnd,
             sink,
+            mp3Clock,
           )
         : sink
     }

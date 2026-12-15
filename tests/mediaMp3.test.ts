@@ -200,6 +200,7 @@ test('an overview subscriber arriving during decoder shutdown still sees the tai
 function webAudio(
   t: import('node:test').TestContext,
   mode: 'ok' | 'short' | 'error' | 'mono' | 'trailing-silence' | 'advanced',
+  rightOnly = false,
 ) {
   const spans: number[] = []
   const values = {
@@ -222,6 +223,7 @@ function webAudio(
           numberOfChannels: mode === 'mono' ? 1 : 2,
           getChannelData(channel: number) {
             const out = new Float32Array(length)
+            if (rightOnly && !channel) return out
             for (const [i, n] of frames.entries())
               out.fill(((channel ? -1 : 1) * n) / 256, i * 1152, (i + 1) * 1152)
             if (mode === 'advanced') out.copyWithin(0, 529)
@@ -440,3 +442,74 @@ test('falling back after successful WebKit windows retains the clock when seekin
     s.dispose?.()
   }
 })
+
+for (const mode of ['ok', 'advanced'] as const) {
+  test(
+    'natural silence at a WebKit page end cannot shift a pulse after seeking (' + mode + ')',
+    async (t) => {
+      const spans = webAudio(t, mode)
+      const silence = frame(true)
+      const frames = Array.from({ length: 12000 }, (_, i) => {
+        if ((i < 50 || i > 100) && i < 351) return silence
+        const b = frame(i % 2 === 0)
+        b[12] = (i % 250) + 1
+        return b
+      })
+      const s = (await makeTrack(new File([Buffer.concat(frames)], 'silence.mp3'))).buffer
+      try {
+        const pos = 75 * 1152
+        const [first] = await s.read(pos - 1, pos + 1)
+        for (let i = 1; i <= 4; i++) await s.read(8 * i * s.sampleRate, 8 * i * s.sampleRate + 1)
+        const [again] = await s.read(pos - 1, pos + 1)
+        assert.deepEqual([...first], [75 / 256, 76 / 256])
+        assert.deepEqual(again, first)
+        assert.equal(
+          spans.filter((n) => n < 151).length,
+          1,
+          'calibrate once using a prefix inside the sound',
+        )
+      } finally {
+        s.dispose?.()
+      }
+    },
+  )
+  test(
+    'a silent first page defers shared calibration for concurrent stereo readers (' + mode + ')',
+    async (t) => {
+      const spans = webAudio(t, mode, true)
+      t.mock.method(InputAudioTrack.prototype, 'computeDuration', async () => 3600)
+      const silence = frame(true)
+      const packets = Array.from({ length: 2400 }, (_, i) => {
+        if (i < 375 || i > 450) return silence
+        const b = frame(i % 2 === 0)
+        b[12] = (i % 250) + 1
+        return b
+      })
+      const s = (await makeTrack(new File([Buffer.concat(packets)], 'intro.mp3'))).buffer
+      const one = s.original!.open(),
+        two = s.original!.open()
+      try {
+        assert.equal(spans.length, 1)
+        const pos = 400 * 1152
+        const reads = await Promise.all([one.read(pos - 1, pos + 1), two.read(pos - 1, pos + 1)])
+        for (const [left, right] of reads) {
+          assert.ok(left.every((x) => x === 0))
+          assert.deepEqual([...right], [-150 / 256, -151 / 256])
+        }
+        assert.equal(spans.length, 4, 'one intro, two concurrent reads and one shared probe')
+        const later = s.original!.open()
+        try {
+          const [, right] = await later.read(pos - 1, pos + 1)
+          assert.deepEqual(right, reads[0][1])
+          assert.equal(spans.length, 5, 'a new render keeps the same packet clock')
+        } finally {
+          later.dispose?.()
+        }
+      } finally {
+        one.dispose?.()
+        two.dispose?.()
+        s.dispose?.()
+      }
+    },
+  )
+}
