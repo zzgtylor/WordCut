@@ -24,7 +24,7 @@ import { canStageAudio, stageAudio, wavParts } from './audioDownload'
 import { qualityFor, renderAudio } from './exportAudio'
 import { timelineXml, cues, captions, timelineRates } from './exports'
 import { videoSettings, DOWNLOAD_LIMIT_MB, AUDIO_BITRATE, type Resolution } from './videoSettings'
-import { diskAvailable, movieAdvice, useVideoCheck } from './videoCheck'
+import { diskAvailable, mediaNote, movieAdvice, useVideoCheck } from './videoCheck'
 import './videoExport.css'
 
 type FilePicker = (options: {
@@ -514,6 +514,7 @@ export function ExportDialog({
             .join(' · ')}
         </p>
       )}
+      {movie && mediaNote(check) && <p className="warning">{mediaNote(check)}</p>}
       {movie && loading && (
         <p className="privacy" role="status">
           {tr('正在检查视频编解码器…', 'Checking video codecs…')}

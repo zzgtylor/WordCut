@@ -45,3 +45,20 @@ test('10-minute 1080p export preflight recommends 720p without disk and respects
   assert.equal(movieAdvice(video, 3600, false).best, undefined)
   assert.equal(movieAdvice({ ...video, width: 1080, height: 1920 }, 600, false).best?.height, 1280)
 })
+
+test('phone import guidance distinguishes HDR, missing HEVC decoding and a working SDR path', async () => {
+  const { mediaNote } = await import('../src/videoCheck')
+  const { setLanguage } = await import('../src/i18n')
+  setLanguage('en')
+  try {
+    assert.match(mediaNote({ codec: 'hevc', hdr: true, decodable: true }), /HDR.*SDR.*XML/)
+    assert.match(mediaNote({ codec: 'hevc', hdr: false, decodable: false }), /HEVC.*JSON.*FFmpeg/)
+    assert.match(mediaNote({ codec: 'hevc', hdr: true, decodable: false }), /HEVC.*HDR/)
+    assert.equal(mediaNote({ codec: 'avc', hdr: false, decodable: true }), '')
+    assert.equal(mediaNote({ codec: 'hevc', hdr: false, decodable: true }), '')
+    assert.equal(mediaNote(undefined), '')
+  } finally {
+    setLanguage('zh')
+  }
+  assert.match(mediaNote({ codec: 'hevc', hdr: true, decodable: true }), /原片/)
+})

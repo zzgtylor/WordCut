@@ -47,7 +47,27 @@ export function movieAdvice(video: Meta, seconds: number, disk: boolean, codecs?
       : ''
   return { rows, available, best, message }
 }
-type Check = { video: Meta; seconds: number; codecs: Resolution[] }
+type SourceCapabilities = { codec: string | null; hdr: boolean; decodable: boolean }
+type Check = SourceCapabilities & { video: Meta; seconds: number; codecs: Resolution[] }
+export function mediaNote(check?: SourceCapabilities) {
+  if (!check) return ''
+  const notes: string[] = []
+  if (check.codec === 'hevc' && !check.decodable)
+    notes.push(
+      tr(
+        '当前浏览器不能解码 HEVC。请保存 JSON，使用 WordCut 命令行和 FFmpeg 在本机导出视频。',
+        'HEVC decoding is unavailable here. Save JSON and render locally with the WordCut CLI and FFmpeg.',
+      ),
+    )
+  if (check.hdr)
+    notes.push(
+      tr(
+        '检测到 HDR。网页 MP4 导出为 SDR，色彩会变化。如需保留 HDR 用于调色，请导出 XML 时间轴并重连原片。',
+        'HDR source. Browser MP4 exports are SDR and colors can change. For HDR grading, export XML and relink the original.',
+      ),
+    )
+  return notes.join(' ')
+}
 export function useVideoCheck(
   file: File | undefined,
   known?: Meta,
@@ -65,7 +85,7 @@ export function useVideoCheck(
       if (cancelled) return
       const input = new m.Input({
         formats: [m.MP4, m.QTFF, m.WEBM, m.MATROSKA],
-        source: new m.BlobSource(localMediaFile(source),readOptions(2 * 1024 ** 2)),
+        source: new m.BlobSource(localMediaFile(source), readOptions(2 * 1024 ** 2)),
       })
       dispose = () => {
         dispose = undefined
@@ -80,7 +100,12 @@ export function useVideoCheck(
       }
       const seconds = duration ?? (await v.getDurationFromMetadata()) ?? 0
       const codecs: Resolution[] = []
-      if (await v.canDecode()) {
+      const [decodable, codec, hdr] = await Promise.all([
+        v.canDecode().catch(() => false),
+        v.getCodec().catch(() => null),
+        v.hasHighDynamicRange().catch(() => false),
+      ])
+      if (decodable) {
         for (const { value, width, height, bitrate, fps } of movieOptions(video, seconds)) {
           if (cancelled) return
           const quality = new m.Quality({ bitrate })
@@ -92,7 +117,7 @@ export function useVideoCheck(
             codecs.push(value)
         }
       }
-      return { video, seconds, codecs }
+      return { video, seconds, codecs, decodable, codec, hdr }
     }
     void inspect(file)
       .then(

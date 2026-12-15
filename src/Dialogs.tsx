@@ -24,7 +24,7 @@ import { initial, type Token, type History, tokenize } from './edl'
 import { tr, language, type Language } from './i18n'
 import { type LocalModel, modelMB, isModelCached } from './localModel'
 import { recognitionText } from './recognitionText'
-import { diskAvailable, movieAdvice, useVideoCheck } from './videoCheck'
+import { diskAvailable, mediaNote, movieAdvice, useVideoCheck } from './videoCheck'
 import { transcribeLocal, preferredDevice, rememberDevice, type DeviceChoice } from './localAsr'
 import { inspectGaps, parseCaptions, isCaptionFile } from './intake'
 import { partialTokens } from './partial'
@@ -681,6 +681,7 @@ export function ImportDialog({
             )}
           </p>
         )}
+        {mediaNote(check) && <p className="video-estimate caution">{mediaNote(check)}</p>}
         {estimate && (
           <p className={'video-estimate' + (estimate.message ? ' caution' : '')}>
             {check &&
