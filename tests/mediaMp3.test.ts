@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   AudioSample,
+  AudioSampleSink,
   CustomAudioDecoder,
   InputAudioTrack,
   registerDecoder,
@@ -91,4 +92,104 @@ test('a failed MP3 scan never falls back to an estimate from the first frame', a
     throw new Error('Read failure')
   })
   await assert.rejects(makeTrack(recording('vbr', 12000)), /MP3.*WAV/)
+})
+
+test('the overview skips already decoded pages, fills holes and limits decoder lifetimes', async (t) => {
+  const original = AudioSampleSink.prototype.samples
+  const intervals: number[][] = []
+  t.mock.method(
+    AudioSampleSink.prototype,
+    'samples',
+    function (this: AudioSampleSink, start: number, end: number) {
+      intervals.push([start, end])
+      return original.call(this, start, end)
+    },
+  )
+  const track = await makeTrack(recording('cbr', 12000))
+  const source = track.buffer
+  try {
+    for (const n of [8, 24, 32]) await source.read(n * source.sampleRate, n * source.sampleRate + 1)
+    intervals.length = 0
+    let resolve!: () => void
+    const promise = new Promise<void>((done) => {
+      resolve = done
+    })
+    const off = source.onPeaks!(() => {
+      if (source.peaks.at(-1) === 0.25) resolve()
+    })
+    await promise
+    off()
+    assert.equal(intervals[0][0], 16)
+    assert.equal(intervals[0][1], 24)
+    assert.equal(intervals[1][0], 40)
+    assert.equal(intervals.at(-1)![1], source.duration)
+    for (const [start, end] of intervals) assert.ok(end > start && end - start <= 64.00001)
+    const count = intervals.length
+    source.onPeaks!(() => {})()
+    assert.equal(intervals.length, count)
+  } finally {
+    source.dispose?.()
+  }
+})
+
+test('a full foreground render can fill the overview without a second decoder pass', async (t) => {
+  const track = await makeTrack(recording('vbr', 1500))
+  const s = track.buffer
+  try {
+    for (let i = 0; i < s.length; i += s.sampleRate * 8)
+      await s.read(i, Math.min(s.length, i + s.sampleRate * 8))
+    assert.equal(s.peaks.at(-1), 0.25)
+    const calls = t.mock.method(AudioSampleSink.prototype, 'samples')
+    const off = s.onPeaks!(() => {})
+    await new Promise((resolve) => setImmediate(resolve))
+    off()
+    assert.equal(calls.mock.callCount(), 0)
+  } finally {
+    s.dispose?.()
+  }
+})
+
+test('an overview subscriber arriving during decoder shutdown still sees the tail', async (t) => {
+  const s = (await makeTrack(recording('vbr', 1500))).buffer
+  try {
+    const real = AudioSampleSink.prototype.samples
+    let calls = 0
+    let detach: (() => void) | undefined
+    let finish!: () => void
+    const done = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    t.mock.method(
+      AudioSampleSink.prototype,
+      'samples',
+      async function* (this: AudioSampleSink, start: number, end: number) {
+        calls++
+        if (calls > 1) {
+          yield* real.call(this, start, end)
+          return
+        }
+        try {
+          yield new AudioSample({
+            timestamp: start,
+            sampleRate: 44100,
+            numberOfChannels: 2,
+            format: 'f32-planar',
+            data: new Float32Array(2 * 1152),
+          })
+        } finally {
+          detach = s.onPeaks!(() => {
+            if (s.peaks.at(-1) === 0.25) finish()
+          })
+        }
+      },
+    )
+    s.onPeaks!(() => {})()
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(calls, 2)
+    await done
+    assert.equal(s.peaks.at(-1), 0.25)
+    detach?.()
+  } finally {
+    s.dispose?.()
+  }
 })

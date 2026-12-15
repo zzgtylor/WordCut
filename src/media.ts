@@ -130,6 +130,7 @@ function pagedSource(
   channels: number,
   long: boolean,
   audioSeconds: number,
+  overview: { peaks: Float32Array; decoded: Set<number> },
   ownsInput = true,
 ): AudioSource {
   const sampleRate = long ? 24000 : outputRate(rate)
@@ -137,7 +138,7 @@ function pagedSource(
   const length = Math.round(duration * sampleRate)
   const pageSize = sampleRate * PAGE_SECONDS
 
-  const peaks = peaksFor(duration)
+  const { peaks, decoded: covered } = overview
   const pages = new Map<number, Promise<Float32Array[]>>()
   const resample = rate === sampleRate ? null : converter(rate, sampleRate)
   let closed = false
@@ -145,7 +146,7 @@ function pagedSource(
   const waiting: Array<() => void> = []
   const listeners = new Set<() => void>()
   let scanning = false
-  let scanFrom = PAGE_SECONDS
+  let scanFrom = 0
 
   async function decodePage(page: number) {
     // Bound parallel seeks, including when scrubbing the waveform.
@@ -192,6 +193,7 @@ function pagedSource(
       }
       const decoded = resample ? data.map((d) => resample(d, srcStart, start, end)) : data
       for (const channel of decoded) addPeaks(peaks, channel, start, length)
+      covered.add(page)
       return decoded
     } finally {
       running--
@@ -212,40 +214,62 @@ function pagedSource(
     return promise
   }
 
-  /** Read one sequential stream for the overview. Do not resample or retain
-   *  its PCM, and never evict the pages required by the playhead. */
+  /** Scan missing waveform intervals without retaining or resampling PCM. */
   async function scanPeaks() {
     if (scanning || closed || scanFrom >= duration) return
     scanning = true
+    let interrupted = false
     let stamp = performance.now(),
       lastYield = stamp
     const plane = new Float32Array(16384)
     try {
-      for await (const sample of sink.samples(origin + scanFrom, origin + duration)) {
-        try {
-          if (closed || !listeners.size) return
-          const first = Math.round((sample.timestamp - origin) * sample.sampleRate)
-          const last = Math.min(sample.numberOfFrames, Math.round(audioSeconds * sample.sampleRate) - first)
-          for (let f = 0; f < last; f += plane.length) {
-            const n = Math.min(plane.length, last - f)
-            for (let c = 0; c < sample.numberOfChannels; c++) {
-              sample.copyTo(plane, { format: 'f32-planar', planeIndex: c, frameOffset: f, frameCount: n })
-              addPeaks(peaks, plane.subarray(0, n), first + f, duration * sample.sampleRate)
+      // The editor and the original-quality reader cover the same eight-second
+      // intervals at different sample rates. Skip only fully decoded pages.
+      while (scanFrom < duration) {
+        if (closed || !listeners.size) return
+        const firstPage = Math.floor(scanFrom / PAGE_SECONDS)
+        if (covered.has(firstPage)) {
+          scanFrom = (firstPage + 1) * PAGE_SECONDS
+          continue
+        }
+        // Bound a decoder's lifetime even on a multi-hour recording and
+        // stop before a page already read by a seek or an export.
+        let limit = firstPage + 1
+        while (limit < firstPage + 8 && !covered.has(limit)) limit++
+        const until = Math.min(duration, limit * PAGE_SECONDS)
+        for await (const sample of sink.samples(origin + scanFrom, origin + until)) {
+          try {
+            if (closed || !listeners.size) {
+              interrupted = true
+              return
             }
+            const first = Math.round((sample.timestamp - origin) * sample.sampleRate)
+            const last = Math.min(
+              sample.numberOfFrames,
+              Math.round(audioSeconds * sample.sampleRate) - first,
+            )
+            for (let f = 0; f < last; f += plane.length) {
+              const n = Math.min(plane.length, last - f)
+              for (let c = 0; c < sample.numberOfChannels; c++) {
+                sample.copyTo(plane, { format: 'f32-planar', planeIndex: c, frameOffset: f, frameCount: n })
+                addPeaks(peaks, plane.subarray(0, n), first + f, duration * sample.sampleRate)
+              }
+            }
+            scanFrom = sample.timestamp - origin + sample.duration
+          } finally {
+            sample.close()
           }
-          scanFrom = sample.timestamp - origin + sample.duration
-        } finally {
-          sample.close()
+          const now = performance.now()
+          if (now - stamp >= 400) {
+            for (const fn of listeners) fn()
+            stamp = now
+          }
+          if (now - lastYield >= 20) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 4))
+            lastYield = performance.now()
+          }
         }
-        const now = performance.now()
-        if (now - stamp >= 400) {
-          for (const fn of listeners) fn()
-          stamp = now
-        }
-        if (now - lastYield >= 20) {
-          await new Promise<void>((resolve) => setTimeout(resolve, 4))
-          lastYield = performance.now()
-        }
+        scanFrom = Math.max(scanFrom, until)
       }
       scanFrom = duration
       for (const fn of listeners) fn()
@@ -253,6 +277,8 @@ function pagedSource(
       // A background scan is optional. Foreground reads propagate decode errors.
     } finally {
       scanning = false
+      // A listener can arrive while the old iterator is closing asynchronously.
+      if (interrupted && listeners.size && !closed) void scanPeaks()
     }
   }
   return {
@@ -421,6 +447,7 @@ async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progre
     }
     if (!canDecode) throw errorDecode()
     const sink = new m.AudioSampleSink(audioTrack)
+    const overview = { peaks: peaksFor(duration), decoded: new Set<number>() }
     const buffer = pagedSource(
       input,
       sink,
@@ -430,6 +457,7 @@ async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progre
       numberOfChannels,
       duration >= 3600,
       audioEnd - origin,
+      overview,
     )
     // The editor and render readers have independent page caches and sinks.
     // Retain stereo and the native 44.1/48 kHz clock when the source supports it.
@@ -451,6 +479,7 @@ async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progre
             numberOfChannels,
             false,
             audioEnd - origin,
+            overview,
             false,
           ),
       }

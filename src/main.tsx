@@ -807,6 +807,7 @@ function Editor({
         />
       </div>
       <Timeline
+        suspendPeaks={modal === 'export'}
         waveCut={locked ? undefined : () => open('wave')}
         buffer={track.buffer}
         p={preview}
