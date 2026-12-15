@@ -212,3 +212,22 @@ test('a short read aborts and rolls back disk output rather than writing silence
   assert.equal(aborted, true)
   assert.equal(stream.locked, false)
 })
+
+test('WAV parts join sample-for-sample even through crossfades, with no extra fades or rounding', async () => {
+  const x = Float32Array.from({ length: 310020 }, (_, n) => Math.sin(n / 7))
+  const src = audio(x, x),
+    ranges = [span(20, 120010), span(130020, 309999)]
+  const all = await encodeWav(src, ranges)
+  const size = (all.size - 44) / 4
+  const bytes = []
+  let start = 0
+  for (const end of [2, 119960, 120005, 278899, size]) {
+    const part = await encodeWav(src, ranges, undefined, undefined, undefined, { start, end })
+    assert.equal(part.size, 44 + (end - start) * 4)
+    bytes.push(await part.slice(44).arrayBuffer())
+    start = end
+  }
+  assert.deepEqual(await new Blob(bytes).arrayBuffer(), await all.slice(44).arrayBuffer())
+  for (const start of [-1, 5.1, 17, size + 1])
+    await assert.rejects(encodeWav(src, ranges, undefined, undefined, undefined, { start, end: 17 }))
+})

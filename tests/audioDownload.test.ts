@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { stageAudio, cleanAudioFiles, wavParts } from '../src/audioDownload'
+function folder() {
+  const removed: string[] = []
+  let aborted = 0,
+    closed = 0
+  const bytes: BlobPart[] = []
+  const dir = {
+    async getFileHandle(name: string) {
+      return {
+        async createWritable() {
+          return new WritableStream<Uint8Array>({
+            write(b) {
+              bytes.push(new Uint8Array(b))
+            },
+            close() {
+              closed++
+            },
+            abort() {
+              aborted++
+            },
+          })
+        },
+        async getFile() {
+          return new File(bytes, name)
+        },
+      }
+    },
+    async removeEntry(name: string) {
+      removed.push(name)
+    },
+    async *keys() {
+      yield 'notes.wav'
+      yield '0-other.wav'
+      yield '0-0123456789abcdef.wav'
+      yield Date.now() + '-0123456789abcdef.mp3'
+    },
+  } as unknown as FileSystemDirectoryHandle
+  return { dir, removed, closed: () => closed, aborted: () => aborted }
+}
+test('a staged download hands off a committed file and limits cleanup to its scratch name', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = folder()
+  let download: File | undefined
+  await stageAudio(
+    'wav',
+    new AbortController().signal,
+    async (stream) => {
+      const w = stream.getWriter()
+      await w.write(Uint8Array.of(9, 2, 8))
+      await w.close()
+      w.releaseLock()
+    },
+    (file) => {
+      assert.equal(f.closed(), 1)
+      download = file
+    },
+    f.dir,
+  )
+  assert.equal(f.aborted(), 0)
+  assert.match(download!.name, /^[0-9]+-[a-f0-9]{16}\.wav$/)
+  assert.deepEqual([...new Uint8Array(await download!.arrayBuffer())], [9, 2, 8])
+  assert.deepEqual(f.removed, [])
+  t.mock.timers.tick(120001)
+  assert.deepEqual(f.removed, [download!.name])
+  await cleanAudioFiles(f.dir)
+  assert.deepEqual(f.removed, [download!.name, '0-0123456789abcdef.wav'])
+})
+test('quota failure, empty output and cancellation never download a partial file or leave it behind', async () => {
+  for (const mode of ['quota', 'cancel', 'empty', 'handoff']) {
+    const f = folder()
+    let delivered = 0
+    const control = new AbortController()
+    await assert.rejects(
+      stageAudio(
+        'mp3',
+        control.signal,
+        async (stream) => {
+          if (mode === 'quota') throw new DOMException('disk full', 'QuotaExceededError')
+          const w = stream.getWriter()
+          if (mode !== 'empty') await w.write(Uint8Array.of(1))
+          await w.close()
+          w.releaseLock()
+          if (mode === 'cancel') control.abort()
+        },
+        () => {
+          if (mode === 'handoff') throw new Error('download refused')
+          delivered++
+        },
+        f.dir,
+      ),
+    )
+    assert.equal(delivered, 0)
+    assert.equal(f.removed.length, 1)
+    if (mode === 'quota') assert.equal(f.aborted(), 1)
+  }
+})
+test('WAV part boundaries partition the edited clock in whole frames below the memory budget', () => {
+  for (const [rate, channels] of [
+    [24000, 1],
+    [48000, 2],
+    [44100, 6],
+  ]) {
+    const seconds = 8 * 3600 + 0.145
+    const pieces = wavParts(seconds, rate, channels)
+    assert.ok(pieces.length > 1)
+    assert.equal(pieces[0].start, 0)
+    pieces.forEach((r, i) => {
+      if (i) assert.equal(r.start, pieces[i - 1].end)
+      assert.ok(r.end > r.start && (r.end - r.start) * 2 * channels <= 128e6)
+    })
+    assert.equal(pieces.at(-1)!.end, Math.round(seconds * rate))
+  }
+})
