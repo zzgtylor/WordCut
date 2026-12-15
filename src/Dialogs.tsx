@@ -813,8 +813,8 @@ export function ImportDialog({
       )}
       <p className="local-save">
         {tr(
-          '原文件与剪辑记录会自动保存到浏览器草稿箱。',
-          'This browser saves your original file and edits in Drafts.',
+          '剪辑自动存入浏览器草稿箱。空间不足时需重选原片，请保留原文件。',
+          'Edits save to this browser. Keep your originals in case storage is limited.',
         )}
         {mode === 'device' &&
           tr(

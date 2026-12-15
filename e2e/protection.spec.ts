@@ -380,3 +380,32 @@ test('a compact draft explicitly asks for the original, rejects a lookalike and 
   await saved(page)
   await expect(page.locator('.draft-btn.saved')).toContainText('Edits saved')
 })
+
+test('an embedded project accepts a File handed off by the containing page', async ({ page }) => {
+  await page.goto('./')
+  await en(page).click()
+  const fields = dialog(page).locator('input[type=file]')
+  const sameWindow = await fields.first().evaluate(async (field: HTMLInputElement) => {
+    const source = await (await fetch('voice/before.wav')).blob()
+    const frame = document.body.appendChild(document.createElement('iframe'))
+    const other = frame.contentWindow as Window & typeof globalThis
+    const f = new other.File([source], 'handed-off.wav', { type: 'audio/wav' })
+    const transfer = new DataTransfer()
+    transfer.items.add(f)
+    field.files = transfer.files
+    const same = field.files[0] instanceof Blob
+    field.dispatchEvent(new Event('change', { bubbles: true }))
+    return same
+  })
+  expect(sameWindow).toBe(false)
+  await button(page, 'Project / JSON').click()
+  await fields.last().setInputFiles({
+    name: 'embedded.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(words)),
+  })
+  await button(page, 'Open project').click()
+  await expect(dialog(page)).toHaveCount(0, { timeout: 5000 })
+  await saved(page)
+  await expect(word(page, 0)).toContainText('公开介绍')
+})

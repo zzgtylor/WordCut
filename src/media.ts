@@ -13,6 +13,13 @@ const MAX_PAGES = 4
 const MAX_UPLOAD = 2048 * MiB
 const percent = (n: number) => Math.min(100, Math.floor(n * 100)) + '%'
 
+// An embedding page can pass its own window's File through DataTransfer.
+// BlobSource checks instanceof Blob in this window. Rewrap without reading bytes.
+export function localMediaFile(file: File) {
+  const { name, type, lastModified } = file
+  return file instanceof Blob ? file : new File([file], name, { type, lastModified })
+}
+
 function openMedia(m: Bunny, file: File) {
   return new m.Input({
     // Only standalone formats. In particular, do not follow URLs from playlist inputs.
@@ -70,7 +77,9 @@ async function decodeSmall(
   // Accept only those two known endpoints, never a partial decode.
   if (
     movie &&
-    [movie.audioEnd, movie.packetEnd].every((end) => Math.abs(offset + pcm.length - end * pcm.sampleRate) > 1)
+    [movie.audioEnd, movie.packetEnd].every(
+      (end) => Math.abs(offset + pcm.length - end * pcm.sampleRate) > 1,
+    )
   )
     throw new MediaError(
       tr(
@@ -257,7 +266,8 @@ function pagedSource(
         const pcm = await getPage(page)
         const n = Math.min(end - i, pcm[0].length - offset)
         if (n <= 0) throw errorDecode()
-        for (let c = 0; c < numberOfChannels; c++) out[c].set(pcm[c].subarray(offset, offset + n), i - start)
+        for (let c = 0; c < numberOfChannels; c++)
+          out[c].set(pcm[c].subarray(offset, offset + n), i - start)
         i += n
       }
       return out
@@ -460,6 +470,7 @@ export async function makeTrack(
   deferHash = false,
 ): Promise<Track> {
   signal?.throwIfAborted()
+  file = localMediaFile(file)
   if (!file.size) throw new Error(tr('文件为空，请重新选择。', 'This file is empty. Choose another file.'))
   onStatus?.(tr('读取媒体信息…', 'Reading media information…'))
   let media: Awaited<ReturnType<typeof readMedia>>
@@ -604,7 +615,8 @@ export async function transcriptionAudio(
           async read(start, end) {
             const channels = await src.read(start, end)
             const mono = new Float32Array(end - start)
-            for (const c of channels) for (let i = 0; i < mono.length; i++) mono[i] += c[i] / channels.length
+            for (const c of channels)
+              for (let i = 0; i < mono.length; i++) mono[i] += c[i] / channels.length
             return [mono]
           },
         }
