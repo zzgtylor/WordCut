@@ -74,7 +74,8 @@ export function quotationMask(tokens: readonly Token[]) {
   }
   return mask
 }
-const sentenceEnd = /[。.…]["'”’）)]?$/u
+const sentenceEnd = /[。．.…⋯]["'”’）)]?$/u
+const interruptedEnd = /(?:[…⋯—-]|[。．.]{3})$/u
 const han = /\p{Script=Han}/u
 const speech = /[\p{L}\p{N}]/u
 
@@ -123,7 +124,7 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array): Suggesti
           const otherEnd = owners[next + n - 1]
           // An explicitly interrupted opening can restart inside a longer
           // timestamp. Only the first, fully timed attempt is editable.
-          reviewFirst = prefix.some((k) => han.test(k)) && /(?:…|\.{3}|—|-)$/u.test(tokens[end].text)
+          reviewFirst = prefix.some((k) => han.test(k)) && interruptedEnd.test(tokens[end].text)
           if (otherEnd === owners[next + n] && !reviewFirst) continue
           // Repeating a prohibition or quote can be intentional emphasis.
           // Explicit restart cues are evaluated separately below.
@@ -132,7 +133,7 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array): Suggesti
             owners[next + n] === otherEnd + 1 &&
             !sentenceEnd.test(tokens[otherEnd].text) &&
             !reviewFirst &&
-            !/[…—-]$/u.test(tokens[end].text)
+            !/[…⋯—-]$/u.test(tokens[end].text)
           )
             continue
           if (tokens.slice(owners[next], otherEnd + 1).some((t) => emphasis.test(t.text))) continue

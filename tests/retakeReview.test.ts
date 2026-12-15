@@ -334,3 +334,34 @@ test('numbers and Latin text in a Mandarin restart never bypass listen-first rev
     }
   }
 })
+
+test('Mandarin interruption marks stay out of bulk edits across writing systems', () => {
+  const prefix = '明天早上8點'
+  for (const mark of ['……', '⋯⋯', '⋯', '。。。', '...', '．．．', '——']) {
+    for (const second of [prefix + '。', prefix + '一起出發。']) {
+      const tokens = timed([prefix + mark, second])
+      const rows = roughItems(tokens)
+      assert.deepEqual(
+        rows.map((r) => [r.start, r.end, r.reviewFirst]),
+        [[0, 0, true]],
+        mark + second,
+      )
+      assert.equal(selectRows(new Set(), rows, true).size, 0)
+      const label = tokenize(
+        [
+          { text: prefix, speaker: 'A', start: 0, end: 0.31 },
+          { text: mark, speaker: 'A', start: 0.31, end: 0.31 },
+          { text: second, speaker: 'A', start: 0.45, end: 0.76 },
+        ],
+        0.76,
+      )
+      assert.equal(label[0].text, prefix + mark)
+      assert.equal(localRetakes(label)[0]?.reviewFirst, true)
+    }
+  }
+  assert.deepEqual(spans([prefix + '。', prefix + '一起出發。']), [])
+  assert.deepEqual(spans(['他說⋯⋯', '等一下，', '讓我重新說一遍。', '接著走。']), [])
+  assert.deepEqual(spans(['她說「明天早上8點⋯⋯', '明天早上8點。」']), [])
+  assert.deepEqual(spans(['我們不要出門⋯⋯', '我們不要出門了。']), [])
+  assert.deepEqual(spans(['周二出發，', '等一下⋯⋯', '讓我重新說一遍。', '明天出發。']), [[1, 2, true]])
+})

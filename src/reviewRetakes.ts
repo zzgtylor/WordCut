@@ -23,7 +23,7 @@ function isRestart(lead: string, rest: string, stopped: boolean) {
 const joinedSubject = /^([我你他她])(?:[觉覺]得|[认認][为為]|打算|希望|想|[准準][备備]|知道)/u
 const speech = /[\p{L}\p{N}]/u
 const pronoun = /^(?:我|你|他|她|I)$/u
-const stop = /[。.…]$/u
+const stop = /[。．.…⋯]$/u
 const context =
   /(?:[说說讲講读讀写寫叫讓让]|例如|比如|不是|不要|[没沒]有|不能|[别別])[哎诶誒欸唉呃哦嗯]?我?(?:[刚剛][才刚剛]我?)?(?:那一?句)?$/u
 
@@ -139,12 +139,12 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
       if (k < 0) break
       lead = tokens[k].text + lead
     }
-    if (context.test(lead.replace(/[\s,，：:。…]/gu, ''))) continue
+    if (context.test(lead.replace(/[\s,，：:。．.…⋯]/gu, ''))) continue
     let key = ''
     for (let j = i; j < Math.min(i + 22, tokens.length);) {
       const cur = tokens[j]
       if (cur.end - t.start > 7 || /[?!！？:：]/u.test(cur.text)) break
-      key += cur.text.replace(/[\s，,。.…、]/gu, '')
+      key += cur.text.replace(/[\s，,。．.…⋯、]/gu, '')
       if (key.length > 19) break
       const next = adjacent(j, 1)
       if (next < 0) break

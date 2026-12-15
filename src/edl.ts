@@ -75,7 +75,8 @@ export function tokenize(words: readonly Word[], duration: number): Token[] {
     const text = word.text.trim()
     if (!text) continue
     if (end <= start) {
-      if (out.length && /^\p{P}+$/u.test(text)) out[out.length - 1].text += text
+      // U+22EF is a math symbol in Unicode, but also a common Chinese ellipsis.
+      if (out.length && /^[\p{P}⋯]+$/u.test(text)) out[out.length - 1].text += text
       continue
     }
     const speaker =
