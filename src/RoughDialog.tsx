@@ -87,7 +87,7 @@ export function RoughDialog({
   const rows = useMemo(() => {
     const items = roughItems(tokens, suggestions, options)
     // Opening a side-panel gap must never apply unrelated edits.
-    return gapsOnly ? items.filter((r) => r.reviewFirst) : items
+    return gapsOnly ? items.filter((r) => r.kind === 'gap' && r.reviewFirst) : items
   }, [tokens, suggestions, options, gapsOnly])
   const [checked, setChecked] = useState(() => selectRows(new Set(), rows, true))
   const [filter, setFilter] = useState<ReviewFilter>('all')
@@ -104,7 +104,8 @@ export function RoughDialog({
     const selected = rows.filter((r) => checked.has(r.id))
     const action = roughAction(selected, options.keep, {
       threshold: options.threshold,
-      confirmedGaps: selected.filter((r) => r.reviewFirst).map((r) => r.start),
+      confirmedGaps: selected.filter((r) => r.kind === 'gap' && r.reviewFirst).map((r) => r.start),
+      confirmedRepeats: selected.filter((r) => r.kind === 'repeat' && r.reviewFirst).map((r) => r.id),
     })
     const next = edit(history, action)
     return { selected, action, plan: next === history ? current : buildPlan(next.tokens, track.duration) }
@@ -125,6 +126,8 @@ export function RoughDialog({
   ] as const
   const percent = current.total ? Math.round(100 * (1 - plan.total / current.total)) : 0
   const listen = rows.filter((r) => r.reviewFirst)
+  const retakes = listen.filter((r) => r.kind === 'repeat').length
+  const gaps = listen.length - retakes
   const filtered =
     filter === 'all' ? rows : filter === 'listen' ? listen : rows.filter((r) => r.kind === filter)
   const selectable = filtered.some((r) => !r.reviewFirst)
@@ -264,10 +267,16 @@ export function RoughDialog({
       {listen.length > 0 && (
         <div className="rough-caution">
           <span>
-            {tr(
-              `${listen.length} 段停顿较长或转写时间不确定，可能含人声或音乐。请试听后逐段勾选。`,
-              `${listen.length} ${listen.length === 1 ? 'gap' : 'gaps'} with long or uncertain timing may contain speech or music. Listen and select individually.`,
-            )}
+            {retakes > 0 &&
+              tr(
+                `${retakes} 处疑似重录可能是有意重复。请试听后逐条勾选。`,
+                `${retakes} possible ${retakes === 1 ? 'retake' : 'retakes'} may be intentional. Listen and select individually.`,
+              )}
+            {gaps > 0 &&
+              tr(
+                `${gaps} 段停顿较长或时间不确定，可能含人声或音乐。请试听后逐段勾选。`,
+                ` ${gaps} ${gaps === 1 ? 'gap' : 'gaps'} with long or uncertain timing may contain speech or music. Listen and select individually.`,
+              )}
           </span>
           {!gapsOnly && (
             <button
@@ -277,7 +286,7 @@ export function RoughDialog({
                 setReview(true)
               }}
             >
-              {tr('逐段检查', 'Check gaps')}
+              {retakes ? tr('逐条试听', 'Check suggestions') : tr('逐段检查', 'Check gaps')}
             </button>
           )}
         </div>
@@ -379,12 +388,17 @@ export function RoughDialog({
                       disabled={busy}
                       checked={checked.has(r.id)}
                       aria-label={
-                        r.reviewFirst
+                        r.reviewFirst && r.kind === 'repeat'
                           ? tr(
-                              '缩短 ' + fmt(tokens[r.start].start, true) + ' 的停顿',
-                              'Shorten gap at ' + fmt(tokens[r.start].start, true),
+                              '试听并确认 ' + fmt(tokens[r.start].start, true) + ' 的重录',
+                              'Review retake at ' + fmt(tokens[r.start].start, true),
                             )
-                          : undefined
+                          : r.reviewFirst
+                            ? tr(
+                                '缩短 ' + fmt(tokens[r.start].start, true) + ' 的停顿',
+                                'Shorten gap at ' + fmt(tokens[r.start].start, true),
+                              )
+                            : undefined
                       }
                       onChange={(e) => choose([r], e.target.checked, true)}
                     />

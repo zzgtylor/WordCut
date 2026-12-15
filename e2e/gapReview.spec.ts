@@ -125,13 +125,11 @@ test('an overlapping reply is readable, locked against cutting and correctable a
     { speaker: 'B', text: 'Yeas!', start: 0.5, end: 0.9 },
     { speaker: 'A', text: 'Go on.', start: 2.4, end: 3 },
   ]
-  await inputs
-    .last()
-    .setInputFiles({
-      name: 'words.json',
-      mimeType: 'application/json',
-      buffer: Buffer.from(JSON.stringify(words)),
-    })
+  await inputs.last().setInputFiles({
+    name: 'words.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(words)),
+  })
   await button(page, 'Open project').click()
   await expect(dialog).toHaveCount(0)
   const reply = page.locator('.words .token').nth(1)
@@ -151,4 +149,44 @@ test('an overlapping reply is readable, locked against cutting and correctable a
   await button(page, 'Redo').click()
   await expect(reply).toHaveText('Yes!')
   await expect(page.locator('.stats strong')).toHaveText('00:03.0')
+})
+
+test('a paraphrased Chinese retake stays separate from the pause and needs individual confirmation', async ({
+  page,
+}) => {
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const dialog = page.getByRole('dialog')
+  const files = dialog.locator('input[type=file]')
+  await files.first().setInputFiles({ name: 'speech.wav', mimeType: 'audio/wav', buffer: silence(30) })
+  await button(page, 'Project / JSON').click()
+  await files
+    .last()
+    .setInputFiles({
+      name: 'spoken.json',
+      mimeType: 'application/json',
+      buffer: await readFile('src/eval.json'),
+    })
+  await button(page, 'Open project').click()
+  await expect(dialog).toHaveCount(0)
+  await button(page, 'Review 1 long gap').click()
+  await expect(dialog.getByRole('checkbox')).toHaveCount(1)
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await button(page, 'AI Rough Cut').click()
+  await button(page, 'Check suggestions').click()
+  const reviews = dialog.getByRole('checkbox', { name: /Review retake at/ })
+  await expect(reviews).toHaveCount(2)
+  await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(0)
+  await expect(button(page, 'Apply selected')).toBeDisabled()
+  await button(page, 'Play here 00:07.9').click()
+  await expect(button(page, 'Before')).toHaveAttribute('aria-pressed', 'true')
+  await reviews.first().check()
+  await expect(button(page, 'After')).toHaveAttribute('aria-pressed', 'true')
+  await button(page, 'Apply selected').click()
+  const deleted = page.locator('.words .token.deleted')
+  await expect(deleted).toHaveCount(5)
+  await expect(deleted).toHaveText(['等等，', '让', '我', '重新', '说一遍。'])
+  await expect(page.locator('.words .token').filter({ hasText: '星期五' })).not.toHaveClass(/deleted/)
+  await button(page, 'Undo').click()
+  await expect(deleted).toHaveCount(0)
 })

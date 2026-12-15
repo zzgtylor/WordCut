@@ -7,6 +7,7 @@ const rows = (['en', 'zh'] as const).map((lang) => {
   const proposals = localRetakes(c.tokens)
   return {
     ...measure('local', lang, proposals),
+    reviewOnly: proposals.filter((p) => p.reviewFirst).length,
     missedLabels: c.cut
       .filter((s) => !proposals.some((p) => p.start === s.start && p.end === s.end))
       .map((s) => s.label),
@@ -14,4 +15,4 @@ const rows = (['en', 'zh'] as const).map((lang) => {
   }
 })
 console.log(JSON.stringify(rows, null, 2))
-if (rows.some((r) => r.falsePositives > 0)) process.exitCode = 1
+if (rows.some((r) => r.falsePositives > 0 || r.missed > 0)) process.exitCode = 1

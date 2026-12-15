@@ -10,11 +10,11 @@ import {
   type Token,
 } from './edl'
 import { tr } from './i18n'
+import { reviewRetakes } from './reviewRetakes'
 
 export type RoughItem = Suggestion & {
   id: string
   kind: 'repeat' | 'filler' | 'gap'
-  reviewFirst?: boolean
 }
 type Options = { threshold: number; keep: number; fillers: readonly string[] }
 
@@ -181,7 +181,13 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array): Suggesti
 export function localRetakes(tokens: readonly Token[]): Suggestion[] {
   return roughItems(tokens, [], { threshold: Infinity, fillers: [] })
     .filter((r) => r.kind === 'repeat')
-    .map(({ start, end, reason }) => ({ start, end, reason, local: true }))
+    .map(({ start, end, reason, reviewFirst }) => ({
+      start,
+      end,
+      reason,
+      local: true,
+      ...(reviewFirst ? { reviewFirst } : {}),
+    }))
 }
 
 // Gaps and previously cut words do not count as the rest of a speaker's turn.
@@ -286,9 +292,23 @@ export function roughItems(
 
   // A broad discarded take accounts for any filler or shorter cue inside it.
   // Review, selection counts, preview and apply all use these disjoint ranges.
-  const candidates = [...suggestions.filter((s) => !s.local), ...repeatedPhrases(tokens, quoted)]
+  const repeats = repeatedPhrases(tokens, quoted)
+  // Keep the stronger, matching-take rule. A broader model proposal must not
+  // turn a separate, review-only cue into a preselected deletion.
+  const covered = new Uint8Array(tokens.length)
+  for (const r of repeats) covered.fill(1, r.start, r.end + 1)
+  const review = reviewRetakes(tokens, quoted).filter(
+    (r) => !covered.subarray(r.start, r.end + 1).some(Boolean),
+  )
+  const uncertain = new Uint8Array(tokens.length)
+  for (const r of review) uncertain.fill(1, r.start, r.end + 1)
+  const candidates = [
+    ...suggestions.filter((s) => !s.local && !uncertain.subarray(s.start, s.end + 1).some(Boolean)),
+    ...repeats,
+    ...review,
+  ]
   candidates.sort((a, b) => a.start - b.start || b.end - a.end)
-  for (const { start, end, reason } of candidates) {
+  for (const { start, end, reason, reviewFirst } of candidates) {
     if (
       !Number.isInteger(start) ||
       !Number.isInteger(end) ||
@@ -317,7 +337,7 @@ export function roughItems(
       continue
     const words = range.filter((t) => t.kind === 'word' && speech.test(t.text))
     if (words.length >= remaining || words.every((t) => fillerWords.includes(fillerKey(t)))) continue
-    add('repeat', start, end, reason)
+    add('repeat', start, end, reason, reviewFirst)
     remaining -= words.length
   }
 
@@ -362,8 +382,8 @@ export function selectRows(
   return next
 }
 
-/** Preserve rejections across overlapping proposals. A new long gap is
- * always off unless that exact gap was individually selected before. */
+/** Preserve rejections across overlapping proposals. A new review-only row is
+ * always off unless that exact row was individually selected before. */
 export function refreshSelection(
   rows: readonly RoughItem[],
   selected: ReadonlySet<string>,
@@ -384,11 +404,13 @@ export function refreshSelection(
 export function roughAction(
   items: readonly RoughItem[],
   keep = 0.3,
-  options: { threshold?: number; confirmedGaps?: number[] } = {},
+  options: { threshold?: number; confirmedGaps?: number[]; confirmedRepeats?: string[] } = {},
 ): Edit {
   const indices: number[] = [],
     gaps: number[] = []
-  for (const { kind, start, end } of items) {
+  const confirmed = new Set(options.confirmedRepeats)
+  for (const { kind, start, end, reviewFirst, id } of items) {
+    if (kind === 'repeat' && reviewFirst && !confirmed.has(id)) continue
     if (
       !Number.isSafeInteger(start) ||
       !Number.isSafeInteger(end) ||
