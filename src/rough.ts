@@ -115,6 +115,7 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array): Suggesti
         const prefix = keys.slice(i, i + n)
         if (new Set(prefix).size < 2) continue
         const identical = i + n === next
+        let reviewFirst = false
         if (prefix.every((k) => han.test(k)) && n < (identical ? 5 : 4)) continue
         if (identical) {
           // Do not discard a statement just because the next sentence starts
@@ -133,7 +134,12 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array): Suggesti
           if (tokens.slice(owners[next], otherEnd + 1).some((t) => emphasis.test(t.text))) continue
         } else {
           const tail = keys.slice(i + n, next)
-          if (tail.length > 18 || (!resetEn.test(tail.join(' ')) && !resetZh.test(tail.join('')))) continue
+          if (tail.length > 18) continue
+          const chineseCue = resetZh.test(tail.join(''))
+          if (!chineseCue && !resetEn.test(tail.join(' '))) continue
+          // A shared opening alone does not mean a place, number or
+          // negation in the first take was repeated in the correction.
+          reviewFirst = chineseCue || prefix.some((word) => han.test(word))
         }
         const take = tokens.slice(start, end + 1)
         if (take.some((t) => emphasis.test(t.text))) continue
@@ -142,15 +148,21 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array): Suggesti
         found.push({
           start,
           end,
-          reason: identical
+          ...(reviewFirst ? { reviewFirst: true } : {}),
+          reason: reviewFirst
             ? tr(
-                '同一说话人连续说了两遍，保留后一遍。',
-                'Same speaker repeats this phrase. Keep the second take.',
+                '两次开头相似，内容有变化。请试听，确认前一遍没有需要保留的信息。',
+                'Similar opening, different wording. Listen for details you need from the first take.',
               )
-            : tr(
-                '说话人提示重录，随后用相同的开头重说。',
-                'A restart cue is followed by the same opening words.',
-              ),
+            : identical
+              ? tr(
+                  '同一说话人连续说了两遍，保留后一遍。',
+                  'Same speaker repeats this phrase. Keep the second take.',
+                )
+              : tr(
+                  '说话人提示重录，随后用相同的开头重说。',
+                  'A restart cue is followed by the same opening words.',
+                ),
         })
         i = next - 1
         break
@@ -163,7 +175,7 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array): Suggesti
     if (quoted[i] || t.mediaOnly || t.deleted || t.protected || t.keep !== undefined || t.text.length > 128)
       return scan()
     if (t.kind === 'pause') {
-      if (t.end - t.start > 2) scan()
+      if (t.end - t.start > 2 || needsGapReview(t)) scan()
       return
     }
     const parts = units(t.text)
@@ -293,14 +305,15 @@ export function roughItems(
   // A broad discarded take accounts for any filler or shorter cue inside it.
   // Review, selection counts, preview and apply all use these disjoint ranges.
   const repeats = repeatedPhrases(tokens, quoted)
-  // Keep the stronger, matching-take rule. A broader model proposal must not
-  // turn a separate, review-only cue into a preselected deletion.
+  // Show a single suggestion for each take. A wider model proposal must
+  // not turn any review-only range into a preselected deletion.
   const covered = new Uint8Array(tokens.length)
   for (const r of repeats) covered.fill(1, r.start, r.end + 1)
   const review = reviewRetakes(tokens, quoted).filter(
     (r) => !covered.subarray(r.start, r.end + 1).some(Boolean),
   )
   const uncertain = new Uint8Array(tokens.length)
+  for (const r of repeats) if (r.reviewFirst) uncertain.fill(1, r.start, r.end + 1)
   for (const r of review) uncertain.fill(1, r.start, r.end + 1)
   const candidates = [
     ...suggestions.filter((s) => !s.local && !uncertain.subarray(s.start, s.end + 1).some(Boolean)),

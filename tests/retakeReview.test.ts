@@ -193,3 +193,39 @@ test('a split preceding quotation or negation cannot expose the tail of a blocke
     }
   }
 })
+
+test('matching openings with different facts remain opt-in even after a broader proposal', () => {
+  for (const input of [
+    ['我们明天去北京，', '等等，我重说一遍。', '我们明天去。'],
+    ['请大家明天', '不要来。', '等等，我重说一遍。', '请大家明天', '准时来。'],
+    ['活動定在週五，', '我重新說一次。', '活動定在週六。'],
+  ]) {
+    const tokens = timed(input)
+    const original = initial(tokens)
+    const items = roughItems(tokens, [{ start: 0, end: input.length - 2, reason: 'broad' }])
+    assert.equal(items.length, 1)
+    assert.equal(items[0].reviewFirst, true)
+    assert.equal(items[0].end, input.length === 5 ? 2 : 1)
+    assert.equal(selectRows(new Set(), items, true).size, 0)
+    assert.equal(edit(original, roughAction(items)), original)
+    const accepted = edit(original, roughAction(items, 0.3, { confirmedRepeats: [items[0].id] }))
+    assert.ok(accepted.tokens[0].deleted)
+    assert.ok(!accepted.tokens.at(-1)!.deleted)
+    assert.deepEqual(edit(accepted, { type: 'undo' }).tokens, tokens)
+  }
+  assert.deepEqual(spans(['火车是周一，', '等等，', '我重说。', '改成周二。']), [[1, 2, true]])
+  assert.deepEqual(spans(['火车是周一，', '等等，', '我重说', '一遍。', '改成周二。']), [[1, 3, true]])
+})
+
+test('unlabelled audio between two similar clauses blocks automatic retake matching', () => {
+  const tokens = tokenize(
+    [
+      { text: '再见朋友们，', speaker: 'A', start: 0, end: 1 },
+      { text: '再见朋友们。', speaker: 'A', start: 1.56, end: 2.55 },
+    ],
+    2.55,
+  )
+  assert.equal(localRetakes(tokens).length, 1)
+  for (const flag of [{ audible: true }, { reviewBefore: true }])
+    assert.deepEqual(localRetakes([tokens[0], { ...tokens[1], ...flag }, tokens[2]]), [])
+})

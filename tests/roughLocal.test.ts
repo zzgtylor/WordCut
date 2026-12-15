@@ -41,7 +41,11 @@ test('offline retakes compare the words inside Chinese clauses but only cut whol
     assert.deepEqual([s.local, s.start, s.end], [true, 0, original.length - 1])
     const rows = roughItems(tokens, suggestions)
     assert.deepEqual(rows, roughItems(tokens))
-    const h = edit(initial(tokens), roughAction(rows))
+    const before = initial(tokens)
+    const review = original.join('').includes('重说')
+    assert.equal(!!rows[0].reviewFirst, review)
+    if (review) assert.equal(edit(before, roughAction(rows)), before)
+    const h = edit(before, roughAction(rows, 0.3, { confirmedRepeats: [rows[0].id] }))
     assert.equal(h.undo.length, 1)
     assert.ok(transcript(h.tokens).endsWith(corrected.join('')))
     // A stale underline cannot be applied after either take is manually removed.
