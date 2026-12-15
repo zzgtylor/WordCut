@@ -5,6 +5,7 @@ import {
   fillerWords,
   gapStatus,
   MIN_PAUSE,
+  TIME_EPSILON,
   needsGapReview,
   type Edit,
   type Token,
@@ -352,7 +353,10 @@ function classifyRetakes(tokens: readonly Token[], quoted: Uint8Array) {
     reserved.fill(1, from, to + 1)
     paired.fill(1, Math.min(from, r.start), Math.max(to, r.end) + 1)
     const words = text(r.start, r.end)
-    if (words === text(from, to) && tokens[to].end - tokens[from].start <= 0.46 * words.length)
+    if (
+      words === text(from, to) &&
+      tokens[to].end - tokens[from].start <= 0.46 * words.length + TIME_EPSILON
+    )
       alternatives.set(r.start, r.preserve)
   }
   const repeats = repeatedPhrases(tokens, quoted).filter(
@@ -371,7 +375,7 @@ function classifyRetakes(tokens: readonly Token[], quoted: Uint8Array) {
       if (
         gap?.kind === 'pause' &&
         gap.speaker === tokens[r.start].speaker &&
-        gap.end - gap.start <= 0.75 &&
+        gap.end - gap.start <= 0.75 + TIME_EPSILON &&
         gap.keep === undefined &&
         !needsGapReview(gap)
       )

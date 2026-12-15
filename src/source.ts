@@ -6,10 +6,16 @@ export interface AudioSource {
   duration: number
   read(startFrame: number, endFrame: number): Promise<Float32Array[]>
   peaks: Float32Array
+  /** The editing stream has fewer channels than the recording. */
+  downmixed?: boolean
   /** Use for rendering only. Closing this reader never closes the editing stream. */
   original?: { sampleRate: number; numberOfChannels: number; open: () => AudioSource }
   dispose?: () => void
   onPeaks?: (fn: () => void) => () => void
+}
+
+export function isDownmixed(source: AudioSource) {
+  return !!source.downmixed || (source.original?.numberOfChannels ?? 0) > source.numberOfChannels
 }
 
 /** BlobSource may read ahead after it has fulfilled every pending request.

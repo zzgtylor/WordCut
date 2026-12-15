@@ -1,5 +1,5 @@
 import type { Suggestion } from './ai'
-import { needsGapReview, type Token } from './edl'
+import { needsGapReview, TIME_EPSILON, type Token } from './edl'
 import { tr } from './i18n'
 
 // A speaker can change the entire sentence after a repair cue. In this case
@@ -62,7 +62,7 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
     clean(i) &&
     tokens[i].speaker === tokens[i - 1].speaker &&
     tokens[i].start >= tokens[i - 1].end - 1e-6 &&
-    tokens[i].start - tokens[i - 1].end <= max
+    tokens[i].start - tokens[i - 1].end <= max + TIME_EPSILON
   // tokenize() inserts a pause for gaps over 400 ms. Look through at most
   // one short, unedited gap, measuring the whole interval between words.
   const adjacent = (index: number, step: -1 | 1) => {
@@ -84,7 +84,7 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
     }
     if (!clean(j) || tokens[j].speaker !== tokens[index].speaker) return -1
     const duration = step === 1 ? tokens[j].start - tokens[index].end : tokens[index].start - tokens[j].end
-    return duration >= -1e-6 && duration <= 0.75 ? j : -1
+    return duration >= -1e-6 && duration <= 0.75 + TIME_EPSILON ? j : -1
   }
   // Compare up to four characters of a timed false start with the next
   // words. Only the second copy may share a timestamp with the continuation.
@@ -103,7 +103,7 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
       if (!/^\p{Script=Han}{1,4}[,，]?$/u.test(word)) break
       fragment += word.replace(/[,，]$/u, '')
       const n = fragment.length
-      if (n > 4 || tokens[end].end - tokens[start].start > n * 0.46) break
+      if (n > 4 || tokens[end].end - tokens[start].start > n * 0.46 + TIME_EPSILON) break
       if (n > 1 && !shortOpening.test(fragment)) continue
       if (before.replace(/[,，]$/u, '').endsWith(fragment)) continue
       let next = '',
@@ -140,10 +140,10 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
     if (
       pronoun.test(word) &&
       (!prev || prev.speaker !== t.speaker || stop.test(prev.text)) &&
-      t.end - t.start <= 0.45 &&
+      t.end - t.start <= 0.45 + TIME_EPSILON &&
       follows(i + 1, 0.35) &&
       tokens[i + 1].text.trim() === word &&
-      tokens[i + 1].end - tokens[i + 1].start <= 0.45 &&
+      tokens[i + 1].end - tokens[i + 1].start <= 0.45 + TIME_EPSILON &&
       follows(i + 2, 0.45)
     ) {
       const next = tokens[i + 2].text.trim()
@@ -165,7 +165,7 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
     if (
       /^[我你他她][,，]?$/.test(word) &&
       (!prev || prev.speaker !== t.speaker || stop.test(prev.text)) &&
-      t.end - t.start <= 0.45 &&
+      t.end - t.start <= 0.45 + TIME_EPSILON &&
       follows(i + 1, 0.35)
     ) {
       const second = tokens[i + 1].text.trim()
@@ -218,7 +218,7 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
     let key = ''
     for (let j = i; j < Math.min(i + 22, tokens.length);) {
       const cur = tokens[j]
-      if (cur.end - t.start > 7 || /[?!！？:：]/u.test(cur.text)) break
+      if (cur.end - t.start > 7 + TIME_EPSILON || /[?!！？:：]/u.test(cur.text)) break
       key += cur.text.replace(/[\s，,。．.…⋯、]/gu, '')
       if (key.length > 19) break
       const next = adjacent(j, 1)
@@ -242,7 +242,8 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
         i = j
         break
       }
-      if ((stop.test(cur.text) && opening !== key) || tokens[next].start - cur.end > 0.55) break
+      if ((stop.test(cur.text) && opening !== key) || tokens[next].start - cur.end > 0.55 + TIME_EPSILON)
+        break
       j = next
     }
   }
@@ -277,7 +278,9 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
     )
       return ''
     const text = t.text.trim().replace(/[,，]$/u, '')
-    return /^\p{Script=Han}{1,8}$/u.test(text) && t.end > t.start && t.end - t.start <= 0.48 * text.length
+    return /^\p{Script=Han}{1,8}$/u.test(text) &&
+      t.end > t.start &&
+      t.end - t.start <= 0.48 * text.length + TIME_EPSILON
       ? text
       : ''
   })
@@ -294,7 +297,7 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
       !t.reviewBefore &&
       prev.speaker === t.speaker &&
       t.start >= prev.end - 1e-6 &&
-      t.start - prev.end <= 0.35
+      t.start - prev.end <= 0.35 + TIME_EPSILON
     )
   }
   function nearby(i: number, step: 1 | -1) {

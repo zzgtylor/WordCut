@@ -1,5 +1,5 @@
 import { buildPlan, lastBefore, tokenize, type Word, type Token, type Plan } from './edl'
-import type { AudioSource } from './source'
+import { isDownmixed, type AudioSource } from './source'
 import { inspectGaps } from './intake'
 import { tr } from './i18n'
 
@@ -29,6 +29,7 @@ export function repairWindow(source: AudioSource, tokens: Token[], a: number, b:
   return {
     sampleRate,
     numberOfChannels,
+    downmixed: isDownmixed(source),
     length,
     duration: end - start,
     peaks: new Float32Array(),

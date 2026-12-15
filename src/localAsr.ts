@@ -1,4 +1,5 @@
 import { openCheckpoint } from './localCheckpoint'
+import { alignRestartCues } from './restartTiming'
 import { type LocalModel, modelStatus } from './localModel'
 import type { Word } from './edl'
 import { language, tr, type Language } from './i18n'
@@ -265,6 +266,9 @@ export async function transcribeLocal(source: AudioSource, options: LocalAsrOpti
         }
       }
     }
+    signal?.throwIfAborted()
+    if (spoken === 'zh' || (spoken === 'auto' && detectedLanguage === 'zh'))
+      await alignRestartCues(words, source, startSeconds, end, signal)
     signal?.throwIfAborted()
     if (checkpoint) await checkpoint.clear().catch(() => false)
     signal?.throwIfAborted()
