@@ -16,7 +16,7 @@ node build/wordcut/cli.js plan examples/two-takes.json
 node build/wordcut/cli.js export examples/two-takes.json --format srt
 ```
 
-For a standalone installation download the npm tarball from the release, then run `npm install ./zzgtylor-wordcut-0.5.0.tgz`. In a source checkout you can create the same tarball with `npm pack ./build/wordcut`. The package is distributed through GitHub Releases. Run the local binary as `./node_modules/.bin/wordcut` or use the SDK in [this example](../examples/plan.mjs). No editor, model, key or browser is required.
+For a standalone installation download the npm tarball from the release, then run `npm install ./zzgtylor-wordcut-0.5.1.tgz`. In a source checkout you can create the same tarball with `npm pack ./build/wordcut`. The package is distributed through GitHub Releases. Run the local binary as `./node_modules/.bin/wordcut` or use the SDK in [this example](../examples/plan.mjs). No editor, model, key or browser is required.
 
 ## JavaScript and TypeScript
 
@@ -86,9 +86,11 @@ node build/wordcut/cli.js init interview.wordcut.json --media public/demo-en.mp3
 
 Use `-` for a job on stdin. Use `--media` once per original for rendering or relinking a project. File names in the job never select a local input. Media are matched by SHA-256. Outputs must use new paths. `render` supports WAV, MP3, M4A and MP4 with H.264/AAC. It uses 48 kHz stereo, short fades and, for video, a constant output frame rate. The first video sets the output size. Use `--fps` to specify the output rate. Larger plans use temporary media batches in the destination directory. Allow extra disk space. The CLI uses the same clip decisions as Studio, with FFmpeg as its own encoder. It requires an audio stream and does not transcribe files.
 
+For HLG and PQ recordings the CLI needs FFmpeg with both `zscale` and `tonemap`. Check `ffmpeg -hide_banner -filters` before a long export. Rendered MP4 is 8-bit SDR. To keep the HDR originals for grading, export XML and reconnect the files in your editor. [Reproduce the phone checks](./benchmarks.md#phone-recordings).
+
 ## Python
 
-Download `wordcut_studio-0.5.0-py3-none-any.whl` and use `python3 -m pip install ./wordcut_studio-0.5.0-py3-none-any.whl`. Python 3.9+ and Node.js 22.12+ are required. The wheel includes the engine and its validation library. Calls run in a local Node subprocess. See [build instructions](../python/README.md).
+Download `wordcut_studio-0.5.1-py3-none-any.whl` and use `python3 -m pip install ./wordcut_studio-0.5.1-py3-none-any.whl`. Python 3.9+ and Node.js 22.12+ are required. The wheel includes the engine and its validation library. Calls run in a local Node subprocess. See [build instructions](../python/README.md).
 
 ```python
 import wordcut
