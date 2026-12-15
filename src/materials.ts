@@ -6,6 +6,7 @@ import { fromTrack } from './sequence'
 import { transcribeLocal, preferredDevice, type LocalLanguage } from './localAsr'
 import { recognitionText } from './recognitionText'
 import type { LocalModel } from './localModel'
+import type { PendingCheckpoints } from './localCheckpoint'
 
 export { reorderParagraphs } from './sequence'
 export const isScript = (f: File) => isCaptionFile(f) || /\.json$/i.test(f.name)
@@ -46,7 +47,7 @@ export async function readGroups(
   start: number,
   signal: AbortSignal,
   status: (s: string) => void,
-  asr?: { language: LocalLanguage; model: LocalModel },
+  asr?: { language: LocalLanguage; model: LocalModel; pendingCheckpoints?: PendingCheckpoints },
 ) {
   const sources: Track[] = [],
     clips: Arrangement[] = []

@@ -46,17 +46,27 @@ function validPart(part: Part, window?: AsrWindow): boolean {
   return true
 }
 
-// Checkpoints are best effort. Blocked databases must never prevent inference.
-function connect() {
+// Defer cleanup until the editor accepts the whole import. Cancellation,
+// script conversion errors or a later file failing leave the prefix usable.
+export type PendingCheckpoints = Array<() => Promise<boolean>>
+export function clearCheckpoints(pending: PendingCheckpoints) {
+  return Promise.allSettled(pending.splice(0).map((clear) => clear()))
+}
+
+// Blocked databases must never prevent inference.
+function connect(signal?: AbortSignal) {
+  signal?.throwIfAborted()
   return new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DB, 1)
     let closed = false
     const fail = () => {
       closed = true
       clearTimeout(timeout)
-      reject(new Error('Checkpoint storage unavailable'))
+      signal?.removeEventListener('abort', fail)
+      reject(signal?.reason ?? new Error('Checkpoint storage unavailable'))
     }
     const timeout = setTimeout(fail, 3000)
+    signal?.addEventListener('abort', fail, { once: true })
     request.onblocked = request.onerror = fail
     request.onupgradeneeded = () => {
       request.result.createObjectStore('jobs', { keyPath: 'id' })
@@ -64,20 +74,59 @@ function connect() {
     }
     request.onsuccess = () => {
       clearTimeout(timeout)
+      signal?.removeEventListener('abort', fail)
       if (closed) request.result.close()
       else resolve(request.result)
     }
   })
 }
 
-async function atomic(run: (jobs: IDBObjectStore, parts: IDBObjectStore) => void) {
-  const db = await connect()
+async function atomic(run: (jobs: IDBObjectStore, parts: IDBObjectStore) => void, signal?: AbortSignal) {
+  const db = await connect(signal)
   try {
+    signal?.throwIfAborted()
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(['jobs', 'parts'], 'readwrite')
-      tx.oncomplete = () => resolve()
-      tx.onabort = () => reject(tx.error)
-      run(tx.objectStore('jobs'), tx.objectStore('parts'))
+      function release() {
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', cancel)
+      }
+      function cancel() {
+        try {
+          tx.abort()
+        } catch {
+          // A committed removal can no longer be canceled. Deliver the
+          // result on completion, even if the caller canceled in that tick.
+          return
+        }
+        release()
+        reject(signal?.reason)
+      }
+      const timer = setTimeout(() => {
+        release()
+        try {
+          tx.abort()
+        } catch {
+          /* already closing */
+        }
+        reject(new Error('Checkpoint transaction timed out'))
+      }, 15000)
+      signal?.addEventListener('abort', cancel, { once: true })
+      tx.oncomplete = () => {
+        release()
+        resolve()
+      }
+      tx.onabort = () => {
+        release()
+        reject(tx.error)
+      }
+      try {
+        run(tx.objectStore('jobs'), tx.objectStore('parts'))
+      } catch (error) {
+        release()
+        tx.abort()
+        reject(error)
+      }
     })
   } finally {
     db.close()
@@ -93,6 +142,7 @@ export async function openCheckpoint(
   start: number,
   end: number,
   speaker: string,
+  signal?: AbortSignal,
 ) {
   if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error('Invalid media fingerprint')
   const id = JSON.stringify([1, hash, language, model, models.models[model].revision, start, end])
@@ -144,11 +194,11 @@ export async function openCheckpoint(
         current.continue()
       }
     }
-  })
+  }, signal)
 
   // A second tab may have resumed or completed this job. The older writer
   // may finish its local work, but cannot append to or clear the newer job.
-  async function commit(part?: Part) {
+  async function commit(part?: Part, requestSignal?: AbortSignal) {
     let active = false
     await atomic((jobs, parts) => {
       const request = jobs.get(id)
@@ -163,7 +213,7 @@ export async function openCheckpoint(
           jobs.delete(id)
         }
       }
-    })
+    }, requestSignal)
     return active
   }
 
@@ -172,7 +222,7 @@ export async function openCheckpoint(
     words,
     detectedLanguage,
     save: (window: AsrWindow, words: Word[], detectedLanguage?: string) =>
-      commit({ ...window, words, detectedLanguage }),
-    clear: () => commit(),
+      commit({ ...window, words, detectedLanguage }, signal),
+    clear: (requestSignal?: AbortSignal) => commit(undefined, requestSignal),
   }
 }

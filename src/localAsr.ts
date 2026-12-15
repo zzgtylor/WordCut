@@ -1,4 +1,4 @@
-import { openCheckpoint } from './localCheckpoint'
+import { openCheckpoint, type PendingCheckpoints } from './localCheckpoint'
 import { alignRestartCues } from './restartTiming'
 import { type LocalModel, modelStatus } from './localModel'
 import type { Word } from './edl'
@@ -49,6 +49,8 @@ export type LocalAsrOptions = {
   model?: LocalModel
   /** Only a verified hash may resume work. A preview can run while hashing. */
   mediaHash?: string | Promise<string>
+  /** The editor releases these only after all its inputs are usable. */
+  pendingCheckpoints?: PendingCheckpoints
   signal?: AbortSignal
   startSeconds?: number
   /** Length, measured from startSeconds. */
@@ -164,7 +166,7 @@ export async function transcribeLocal(source: AudioSource, options: LocalAsrOpti
     const first = windows(startSeconds, end).next()
     const resumable = typeof hash === 'string' && !first.done && first.value.to < end
     const checkpoint = resumable
-      ? await openCheckpoint(hash, spoken, model, startSeconds, end, speaker).catch(() => undefined)
+      ? await openCheckpoint(hash, spoken, model, startSeconds, end, speaker, signal).catch(() => undefined)
       : undefined
     signal?.throwIfAborted()
     let canSave = !!checkpoint
@@ -270,8 +272,10 @@ export async function transcribeLocal(source: AudioSource, options: LocalAsrOpti
     if (spoken === 'zh' || (spoken === 'auto' && detectedLanguage === 'zh'))
       await alignRestartCues(words, source, startSeconds, end, signal)
     signal?.throwIfAborted()
-    if (checkpoint) await checkpoint.clear().catch(() => false)
-    signal?.throwIfAborted()
+    if (checkpoint) {
+      if (options.pendingCheckpoints) options.pendingCheckpoints.push(checkpoint.clear)
+      else if (!(await checkpoint.clear(signal).catch(() => false))) signal?.throwIfAborted()
+    }
     onProgress?.(tr('本地转写 · 100%', 'Transcribed locally · 100%'))
     return words
   } finally {

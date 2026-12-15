@@ -26,6 +26,7 @@ import { type LocalModel, modelMB, isModelCached } from './localModel'
 import { recognitionText } from './recognitionText'
 import { diskAvailable, mediaNote, movieAdvice, useVideoCheck } from './videoCheck'
 import { transcribeLocal, preferredDevice, rememberDevice, type DeviceChoice } from './localAsr'
+import { clearCheckpoints, type PendingCheckpoints } from './localCheckpoint'
 import { inspectGaps, parseCaptions, isCaptionFile } from './intake'
 import { partialTokens } from './partial'
 import { Modal } from './Modal'
@@ -438,10 +439,12 @@ export function ImportDialog({
       if (!signal.aborted) setStatus(s)
     }
     const warnings: string[] = []
+    const pendingCheckpoints: PendingCheckpoints = []
     function commit(p: Project) {
       signal.throwIfAborted()
       used = true
       load(p, warnings.join(' '))
+      void clearCheckpoints(pendingCheckpoints)
     }
     try {
       setError('')
@@ -468,7 +471,7 @@ export function ImportDialog({
           0,
           signal,
           progress,
-          mode === 'device' ? { language: spoken, model } : undefined,
+          mode === 'device' ? { language: spoken, model, pendingCheckpoints } : undefined,
         )
         track = result.sources[0]
         extras = result.sources.slice(1)
@@ -551,6 +554,7 @@ export function ImportDialog({
           language: spoken,
           model,
           mediaHash: track.pendingHash ?? track.hash,
+          pendingCheckpoints,
           maxSeconds: seconds,
           onProgress: progress,
         })

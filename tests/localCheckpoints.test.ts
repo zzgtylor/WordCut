@@ -1,7 +1,7 @@
 import { test, beforeEach, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import 'fake-indexeddb/auto'
-import { openCheckpoint } from '../src/localCheckpoint'
+import { openCheckpoint, clearCheckpoints, type PendingCheckpoints } from '../src/localCheckpoint'
 import { transcribeLocal, type AsrRequest, type AsrResponse } from '../src/localAsr'
 import { windows } from '../src/localAsrAudio'
 import { setLanguage } from '../src/i18n'
@@ -203,4 +203,68 @@ test('a checkpoint transaction abort causes a warning, preserves recognition and
   assert.ok(messages.some((s) => s.includes('Resume unavailable')))
   const next = await openCheckpoint(mediaHash, 'auto', 'tiny', 0, 60, 'A')
   assert.equal(next.from, 0)
+})
+
+test('a completed transcription stays resumable until the editor accepts it', async (t) => {
+  const { reads } = workers(t)
+  const pendingCheckpoints: PendingCheckpoints = []
+  const canceled = new AbortController()
+  const options = { mediaHash, pendingCheckpoints, signal: canceled.signal }
+  const first = await transcribeLocal(audio, options)
+  canceled.abort() // e.g. while inspecting the gaps before the UI opens the document
+  assert.equal(pendingCheckpoints.length, 1)
+  assert.deepEqual(reads, [0, 18, 38])
+  const accepted: typeof pendingCheckpoints = []
+  const next = { mediaHash, pendingCheckpoints: accepted }
+  const second = await transcribeLocal(audio, next)
+  assert.deepEqual(first, second)
+  assert.deepEqual(reads, [0, 18, 38])
+  assert.equal(await pendingCheckpoints[0](), false) // previous owner cannot clear the retry
+  assert.deepEqual(await clearCheckpoints(accepted), [{ status: 'fulfilled', value: true }])
+  assert.equal(accepted.length, 0)
+  assert.deepEqual(await transcribeLocal(audio, { mediaHash }), first)
+  assert.deepEqual(reads, [0, 18, 38, 0, 18, 38])
+})
+
+test('cancel during checkpoint removal leaves the completed windows for the next attempt', async (t) => {
+  const { reads } = workers(t)
+  const cancel = new AbortController()
+  const remove = IDBObjectStore.prototype.delete
+  t.mock.method(
+    IDBObjectStore.prototype,
+    'delete',
+    function (this: IDBObjectStore, key: IDBValidKey | IDBKeyRange) {
+      const request = remove.call(this, key)
+      if (this.name === 'jobs') cancel.abort()
+      return request
+    },
+  )
+  await assert.rejects(transcribeLocal(audio, { mediaHash, signal: cancel.signal }), { name: 'AbortError' })
+  const resumed = await transcribeLocal(audio, { mediaHash })
+  assert.ok(resumed.length)
+  assert.deepEqual(reads, [0, 18, 38])
+})
+
+test('a stalled checkpoint transaction aborts instead of writing a late window', async (t) => {
+  const job = await openCheckpoint(mediaHash, 'auto', 'tiny', 0, 60, 'A')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const get = IDBObjectStore.prototype.get
+  let fired = false
+  t.mock.method(
+    IDBObjectStore.prototype,
+    'get',
+    function (this: IDBObjectStore, key: IDBValidKey | IDBKeyRange) {
+      const request = get.call(this, key)
+      if (this.name === 'jobs' && !fired) {
+        fired = true
+        queueMicrotask(() => t.mock.timers.tick(16000))
+      }
+      return request
+    },
+  )
+  await assert.rejects(job.save(slices[0], [word]), /timed out/)
+  assert.equal(fired, true)
+  const next = await openCheckpoint(mediaHash, 'auto', 'tiny', 0, 60, 'A')
+  assert.equal(next.from, 0)
+  assert.deepEqual(next.words, [])
 })
