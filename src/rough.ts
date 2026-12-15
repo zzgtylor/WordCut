@@ -262,6 +262,14 @@ export function selectedFiller(
     /^[。.!?！？]/u.test(tokens[i + 1]?.text ?? '')
   )
     return false
+  // Optional connectors can be meaningful. A question, punctuation or a
+  // third copy can rule out a retake without making either copy disposable.
+  if (
+    (key === '然后' || key === '那个' || key === '就是') &&
+    ((prev && prev.speaker === t.speaker && t.start - prev.end <= MIN_PAUSE && fillerKey(prev) === key) ||
+      (next && next.speaker === t.speaker && next.start - t.end <= MIN_PAUSE && fillerKey(next) === key))
+  )
+    return false
   if (key === '嗯' || key === '唔') {
     // A bare 唔 can negate the following verb in Cantonese. Even with that
     // optional chip selected, only consider explicitly separated hesitations.

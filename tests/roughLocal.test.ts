@@ -295,3 +295,17 @@ test('shortening a neighboring pause cannot erase the context needed to protect 
     assert.equal(edit(h, roughAction(rows, 0.2, { threshold: 0.4 })), h)
   }
 })
+
+test('optional Chinese connectors stay out of bulk edits even for ambiguous repeated turns', () => {
+  for (const word of ['然后', '那个', '就是']) {
+    for (const parts of [
+      [word, word + '，', '我们继续。'],
+      [word, '，', word, '我们继续吗？'],
+      [word, word, '不要继续。'],
+      [word, word, word, '这条路。'],
+    ])
+      checkFillers(timed(parts), [], fillerWords)
+    checkFillers(timed(['好，', word, '换个例子。']), [word], fillerWords)
+    checkFillers(timed(['到了，', word, word, '转弯。'], { 2: 1.3 }), [word, word], fillerWords)
+  }
+})
