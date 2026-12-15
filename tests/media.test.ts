@@ -357,3 +357,12 @@ test('page exit releases the current readers once and keeps cached pages resumab
   hide(false)
   assert.equal(count, 3)
 })
+
+test('fingerprinting rejects a truncated or extended stream even if it closes without an error', async () => {
+  for (const text of ['ab', 'abcde']) {
+    const source = new File(['abcd'], 'track.wav')
+    source.stream = () => new Blob([text]).stream()
+    await assert.rejects(fingerprint(source), { name: 'NotReadableError' })
+  }
+  assert.equal(await fingerprint(new Blob()), createHash('sha256').digest('hex'))
+})

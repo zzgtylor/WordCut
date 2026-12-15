@@ -108,7 +108,10 @@ export function ExportDialog({
     kind === 'wav' && (riffOverflow || needsStorage)
       ? wavParts(plan.total, quality.sampleRate, channels)
       : []
-  const part = section > 0 && section <= parts.length ? parts[section - 1] : undefined
+  // The final section follows the actual mixed frame count. Cumulative
+  // rounding at cut boundaries can differ from the estimated duration.
+  const span = section > 0 ? parts[section - 1] : undefined
+  const part = span && section === parts.length ? { start: span.start } : span
   const stage = !part && !riffOverflow && audio && needsStorage && canStageAudio()
   const tooLarge = (audio || movie) && needsStorage && !stage && !part
   const unavailable =

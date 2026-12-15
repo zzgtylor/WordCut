@@ -113,3 +113,48 @@ test('WAV part boundaries partition the edited clock in whole frames below the m
     assert.equal(pieces.at(-1)!.end, Math.round(seconds * rate))
   }
 })
+
+test('MP3 padding cannot become a separate sub-second WAV download', () => {
+  const parts = wavParts(28800.024, 24000, 1)
+  assert.equal(parts.length, 17)
+  for (const part of parts) {
+    const seconds = (part.end - part.start) / 24000
+    assert.ok(seconds >= 1500 && seconds <= 1800)
+  }
+  assert.equal(parts.at(-1)?.end, 691200576)
+  assert.deepEqual(wavParts(0, 24000, 1), [])
+  assert.deepEqual(wavParts(Infinity, 24000, 1), [])
+})
+
+test('reload resumes cleanup of finished files while a second tab is still writing', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const now = Date.now()
+  const records = [
+    { key: now - 180000 + '-0123456789abcdef.wav', bytes: 'ready', mtime: now - 125000 },
+    { key: now - 900000 + '-1234567890abcdef.mp3', bytes: 'just finished', mtime: now - 1000 },
+    { key: now - 190000 + '-1234567890abcdef.wav', bytes: '', mtime: now - 190000 },
+    { key: 'private.wav', bytes: 'not ours', mtime: 0 },
+  ]
+  const removed: string[] = []
+  const dir = {
+    async *keys() {
+      for (const r of records) yield r.key
+    },
+    async getFileHandle(key: string) {
+      const r = records.find((r) => r.key === key)!
+      return { getFile: async () => new File([r.bytes], r.key, { lastModified: r.mtime }) }
+    },
+    async removeEntry(key: string) {
+      removed.push(key)
+    },
+  } as unknown as FileSystemDirectoryHandle
+  await cleanAudioFiles(dir)
+  assert.deepEqual(removed, [records[0].key])
+  t.mock.timers.tick(60000)
+  assert.equal(removed.length, 1)
+  t.mock.timers.tick(61000)
+  assert.deepEqual(
+    removed,
+    records.slice(0, 2).map((r) => r.key),
+  )
+})

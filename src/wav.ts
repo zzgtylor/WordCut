@@ -47,7 +47,7 @@ export async function encodeWav(
   onProgress?: (fraction: number) => void,
   signal?: AbortSignal,
   stream?: WritableStream<Uint8Array>,
-  part?: { start: number; end: number },
+  part?: { start: number; end?: number },
 ): Promise<Blob> {
   return writeAudio(source, ranges, 'audio/wav', onProgress, signal, stream, async (mix, write, report) => {
     const channels = mix.numberOfChannels

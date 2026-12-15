@@ -231,3 +231,11 @@ test('WAV parts join sample-for-sample even through crossfades, with no extra fa
   for (const start of [-1, 5.1, 17, size + 1])
     await assert.rejects(encodeWav(src, ranges, undefined, undefined, undefined, { start, end: 17 }))
 })
+
+test('the final WAV section follows the actual mixer end across fractional cut points', async () => {
+  const src = audio(Float32Array.from({ length: 512 }, (_, i) => Math.sin(i / 13)))
+  const cuts = [span(0, 99.3), span(102.2, 275.4), span(286.1, 512)]
+  const complete = await encodeWav(src, cuts)
+  const tail = await encodeWav(src, cuts, undefined, undefined, undefined, { start: 203 })
+  assert.deepEqual(await tail.slice(44).arrayBuffer(), await complete.slice(44 + 203 * 2).arrayBuffer())
+})

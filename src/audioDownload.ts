@@ -3,6 +3,7 @@ import { tr } from './i18n'
 // Keep temporary renders separate from drafts. No file names or paths from
 // the user's project are stored in the private directory.
 const scratchName = 'wordcut-audio-exports'
+const handoff = 120000
 const day = 24 * 60 * 60 * 1000
 export function canStageAudio() {
   return (
@@ -27,7 +28,22 @@ export async function cleanAudioFiles(folder?: FileSystemDirectoryHandle) {
     const before = Date.now() - day
     for await (const name of entries.keys()) {
       const match = /^(\d+)-[a-f0-9]{16}\.(?:wav|mp3)$/.exec(name)
-      if (match && Number(match[1]) < before) await dir.removeEntry(name).catch(() => {})
+      if (!match) continue
+      const remove = () => dir.removeEntry(name).catch(() => {})
+      if (Number(match[1]) < before) {
+        await remove()
+        continue
+      }
+      // A new writable exposes a zero-byte file until it commits. Count
+      // the download grace period from completion, not the start of a long render.
+      const output = await dir
+        .getFileHandle(name)
+        .then((f) => f.getFile())
+        .catch(() => undefined)
+      if (!output?.size || !output.lastModified) continue
+      const age = Date.now() - output.lastModified
+      if (age >= handoff) await remove()
+      else setTimeout(() => void remove(), handoff - Math.max(0, age))
     }
   } catch {
     /* No prior exports, or storage is unavailable. */
@@ -62,7 +78,7 @@ export async function stageAudio(
     if (!output.size) throw new Error(tr('文件为空，请重试。', 'The render is empty. Try again.'))
     download(output)
     // saveAs keeps the object URL alive for one minute for the download.
-    setTimeout(() => void remove(), 120000)
+    setTimeout(() => void remove(), handoff)
   } catch (error) {
     await stream?.abort().catch(() => {})
     await remove()
@@ -73,8 +89,11 @@ export async function stageAudio(
 /** Windows on the fully mixed timeline, not fresh cuts in the source. */
 export function wavParts(seconds: number, rate: number, channels: number) {
   const frames = Math.round(seconds * rate)
-  const step = Math.min(rate * 1800, Math.floor(128e6 / (channels * 2)))
-  if (!Number.isSafeInteger(frames) || frames <= 0 || !Number.isSafeInteger(step) || step <= 0) return []
+  const limit = Math.min(rate * 1800, Math.floor(128e6 / (channels * 2)))
+  if (!Number.isSafeInteger(frames) || frames <= 0 || !Number.isSafeInteger(limit) || limit <= 0) return []
+  // Spread encoder padding across the section lengths. A few samples over
+  // the limit must not force a separate, nearly empty download at the end.
+  const step = Math.ceil(frames / Math.ceil(frames / limit))
   const pieces = []
   for (let start = 0; start < frames; start += step)
     pieces.push({ start, end: Math.min(frames, start + step) })
