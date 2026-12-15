@@ -15,7 +15,8 @@ const demo = JSON.parse(await readFile('src/demo-en.json', 'utf8'))
 const args = process.argv.slice(2)
 const ephemeral = args.includes('--ephemeral')
 const draftsOnly = args.includes('--drafts-only')
-const cases = args.filter((arg) => arg !== '--ephemeral' && arg !== '--drafts-only')
+const dense = args.includes('--dense')
+const cases = args.filter((arg) => !['--ephemeral', '--drafts-only', '--dense'].includes(arg))
 if (!cases.length) cases.push('1:wav', '1:mp3', '3:wav', '3:mp3', '8:wav', '8:mp3')
 for (const id of cases) assert.match(id, /^(1|3|8):(wav|mp3)$/)
 const executablePath = process.env.WORDCUT_CHROME
@@ -47,8 +48,18 @@ async function fixture(path, seconds, codec) {
   assert.equal(+info.sample_rate, 24000)
   assert.equal(info.channels, 1)
   assert.ok(Math.abs(+info.duration - seconds) < 0.1)
+  // A dense transcript stresses the virtualized editor and IndexedDB.
+  // The labels over the tone are synthetic. Only the final 30 s contain speech.
+  const labels = dense
+    ? Array.from({ length: (seconds - 30) * 3 }, (_, i) => ({
+        start: i / 3,
+        end: i / 3 + 0.25,
+        speaker: Math.floor(i / 30) % 2 ? 'A' : 'B',
+        text: '标记' + i + (i % 15 === 14 ? '。' : ''),
+      }))
+    : [{ text: 'Tone.', speaker: 'Test', start: 0, end: 1 }]
   return [
-    { text: 'Tone.', speaker: 'Test', start: 0, end: 1 },
+    ...labels,
     ...demo.map(({ start, end, ...rest }) => ({
       ...rest,
       start: seconds - 30 + start,
@@ -163,6 +174,7 @@ async function run(id, url, dir) {
   }
   assert.ok(result.diskMiB > mib(duration * 48000) * 4 + 1024, 'Insufficient working space')
   const words = await fixture(media, duration, codec)
+  result.timedWords = words.length
   result.sourceBytes = (await stat(media)).size
   const display = { locale: 'en-US', viewport: { width: 1366, height: 768 } }
   const options = {
@@ -273,6 +285,18 @@ async function run(id, url, dir) {
       await button('Pause').click()
       result.seekMs.push(now() - start)
     }
+    const showEnd = async () => {
+      if (!dense) return
+      await page.waitForFunction(() => {
+        const scroller = document.querySelector('.page')
+        if (!scroller) return false
+        scroller.scrollTop = scroller.scrollHeight
+        return Array.from(scroller.querySelectorAll('.words .token')).some(
+          (token) => token.textContent.trim() === 'cat.',
+        )
+      })
+    }
+    await showEnd()
     const last = button('cat.')
     await last.click()
     await page.keyboard.press('Backspace')
@@ -302,6 +326,7 @@ async function run(id, url, dir) {
       await page.locator('.draft-list input[type=file]').setInputFiles(media)
       await page.locator('.save-compact').waitFor()
     }
+    await showEnd()
     await page.locator('.token.deleted').filter({ hasText: 'cat.' }).waitFor({ timeout: 600000 })
     result.reloadMs = now() - reload
     await button('Undo').click()

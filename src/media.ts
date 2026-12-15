@@ -21,10 +21,15 @@ export function localMediaFile(file: File) {
 }
 
 function openMedia(m: Bunny, file: File) {
+  // A stream over the remainder of a large WAV can outlive the WebKit
+  // document on reload. Read only bounded decoder requests for these files.
+  const largeWave =
+    file.size > 400e6 &&
+    (/\.wave?$/i.test(file.name) || /^audio\/(?:x-)?(?:wav|wave|vnd\.wave)$/i.test(file.type))
   return new m.Input({
     // Only standalone formats. In particular, do not follow URLs from playlist inputs.
     formats: [m.MP4, m.QTFF, m.MP3, m.WAVE, m.ADTS, m.OGG, m.FLAC, m.WEBM, m.MATROSKA],
-    source: new m.BlobSource(file, readOptions(8 * MiB)),
+    source: new m.BlobSource(file, { ...readOptions(8 * MiB), useStreamReader: !largeWave }),
   })
 }
 

@@ -84,21 +84,15 @@ test('8 h WAV reads bounded slices at head, page boundary and tail, without a wh
   }
   file.slice = (start = 0, end = size) => {
     assert.ok(start >= 0 && start < size && start % 2 === 0)
-    const part = new Blob()
+    assert.ok(end - start <= 2 ** 21, 'Open-ended WAV slice')
+    const chunk = new Uint8Array(end - start)
+    new Int16Array(chunk.buffer).fill(16384)
+    if (start < 44) chunk.set(bytes.subarray(start))
+    supplied += chunk.length
+    const part = new Blob([chunk])
+    // Reproduce WebKit tearing down a live read-ahead stream on reload.
     part.stream = () => {
-      let pos = start
-      return new ReadableStream({
-        pull(controller) {
-          const n = Math.min(end - pos, 65536)
-          if (!n) return controller.close()
-          const chunk = new Uint8Array(n)
-          new Int16Array(chunk.buffer).fill(16384)
-          if (pos < 44) chunk.set(bytes.subarray(pos))
-          pos += n
-          supplied += n
-          controller.enqueue(chunk)
-        },
-      })
+      throw new DOMException('The I/O read operation failed.', 'NotReadableError')
     }
     return part
   }
@@ -212,23 +206,12 @@ test('one-hour stereo original renders interleaved audio across page boundaries 
   Object.defineProperty(file, 'size', { value: size })
   let supplied = 0
   file.slice = (start = 0, end = size) => {
-    const part = new Blob()
-    part.stream = () => {
-      let pos = start
-      return new ReadableStream({
-        pull(controller) {
-          const n = Math.min(end - pos, 65536)
-          if (!n) return controller.close()
-          const data = new Uint8Array(n)
-          for (let i = 0; i < n; i++)
-            data[i] = pos + i < 44 ? bytes[pos + i] : [0, 32, 0, 192][(pos + i) % 4]
-          supplied += n
-          pos += n
-          controller.enqueue(data)
-        },
-      })
-    }
-    return part
+    assert.ok(end - start <= 2 ** 21, 'Open-ended stereo WAV slice')
+    const data = new Uint8Array(end - start)
+    for (let i = 0; i < data.length; i++)
+      data[i] = start + i < 44 ? bytes[start + i] : [0, 32, 0, 192][(start + i) % 4]
+    supplied += data.length
+    return new Blob([data])
   }
   const track = await makeTrack(file, false, undefined, undefined, 'b'.repeat(64))
   try {
