@@ -422,3 +422,117 @@ test('a waveform cut stops exactly at the next word after draft reload and redo'
   assert.equal(buildPlan(back.tokens, 5).total, 5)
   assert.deepEqual(edit(back, { type: 'redo' }).tokens, h.tokens)
 })
+
+test('media quota keeps edits only, verifies contents before decoding, and never re-adds the source', async (t) => {
+  const real = { ...track(), hash: await fingerprint(file) }
+  const after = edit(history(), { type: 'toggle', indices: [0] })
+  let n = 0
+  const add = IDBObjectStore.prototype.add
+  t.mock.method(
+    IDBObjectStore.prototype,
+    'add',
+    function (this: IDBObjectStore, ...args: Parameters<typeof add>) {
+      if (this.name === 'media') {
+        n++
+        throw new DOMException('disk full', 'QuotaExceededError')
+      }
+      return add.apply(this, args)
+    },
+  )
+  const saved = await new Promise<{ editsOnly?: boolean }>((resolve, reject) => {
+    const write = draftWriter('small', 0, (value) => {
+      if (value.status === 'saved') resolve(value)
+      if (value.status === 'error') reject(new Error(value.error))
+    })
+    write(real, history())
+    write(real, after)
+  })
+  assert.equal(saved.editsOnly, true)
+  assert.equal(n, 1)
+  assert.equal((await listDrafts())[0].revision, 2)
+  assert.deepEqual((await listDrafts())[0].external, [0])
+  assert.deepEqual(await rawStore('media'), [])
+  await assert.rejects(latestDraft(), /原片/)
+  let decoded = 0
+  const load = (files: File[], signal?: AbortSignal) =>
+    loadDraft(
+      'small',
+      signal,
+      undefined,
+      async (f) => {
+        decoded++
+        assert.equal(f.name, file.name)
+        assert.equal(await f.text(), 'voice data')
+        return { ...real, file: f }
+      },
+      true,
+      files,
+    )
+  await assert.rejects(load([new File(['other data'], file.name)]), /不匹配/)
+  await assert.rejects(load([new File(['voice'], file.name)]), /不匹配/)
+  await assert.rejects(load([file], AbortSignal.abort()), { name: 'AbortError' })
+  assert.equal(decoded, 0)
+  const restored = await load([new File([file], 'renamed.mp4')])
+  assert.equal(decoded, 1)
+  assert.deepEqual(restored.history, after)
+  assert.deepEqual(edit(restored.history, { type: 'undo' }).tokens, history().tokens)
+  await assert.rejects(saveDraft('small', 1, real, history()), /另一标签页/)
+  assert.equal(await saveDraft('small', 2, real, history()), 3)
+  await deleteDraft('small', 3)
+  assert.deepEqual(await listDrafts(), [])
+  assert.deepEqual(await rawStore('edits'), [])
+  assert.equal(n, 1)
+})
+test('an unavailable draft DB times out and a late connection is closed', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let closed = false
+  const open = {
+    result: {
+      close: () => {
+        closed = true
+      },
+    },
+    onsuccess: () => {},
+  }
+  t.mock.method(indexedDB, 'open', () => open)
+  const pending = assert.rejects(listDrafts(), /超时/)
+  t.mock.timers.tick(16000)
+  open.onsuccess()
+  await pending
+  assert.ok(closed)
+})
+test('a stalled write aborts, exits saving state and ignores late completion', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let aborted = false,
+    closed = false
+  const transaction = {
+    abort() {
+      aborted = true
+    },
+    objectStore() {
+      return { get: () => ({}) }
+    },
+    oncomplete() {},
+  }
+  const open = {
+    result: {
+      transaction: () => transaction,
+      close() {
+        closed = true
+      },
+    },
+    onsuccess: () => {},
+  }
+  t.mock.method(indexedDB, 'open', () => open)
+  const states: string[] = []
+  draftWriter('timeout', 0, (v) => states.push(v.status))(track(), history())
+  open.onsuccess()
+  await new Promise((resolve) => setImmediate(resolve))
+  t.mock.timers.tick(31000)
+  assert.deepEqual(states, ['saving'])
+  t.mock.timers.tick(61000)
+  transaction.oncomplete()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(states, ['saving', 'error'])
+  assert.ok(aborted && closed)
+})

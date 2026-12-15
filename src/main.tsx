@@ -59,7 +59,7 @@ import { AiDialog } from './AiDialog'
 import { demoTools } from './demoTools'
 import type { Suggestion } from './ai'
 import { DraftDialog } from './DraftDialog'
-import { latestDraft } from './drafts'
+import { latestDraft, NeedsOriginal } from './drafts'
 import { useDrafts } from './useDrafts'
 import { fingerprint, type Track } from './project'
 setLanguage(language(), false)
@@ -595,7 +595,9 @@ function Editor({
         ? tr('后台校验中', 'Verifying…')
         : tr('正在保存', 'Saving…')
       : drafts.status === 'saved'
-        ? tr('已保存', 'Saved')
+        ? saved.editsOnly
+          ? tr('剪辑已保存', 'Edits saved')
+          : tr('已保存', 'Saved')
         : drafts.status === 'error'
           ? tr('保存失败', 'Save failed')
           : tr('草稿箱', 'Drafts')
@@ -685,6 +687,15 @@ function Editor({
               <button onClick={openBackup}>{tr('导出 JSON 备份', 'Back up JSON')}</button>
             </>
           )}
+        </div>
+      )}
+      {drafts.status === 'saved' && saved.editsOnly && (
+        <div className="warning-bar save-compact" role="status">
+          {tr(
+            '空间不足，已保存剪辑，部分原片未缓存。请保留原片，关闭临时会话前备份 JSON。',
+            'Edits saved. Storage could not fit all media. Keep the originals and back up JSON before closing a private session.',
+          )}
+          <button onClick={openBackup}>{tr('导出 JSON 备份', 'Back up JSON')}</button>
         </div>
       )}
       {drafts.error && (
@@ -1091,6 +1102,15 @@ function App() {
   const [error, setError] = useState(false)
   const [version, setVersion] = useState(0)
   const [notice, setNotice] = useState('')
+  const [relink, setRelink] = useState(false)
+  async function startDemo(warning = '') {
+    setRelink(false)
+    try {
+      load(await loadDemo(), warning)
+    } catch {
+      setError(true)
+    }
+  }
   function load(project: Project, toast = '') {
     const incoming = [project.track, ...(project.extras ?? [])]
     const keep = new Set(incoming.map((t) => t.buffer))
@@ -1110,16 +1130,23 @@ function App() {
           return
         }
       } catch (e) {
+        if (e instanceof NeedsOriginal) {
+          setRelink(true)
+          return
+        }
         warning =
           e instanceof Error ? e.message : tr('无法恢复上次草稿。', 'Could not reopen the last draft.')
       }
-      try {
-        load(await loadDemo(), warning)
-      } catch {
-        setError(true)
-      }
+      await startDemo(warning)
     })()
   }, [])
+  if (!project && relink)
+    return (
+      <div className="loading">
+        <Logo />
+        <DraftDialog currentId="" close={() => void startDemo()} load={load} />
+      </div>
+    )
   if (!project)
     return (
       <div className="loading">

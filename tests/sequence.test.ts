@@ -745,3 +745,48 @@ test('decoder padding past EOF is silent, including reads which straddle the las
     assert.deepEqual(combined.slice(actualEnd - first), padding)
   }
 })
+
+test('quota on a new clip only requires relinking that clip and preserves the cached original', async (t) => {
+  const { fingerprint } = await import('../src/project')
+  const assets = [material(), material(1)]
+  for (const a of assets) a.hash = await fingerprint(a.file)
+  const id = 'add-at-quota'
+  const first = initial(doc().tokens)
+  await saveDraft(id, 0, assets[0], first)
+  const x = join([fromTrack(first.tokens, 3), fromTrack(doc().tokens, 3, 1)])
+  const h = edit(first, { type: 'compose', document: x })
+  const put = IDBObjectStore.prototype.put
+  let attempts = 0
+  t.mock.method(
+    IDBObjectStore.prototype,
+    'put',
+    function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+      if (this.name === 'media') {
+        attempts++
+        throw new DOMException('full', 'QuotaExceededError')
+      }
+      return put.apply(this, args)
+    },
+  )
+  const track = renderTrack(assets, h.sequence)
+  await saveDraft(id, 1, track, h)
+  await saveDraft(id, 2, track, h)
+  assert.equal(attempts, 1)
+  assert.deepEqual((await listDrafts()).find((row) => row.id === id)?.external, [1])
+  const loaded = await loadDraft(
+    id,
+    undefined,
+    undefined,
+    async (file) => {
+      const hash = await fingerprint(file)
+      const original = assets.find((a) => a.hash === hash)!
+      return { ...original, file }
+    },
+    true,
+    [assets[1].file],
+  )
+  assert.deepEqual(loaded.history, h)
+  assert.equal(loaded.extras?.length, 1)
+  assert.deepEqual(edit(loaded.history, { type: 'undo' }).tokens, first.tokens)
+  await deleteDraft(id, 3)
+})

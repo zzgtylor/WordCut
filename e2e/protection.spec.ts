@@ -318,13 +318,11 @@ test('a first draft rejected by Chromium storage still has a restorable backup a
     const inputs = dialog(page).locator('input[type=file]')
     await inputs.first().setInputFiles('public/voice/before.wav')
     await button(page, 'Project / JSON').click()
-    await inputs
-      .last()
-      .setInputFiles({
-        name: 'clock.json',
-        mimeType: 'application/json',
-        buffer: Buffer.from(JSON.stringify(words)),
-      })
+    await inputs.last().setInputFiles({
+      name: 'clock.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(words)),
+    })
     await button(page, 'Open project').click()
     await expect(page.locator('.draft-btn.error')).toBeVisible()
     await cut(page)
@@ -344,4 +342,41 @@ test('a first draft rejected by Chromium storage still has a restorable backup a
     await client.send('Storage.overrideQuotaForOrigin', { origin })
     await client.detach()
   }
+})
+
+test('a compact draft explicitly asks for the original, rejects a lookalike and preserves undo', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const add = IDBObjectStore.prototype.add
+    IDBObjectStore.prototype.add = function (...args: Parameters<typeof add>) {
+      if (this.name === 'media') throw new DOMException('full', 'QuotaExceededError')
+      return add.apply(this, args)
+    }
+  })
+  await open(page)
+  await cut(page)
+  await saved(page)
+  await expect(page.locator('.draft-btn.saved')).toContainText('Edits saved')
+  await expect(page.locator('.save-compact')).toContainText('original')
+  await button(page, 'Back up JSON').click()
+  const pending = page.waitForEvent('download')
+  await button(page, 'Export JSON').click()
+  const backup = JSON.parse(await readFile(await (await pending).path(), 'utf8'))
+  expect(backup.tokens[1].deleted).toBe(true)
+  await page.reload()
+  await expect(dialog(page)).toContainText('before.wav')
+  const files = dialog(page).locator('input[type=file]')
+  const copy = await readFile('public/voice/before.wav')
+  copy[copy.length - 1] ^= 1
+  await files.setInputFiles({ name: 'before.wav', mimeType: 'audio/wav', buffer: copy })
+  await expect(dialog(page).getByRole('alert')).toContainText('does not match')
+  await files.setInputFiles('public/voice/before.wav')
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(word(page, 1)).toHaveClass(/deleted/)
+  await expect(page.locator('.save-compact')).toBeVisible()
+  await button(page, 'Undo').click()
+  await expect(word(page, 1)).not.toHaveClass(/deleted/)
+  await saved(page)
+  await expect(page.locator('.draft-btn.saved')).toContainText('Edits saved')
 })

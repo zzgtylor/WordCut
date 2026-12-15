@@ -1,10 +1,10 @@
 import { useLayoutEffect, useState } from 'react'
 import type { History } from './edl'
 import type { Track } from './project'
-import { draftMessage, draftRevision, saveDraft } from './drafts'
+import { draftMessage, draftRevision, editsOnly, writeDraft } from './drafts'
 
 type Snapshot = { track: Track; history: History }
-type Status = { status: 'idle' | 'saving' | 'saved' | 'error'; error: string }
+type Status = { editsOnly?: boolean; status: 'idle' | 'saving' | 'saved' | 'error'; error: string }
 type Report = (status: Status) => void
 
 /** Only one transaction at a time per editor. Superseded writes coalesce into
@@ -18,8 +18,9 @@ export function draftWriter(id: string, revision: number, report: Report) {
       const { track, history } = next
       next = undefined
       try {
-        revision = await saveDraft(id, revision, track, history)
-        if (!next) report({ status: 'saved', error: '' })
+        const saved = await writeDraft(id, revision, track, history)
+        revision = saved.revision
+        if (!next) report({ status: 'saved', error: '', editsOnly: saved.editsOnly })
       } catch (error) {
         if (!next) report({ status: 'error', error: draftMessage(error) })
       }
@@ -36,7 +37,11 @@ export function draftWriter(id: string, revision: number, report: Report) {
 /** The parent mounts one editor per project. Never save the stock demo over
  * an existing draft when the user has only opened the app or changed language. */
 export function useDrafts(track: Track, history: History, initialId: string | undefined, dirty: boolean) {
-  const [state, setState] = useState<Status>({ status: initialId ? 'saved' : 'idle', error: '' })
+  const [state, setState] = useState<Status>({
+    editsOnly: editsOnly(history),
+    status: initialId ? 'saved' : 'idle',
+    error: '',
+  })
   const [session] = useState(() => {
     // getRandomValues also works when a local deployment is served over HTTP.
     const id =

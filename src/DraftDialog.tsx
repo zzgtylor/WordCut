@@ -47,7 +47,7 @@ export function DraftDialog({ currentId, close, load }: Props) {
     cancel.current?.abort()
     close()
   }
-  async function perform(row: DraftSummary, remove: boolean) {
+  async function perform(row: DraftSummary, remove: boolean, originals?: File[]) {
     if (cancel.current || row.id === currentId) return
     const controller = (cancel.current = new AbortController())
     const { signal } = controller
@@ -60,11 +60,20 @@ export function DraftDialog({ currentId, close, load }: Props) {
         await deleteDraft(row.id, row.revision)
         if (!signal.aborted) setRows((items) => items?.filter((item) => item.id !== row.id) ?? [])
       } else {
-        const project = await loadDraft(row.id, signal, (text) => {
-          if (!signal.aborted) setBusy(text)
-        })
-        if (signal.aborted) project.track.buffer.dispose?.()
-        else load(project)
+        const project = await loadDraft(
+          row.id,
+          signal,
+          (text) => {
+            if (!signal.aborted) setBusy(text)
+          },
+          undefined,
+          true,
+          originals,
+        )
+        if (signal.aborted) {
+          project.track.buffer.dispose?.()
+          project.extras?.forEach((t) => t.buffer.dispose?.())
+        } else load(project)
       }
     } catch (e) {
       if (!signal.aborted) setError(draftMessage(e))
@@ -85,8 +94,8 @@ export function DraftDialog({ currentId, close, load }: Props) {
     <Modal title={tr('本机草稿箱', 'Local drafts')} close={dismiss}>
       <p className="draft-copy">
         {tr(
-          '原始媒体、文稿和撤销记录只保存在此浏览器。清理网站数据会移除草稿，请保留原片和 JSON 备份。',
-          'Media, transcripts and edit history are stored in this browser. Clearing site data removes drafts. Keep your originals and JSON backups.',
+          '剪辑保存在此浏览器。空间不足时需重新选择原片。清理网站数据或关闭临时会话会移除草稿，请保留原片和 JSON 备份。',
+          'Edits are stored here. Some drafts need the originals again. Clearing site data or closing a private session removes drafts. Keep your originals and JSON backups.',
         )}
       </p>
       {busy && (
@@ -115,6 +124,8 @@ export function DraftDialog({ currentId, close, load }: Props) {
         <div className="draft-list">
           {rows.map((row) => {
             const current = row.id === currentId
+            const missing = row.external?.map((i) => row.sources?.[i] ?? row) ?? []
+            const relink = missing.length > 0 && !current
             const Icon =
               /^video\//.test(row.type) || /\.(mp4|mov)$/i.test(row.name) ? FileVideo2 : FileAudio2
             return (
@@ -125,14 +136,44 @@ export function DraftDialog({ currentId, close, load }: Props) {
                     type="button"
                     className="draft-open"
                     disabled={!!busy}
-                    onClick={() => (current ? dismiss() : perform(row, false))}
+                    onClick={(e) => {
+                      if (current) dismiss()
+                      else if (relink) e.currentTarget.parentElement?.querySelector('input')?.click()
+                      else void perform(row, false)
+                    }}
                     title={row.name}
                   >
                     <strong>{row.title}</strong>
                     <small>
                       {fmt(row.duration)} · {date.format(row.updated)}
                     </small>
+                    {missing.length > 0 && (
+                      <span className="draft-relink">
+                        {current
+                          ? tr('仅保存剪辑，请保留原片', 'Edits only · Keep originals')
+                          : tr('点此选择原片以恢复剪辑', 'Choose originals to restore edits')}
+                        {missing.map((s, i) => (
+                          <span key={i}>
+                            {s.name} · {(s.bytes / 1048576).toFixed(1)} MiB
+                          </span>
+                        ))}
+                      </span>
+                    )}
                   </button>
+                  {relink && (
+                    <input
+                      type="file"
+                      hidden
+                      multiple={missing.length > 1}
+                      disabled={!!busy}
+                      aria-label={tr('选择原片', 'Choose originals') + ' ' + row.title}
+                      onChange={(e) => {
+                        const files = Array.from(e.currentTarget.files ?? [])
+                        e.currentTarget.value = ''
+                        if (files.length) void perform(row, false, files)
+                      }}
+                    />
+                  )}
                   {current ? (
                     <span className="draft-current">
                       <Check size={14} />
