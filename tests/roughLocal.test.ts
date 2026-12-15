@@ -270,3 +270,28 @@ test('a complete quoted turn survives cleanup, apostrophes and unrelated speaker
   const quote = timed(['Read', '“', 'We are here.', 'We are here.', '”', 'again.'])
   assert.deepEqual(roughItems(quote, [{ start: 2, end: 2, reason: 'model' }]), [])
 })
+
+test('Quick edits cannot remove either repeated filler or a hesitation inside a reviewed restart', () => {
+  checkFillers(timed(['然后', '然后', '我们继续。']), [], fillerWords)
+  checkFillers(
+    timed(['昨天，', '呃', '等一下，', '我重新说一遍。', '其实是今天。', '嗯，', '好的。']),
+    ['嗯，'],
+    fillerWords,
+  )
+})
+
+test('shortening a neighboring pause cannot erase the context needed to protect a correction', () => {
+  for (const index of [1, 2, 3, 4]) {
+    const tokens = timed(['早上八点，', '呃', '等一下，', '我重新说一遍。', '晚点再来。'], {
+      [index]: 0.55,
+    })
+    const rows = roughItems(tokens, [], { threshold: 0.4, keep: 0.2 })
+    assert.deepEqual(
+      rows.map((r) => [r.kind, r.reviewFirst]),
+      [['repeat', true]],
+      String(index),
+    )
+    const h = initial(tokens)
+    assert.equal(edit(h, roughAction(rows, 0.2, { threshold: 0.4 })), h)
+  }
+})

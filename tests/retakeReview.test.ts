@@ -529,3 +529,39 @@ test('switching the proposed copy requires fresh consent and never deletes a joi
   assert.ok(long.reviewFirst)
   assert.equal(otherTake(long), undefined)
 })
+
+test('ordinary repeated sentences and wide model cuts cannot swallow a separate reviewed restart', () => {
+  for (const [parts, start, end] of [
+    [['早上八点，', '呃', '等一下，', '我重新说一遍。', '我重新说一遍。', '晚点再来。'], 1, 3],
+    [['我', '我', '今天出发。', '我', '今天出发。', '晚点见。'], 1, 1],
+  ] as [string[], number, number][]) {
+    for (const proposals of [[], [{ start: 0, end: 4, reason: 'broad' }]]) {
+      const t = timed(parts)
+      const rows = roughItems(t, proposals)
+      assert.deepEqual(
+        rows.map((r) => [r.start, r.end, r.reviewFirst]),
+        [[start, end, true]],
+      )
+      const before = initial(t)
+      assert.equal(edit(before, roughAction(rows)), before)
+      assert.equal(selectRows(new Set(), rows, true).size, 0)
+    }
+  }
+})
+
+test('a model proposal must not erase the take that a local repeat would keep', () => {
+  for (const parts of [
+    ['我们今天回家。', '我们今天回家。', '晚点见。'],
+    ['我们明天去北京，', '等等，我重说一遍。', '我们明天去广州。', '晚点见。'],
+    ['We found it.', 'We found it.', 'Keep going.'],
+  ]) {
+    const tokens = timed(parts)
+    const at = parts.length - 2
+    const rows = roughItems(tokens, [{ start: at, end: at, reason: 'second copy' }])
+    assert.equal(rows.length, 1, parts.join('|'))
+    assert.deepEqual([rows[0].start, rows[0].end], [0, at - 1])
+    const after = edit(initial(tokens), roughAction(rows, 0.3, { confirmedRepeats: [rows[0].id] }))
+    assert.equal(after.tokens[at].deleted, false)
+    assert.equal(after.tokens[0].deleted, true)
+  }
+})

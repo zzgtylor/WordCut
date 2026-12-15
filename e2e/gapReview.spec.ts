@@ -198,13 +198,11 @@ test('switching between identical Mandarin takes resets the checkbox, edits the 
   const files = dialog.locator('input[type=file]')
   await files.first().setInputFiles({ name: 'speech.wav', mimeType: 'audio/wav', buffer: silence(30) })
   await button(page, 'Project / JSON').click()
-  await files
-    .last()
-    .setInputFiles({
-      name: 'spoken.json',
-      mimeType: 'application/json',
-      buffer: await readFile('src/eval.json'),
-    })
+  await files.last().setInputFiles({
+    name: 'spoken.json',
+    mimeType: 'application/json',
+    buffer: await readFile('src/eval.json'),
+  })
   await button(page, 'Open project').click()
   await expect(dialog).toHaveCount(0)
   await button(page, 'AI Rough Cut').click()
@@ -236,4 +234,71 @@ test('switching between identical Mandarin takes resets the checkbox, edits the 
   await page.setViewportSize({ width: 1366, height: 768 })
   await button(page, 'Undo').click()
   await expect(page.locator('.words .token.deleted')).toHaveCount(0)
+})
+
+test('Quick edits leaves a restart, its internal pause and both takes intact when removing a separate filler', async ({
+  page,
+}) => {
+  const words = [
+    '昨天，',
+    '呃',
+    '等一下，',
+    '我重新说一遍。',
+    '其实是今天。',
+    '然后',
+    '然后',
+    '我们继续。',
+    '嗯，',
+    '好的。',
+  ].map((text, i) => {
+    const start = i / 4 + (i >= 3 ? 0.5 : 0)
+    return { text, speaker: 'A', start, end: start + 0.25 }
+  })
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const dialog = page.getByRole('dialog')
+  const files = dialog.locator('input[type=file]')
+  await files.first().setInputFiles({ name: 'speech.wav', mimeType: 'audio/wav', buffer: silence(3) })
+  await button(page, 'Project / JSON').click()
+  await files.last().setInputFiles({
+    name: 'words.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(words)),
+  })
+  await button(page, 'Open project').click()
+  await expect(dialog).toHaveCount(0)
+  await page.locator('#threshold').press('Home')
+  await expect(page.locator('#threshold')).toHaveValue('0.4')
+  await expect(button(page, 'No matching gaps')).toBeDisabled()
+  await expect(page.locator('.filler-card button').filter({ hasText: /然后|呃/ })).toHaveCount(0)
+  await button(page, 'Remove 1 filler').click()
+  await expect(page.locator('.words .token.deleted')).toHaveText(['嗯，'])
+  await button(page, 'Undo').click()
+  await expect(page.locator('.words .token.deleted')).toHaveCount(0)
+})
+
+test('Quick edits always leaves at least one spoken word', async ({ page }) => {
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const dialog = page.getByRole('dialog')
+  const files = dialog.locator('input[type=file]')
+  await files.first().setInputFiles({ name: 'speech.wav', mimeType: 'audio/wav', buffer: silence(1) })
+  await button(page, 'Project / JSON').click()
+  const words = [
+    { text: '呃', start: 0, end: 0.5 },
+    { text: '呃', start: 0.5, end: 1 },
+  ]
+  await files
+    .last()
+    .setInputFiles({
+      name: 'words.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(words)),
+    })
+  await button(page, 'Open project').click()
+  await expect(dialog).toHaveCount(0)
+  await button(page, 'Remove 1 filler').click()
+  await expect(page.locator('.words .token.deleted')).toHaveCount(1)
+  await expect(page.locator('.words .token:not(.deleted)')).toHaveText(['呃'])
+  await expect(page.locator('.filler-card .batch')).toBeDisabled()
 })

@@ -104,8 +104,8 @@ function units(text: string) {
   )
 }
 
-function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array): Suggestion[] {
-  const found: Suggestion[] = []
+function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array) {
+  const found: (Suggestion & { retained: [number, number] })[] = []
   const keys: string[] = []
   const owners: number[] = []
 
@@ -167,6 +167,7 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array): Suggesti
         found.push({
           start,
           end,
+          retained: [owners[next], owners[next + n - 1]],
           ...(reviewFirst ? { reviewFirst: true } : {}),
           reason: reviewFirst
             ? tr(
@@ -235,7 +236,7 @@ export function selectedFiller(
   tokens: readonly Token[],
   i: number,
   enabled: Set<string>,
-  quoted?: Uint8Array,
+  guards?: CleanupGuards,
 ) {
   const t = tokens[i]
   const key = fillerKey(t)
@@ -246,10 +247,11 @@ export function selectedFiller(
     t.protected ||
     t.kind !== 'word' ||
     t.end - t.start > 2.5 ||
-    (quoted ?? quotationMask(tokens))[i] ||
     t.text.toLowerCase().replace(/^\p{P}+|\p{P}+$/gu, '') !== key
   )
     return false
+  const { quoted, reserved } = guards ?? quickEditGuards(tokens)
+  if (quoted[i] || reserved[i]) return false
   const prev = nearbyWord(tokens, i, -1)
   const next = nearbyWord(tokens, i, 1)
   // Keep one-word replies, emphatic answers and questions, including ASR
@@ -296,6 +298,74 @@ export function selectedFiller(
   return true
 }
 
+type CleanupGuards = { quoted: Uint8Array; reserved: Uint8Array }
+
+// Protect both sides of a possible restart before wider local or model
+// suggestions compete for display. Quick edits uses the same protection.
+function classifyRetakes(tokens: readonly Token[], quoted: Uint8Array) {
+  const review = reviewRetakes(tokens, quoted)
+  const reserved = new Uint8Array(tokens.length)
+  const paired = new Uint8Array(tokens.length)
+  const alternatives = new Map<number, [number, number]>()
+  const text = (a: number, b: number) =>
+    tokens
+      .slice(a, b + 1)
+      .map((t) => t.text)
+      .join('')
+  for (const r of review) {
+    reserved.fill(1, r.start, r.end + 1)
+    if (!r.preserve) continue
+    const [from, to] = r.preserve
+    reserved.fill(1, from, to + 1)
+    paired.fill(1, Math.min(from, r.start), Math.max(to, r.end) + 1)
+    const words = text(r.start, r.end)
+    if (words === text(from, to) && tokens[to].end - tokens[from].start <= 0.46 * words.length)
+      alternatives.set(r.start, r.preserve)
+  }
+  const repeats = repeatedPhrases(tokens, quoted).filter(
+    (r) => !(r.reviewFirst ? paired : reserved).subarray(r.start, r.end + 1).some(Boolean),
+  )
+  for (const r of repeats) {
+    if (r.reviewFirst) reserved.fill(1, r.start, r.end + 1)
+    // An independent suggestion must not remove the copy that would remain.
+    reserved.fill(1, r.retained[0], r.retained[1] + 1)
+  }
+  for (const r of review) {
+    // Changing a short pause next to a correction destroys the context
+    // needed to recognize it on the next scan. Leave its manual trim intact.
+    for (const i of [r.start - 1, r.end + 1]) {
+      const gap = tokens[i]
+      if (
+        gap?.kind === 'pause' &&
+        gap.speaker === tokens[r.start].speaker &&
+        gap.end - gap.start <= 0.75 &&
+        gap.keep === undefined &&
+        !needsGapReview(gap)
+      )
+        reserved[i] = 1
+    }
+  }
+  return { review, repeats, reserved, alternatives }
+}
+
+export function quickEditGuards(tokens: readonly Token[]): CleanupGuards {
+  const quoted = quotationMask(tokens)
+  // Large, densely timed transcripts often have no cleanup candidates.
+  // Do not build an entire rough cut on every keystroke in that case.
+  const needed = tokens.some(
+    (t) =>
+      !t.deleted &&
+      !t.mediaOnly &&
+      (t.kind === 'pause'
+        ? t.end - t.start <= 2
+        : t.text.length <= 16 && fillerWords.includes(fillerKey(t))),
+  )
+  return {
+    quoted,
+    reserved: needed ? classifyRetakes(tokens, quoted).reserved : new Uint8Array(tokens.length),
+  }
+}
+
 export function roughItems(
   tokens: readonly Token[],
   suggestions: readonly Suggestion[] = [],
@@ -322,44 +392,9 @@ export function roughItems(
     return items[items.length - 1]
   }
 
-  // A broad discarded take accounts for any filler or shorter cue inside it.
-  // Review, selection counts, preview and apply all use these disjoint ranges.
-  const repeats = repeatedPhrases(tokens, quoted)
-  // Show a single suggestion for each take. A wider model proposal must
-  // not turn any review-only range into a preselected deletion.
-  const covered = new Uint8Array(tokens.length)
-  for (const r of repeats) covered.fill(1, r.start, r.end + 1)
-  const review = reviewRetakes(tokens, quoted).filter((r) => {
-    const [from, to] = r.preserve ?? [r.start, r.end]
-    return !covered.subarray(Math.min(from, r.start), Math.max(to, r.end) + 1).some(Boolean)
-  })
-  const uncertain = new Uint8Array(tokens.length)
-  const alternatives = new Map<number, [number, number]>()
-  for (const r of repeats) if (r.reviewFirst) uncertain.fill(1, r.start, r.end + 1)
-  for (const r of review) {
-    uncertain.fill(1, r.start, r.end + 1)
-    // A filler rule or a second model proposal must not cut the retained copy.
-    if (r.preserve) {
-      const [from, to] = r.preserve
-      uncertain.fill(1, from, to + 1)
-      // Never offer a swap if a word includes part of the next clause.
-      const text = tokens
-        .slice(r.start, r.end + 1)
-        .map((t) => t.text)
-        .join('')
-      if (
-        text ===
-          tokens
-            .slice(from, to + 1)
-            .map((t) => t.text)
-            .join('') &&
-        tokens[to].end - tokens[from].start <= 0.46 * text.length
-      )
-        alternatives.set(r.start, r.preserve)
-    }
-  }
+  const { review, repeats, reserved, alternatives } = classifyRetakes(tokens, quoted)
   const candidates = [
-    ...suggestions.filter((s) => !s.local && !uncertain.subarray(s.start, s.end + 1).some(Boolean)),
+    ...suggestions.filter((s) => !s.local && !reserved.subarray(s.start, s.end + 1).some(Boolean)),
     ...repeats,
     ...review,
   ]
@@ -395,7 +430,7 @@ export function roughItems(
     if (
       !words.length ||
       words.length >= remaining ||
-      (!uncertain[start] && words.every((t) => fillerWords.includes(fillerKey(t))))
+      (!(reviewFirst && reserved[start]) && words.every((t) => fillerWords.includes(fillerKey(t))))
     )
       continue
     const row = add('repeat', start, end, reason, reviewFirst)
@@ -412,7 +447,7 @@ export function roughItems(
 
   const enabled = new Set(fillers)
   tokens.forEach((t, i) => {
-    if (claimed[i] || uncertain[i] || t.protected || t.deleted) return
+    if (claimed[i] || reserved[i] || t.protected || t.deleted) return
     if (t.kind === 'pause') {
       const status = gapStatus(t, threshold, keep)
       if (status !== 'skip') {
@@ -427,7 +462,7 @@ export function roughItems(
           reviewFirst,
         )
       }
-    } else if (remaining > 1 && selectedFiller(tokens, i, enabled, quoted)) {
+    } else if (remaining > 1 && selectedFiller(tokens, i, enabled, { quoted, reserved })) {
       add('filler', i, i, tr('匹配已勾选的语气词。', 'Matches a selected filler word.'))
       remaining--
     }

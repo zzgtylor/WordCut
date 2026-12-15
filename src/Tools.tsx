@@ -18,7 +18,7 @@ import {
 import { defaultFillers, fillerWords, fillerKey, gapStatus, type Token, type Plan, fmt } from './edl'
 import { tr } from './i18n'
 import { editSummary } from './editSummary'
-import { selectedFiller, quotationMask } from './rough'
+import { selectedFiller, quickEditGuards } from './rough'
 import type { RoughOptions } from './RoughDialog'
 import { slider } from './Timeline'
 import type { Suggestion } from './ai'
@@ -62,6 +62,7 @@ export function Tools({
   const [threshold, setThreshold] = useState(0.8)
   const [keep, setKeep] = useState(0.3)
   const [enabled, setEnabled] = useState<string[]>([...defaultFillers])
+  const guards = useMemo(() => quickEditGuards(tokens), [tokens])
   const gaps = useMemo(
     () => tokens.flatMap((t, i) => (t.kind === 'pause' && !t.protected && !t.deleted ? [i] : [])),
     [tokens],
@@ -71,32 +72,42 @@ export function Tools({
     const pauses: number[] = [],
       reviewGaps: number[] = []
     for (const i of gaps) {
+      if (guards.reserved[i]) continue
       const status = gapStatus(tokens[i], threshold, keep)
       if (status === 'ready') pauses.push(i)
       if (status === 'review') reviewGaps.push(i)
     }
     return { pauses, reviewGaps }
-  }, [gaps, tokens, threshold, keep])
+  }, [gaps, guards, tokens, threshold, keep])
   const uncertain = reviewGaps.some((i) => tokens[i].reviewBefore)
   const list = useMemo(() => {
     const map = new Map<string, number[]>()
     const allowed = new Set(fillerWords)
-    const quoted = quotationMask(tokens)
     tokens.forEach((t, i) => {
       if (t.deleted || t.kind !== 'word') return
       const key = fillerKey(t)
-      if (!selectedFiller(tokens, i, allowed, quoted)) return
+      if (!selectedFiller(tokens, i, allowed, guards)) return
       if (!map.has(key)) map.set(key, [])
       map.get(key)!.push(i)
     })
     return [...map.entries()].sort(
       ([a], [b]) => Number(defaultFillers.includes(b)) - Number(defaultFillers.includes(a)),
     )
-  }, [tokens])
-  const words = useMemo(
-    () => list.filter(([k]) => enabled.includes(k)).flatMap(([, ids]) => ids),
-    [list, enabled],
-  )
+  }, [tokens, guards])
+  const words = useMemo(() => {
+    const ids = list.filter(([k]) => enabled.includes(k)).flatMap(([, entries]) => entries)
+    if (!ids.length) return ids
+    // Match Rough Cut's last-word safeguard even in an all-filler transcript.
+    const cuts = new Set(ids)
+    let last = -1
+    for (const [i, t] of tokens.entries()) {
+      if (t.kind !== 'word' || t.deleted || t.mediaOnly || t.protected || !/[\p{L}\p{N}]/u.test(t.text))
+        continue
+      if (!cuts.has(i)) return ids
+      last = i
+    }
+    return ids.filter((i) => i !== last)
+  }, [list, enabled, tokens])
   const mark = (indices: number[]) => ({
     onMouseEnter: () => preview(new Set(indices)),
     onMouseLeave: () => preview(null),
