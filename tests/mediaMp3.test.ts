@@ -4,6 +4,7 @@ import {
   AudioSample,
   AudioSampleSink,
   CustomAudioDecoder,
+  EncodedPacketSink,
   InputAudioTrack,
   registerDecoder,
   type EncodedPacket,
@@ -191,5 +192,196 @@ test('an overview subscriber arriving during decoder shutdown still sees the tai
     detach?.()
   } finally {
     s.dispose?.()
+  }
+})
+
+// Stub only Web Audio. Use the actual MP3 frame index and make every
+// packet and channel distinguishable at the decoder boundaries.
+function webAudio(
+  t: import('node:test').TestContext,
+  mode: 'ok' | 'short' | 'error' | 'mono' | 'trailing-silence',
+) {
+  const spans: number[] = []
+  const values = {
+    navigator: { vendor: 'Apple Computer, Inc.' },
+    OfflineAudioContext: class {
+      async decodeAudioData(data: ArrayBuffer) {
+        const frames: number[] = []
+        const bytes = new Uint8Array(data)
+        for (let i = 0; i < bytes.length;) {
+          assert.equal(bytes[i], 0xff)
+          frames.push(bytes[i + 12])
+          i += frame(bytes[i + 2] === 0x50).length
+        }
+        spans.push(frames.length)
+        if (mode === 'error') throw new Error('unsupported MP3 window')
+        const length = frames.length * 1152 - Number(mode === 'short')
+        return {
+          sampleRate: 44100,
+          length,
+          numberOfChannels: mode === 'mono' ? 1 : 2,
+          getChannelData(channel: number) {
+            const out = new Float32Array(length)
+            for (const [i, n] of frames.entries())
+              out.fill(((channel ? -1 : 1) * n) / 256, i * 1152, (i + 1) * 1152)
+            if (mode === 'trailing-silence') out.fill(0, length - 529)
+            return out
+          },
+        }
+      }
+    },
+  }
+  for (const [key, value] of Object.entries(values)) {
+    const old = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { configurable: true, value })
+    t.after(() => {
+      if (old) Object.defineProperty(globalThis, key, old)
+      else Reflect.deleteProperty(globalThis, key)
+    })
+  }
+  return spans
+}
+
+test('WebKit MP3 windows align variable-rate packets at either side of a page and keep stereo', async (t) => {
+  const spans = webAudio(t, 'ok')
+  const count = 12000
+  const frames = Array.from({ length: count }, (_, i) => {
+    const b = frame(i % 5 !== 0)
+    b[12] = 1 + (i % 250)
+    return b
+  })
+  const tag = frame(false)
+  tag.write('Xing', 36)
+  tag.writeUInt32BE(1, 40)
+  tag.writeUInt32BE(count, 44)
+  tag.write('LAME', 48)
+  tag[48 + 21] = 36 // 576 encoder samples + 529 decoder samples
+  const s = (await makeTrack(new File([Buffer.concat([tag, ...frames])], 'irregular.bin'))).buffer
+  assert.equal(s.length, count * 1152 - 1105)
+  try {
+    const page = 8 * s.sampleRate
+    for (const stop of [s.length, 9 * page + 2, page + 1, 3]) {
+      const data = await s.read(stop - 3, stop)
+      for (let i = 0; i < 3; i++) {
+        const expected = (1 + (Math.floor((stop - 3 + i + 1105) / 1152) % 250)) / 256
+        assert.equal(data[0][i], expected)
+        assert.equal(data[1][i], -expected)
+      }
+    }
+    const ready = new Promise<void>((resolve) => {
+      s.onPeaks!(() => {
+        if (s.peaks[Math.floor((s.peaks.length * 300) / s.duration)] > 0) resolve()
+      })
+    })
+    await ready
+    assert.ok(spans.length > 12)
+    assert.ok(spans.every((n) => n > 0 && n * 1152 < 12 * s.sampleRate))
+  } finally {
+    s.dispose?.()
+  }
+})
+
+for (const mode of ['short', 'error', 'mono'] as const) {
+  test('WebKit switches back to packet decoding once for a ' + mode + ' MP3 window', async (t) => {
+    const spans = webAudio(t, mode)
+    const s = (await makeTrack(recording('vbr', 12000))).buffer
+    try {
+      const [last] = await s.read(s.length - 1, s.length)
+      assert.equal(last[0], 0.25)
+      assert.equal(spans.length, 1)
+    } finally {
+      s.dispose?.()
+    }
+  })
+}
+
+test('the original-quality stereo reader contributes complete pages to the editing overview', async (t) => {
+  t.mock.method(InputAudioTrack.prototype, 'computeDuration', async () => 3600)
+  const s = (await makeTrack(recording('vbr', 1500))).buffer
+  const original = s.original!.open()
+  try {
+    assert.equal(s.numberOfChannels, 1)
+    assert.equal(original.numberOfChannels, 2)
+    await original.read(8 * 44100, 8 * 44100 + 1)
+    const calls = t.mock.method(AudioSampleSink.prototype, 'samples')
+    s.onPeaks!(() => {})()
+    assert.equal(calls.mock.calls[0].arguments[0], 16)
+  } finally {
+    original.dispose?.()
+    s.dispose?.()
+  }
+})
+
+for (const name of ['AbortError', 'NotReadableError'] as const) {
+  test('a WebKit packet ' + name + ' propagates without retrying the same read', async (t) => {
+    const spans = webAudio(t, 'ok')
+    const s = (await makeTrack(recording('vbr', 12000))).buffer
+    try {
+      const fallback = t.mock.method(AudioSampleSink.prototype, 'samples')
+      const fail = t.mock.method(EncodedPacketSink.prototype, 'getNextPacket', async () => {
+        throw new DOMException('interrupted source', name)
+      })
+      await assert.rejects(s.read(s.length - 1, s.length), { name })
+      assert.equal(fail.mock.callCount(), 1)
+      assert.equal(fallback.mock.callCount(), 0)
+      fail.mock.restore()
+      await s.read(s.length - 1, s.length)
+      assert.equal(spans.length, 2)
+    } finally {
+      s.dispose?.()
+    }
+  })
+}
+
+for (const fault of ['hole', 'tail', 'empty']) {
+  test('a missing MP3 ' + fault + ' cannot be marked as a valid silent page', async (t) => {
+    const s = (await makeTrack(recording('vbr', 1500))).buffer
+    try {
+      const original = AudioSampleSink.prototype.samples
+      const broken = t.mock.method(
+        AudioSampleSink.prototype,
+        'samples',
+        async function* (this: AudioSampleSink, start: number, end: number) {
+          if (fault === 'empty') return
+          for await (const sample of original.call(this, start, end)) {
+            if (
+              (fault === 'hole' && sample.timestamp > 33 && sample.timestamp < 33.1) ||
+              (fault === 'tail' && sample.timestamp + sample.duration >= s.duration - 0.001)
+            )
+              sample.close()
+            else yield sample
+          }
+        },
+      )
+      await assert.rejects(s.read(s.length - 1, s.length), /incomplete|不完整/)
+      broken.mock.restore()
+      const [last] = await s.read(s.length - 1, s.length)
+      assert.equal(last[0], 0.25)
+    } finally {
+      s.dispose?.()
+    }
+  })
+}
+
+test('WebKit trailing decoder padding never becomes silence at an internal eight-second cut', async (t) => {
+  webAudio(t, 'trailing-silence')
+  const bytes = frame(true)
+  bytes[12] = 64
+  const pcm = (await makeTrack(new File([Buffer.concat(Array(12000).fill(bytes))], 'tone.mp3'))).buffer
+  try {
+    for (const seconds of [8, 16, 24, 32, 40, 48, 56, 64]) {
+      const at = seconds * pcm.sampleRate
+      const channels = await pcm.read(at - 600, at + 600)
+      assert.ok(
+        channels[0].every((value) => value === 0.25),
+        'left at ' + seconds,
+      )
+      assert.ok(
+        channels[1].every((value) => value === -0.25),
+        'right at ' + seconds,
+      )
+    }
+  } finally {
+    pcm.dispose?.()
   }
 })

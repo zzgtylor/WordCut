@@ -1,6 +1,7 @@
 import { aacPresentationEnd } from './movieTiming'
 import { PAD, converter } from './resample'
-import type { Input, InputAudioTrack, InputVideoTrack, AudioSampleSink } from 'mediabunny'
+import type { Input, InputAudioTrack, InputVideoTrack } from 'mediabunny'
+import { mp3Windows, type SampleReader } from './mp3Windows'
 import { tr } from './i18n'
 import { fingerprint, type Track } from './project'
 import { readOptions, type AudioSource } from './source'
@@ -41,6 +42,8 @@ const errorDecode = () =>
       'This audio track cannot be decoded in chunks. Use a recent Chrome browser or convert the audio to WAV, MP3 or AAC.',
     ),
   )
+const incompleteAudio = () =>
+  new MediaError(tr('读取到不完整的音频，已停止处理。', 'Audio data was incomplete. Processing stopped.'))
 const errorLength = () => new MediaError(tr('媒体时长无效。', 'Invalid media duration.'))
 
 function peaksFor(duration: number) {
@@ -123,14 +126,14 @@ async function decodeSmall(
  *  MOV/WAV PCM natively. Its iterator handles codec seek pre-roll separately. */
 function pagedSource(
   input: Input,
-  sink: AudioSampleSink,
+  sink: SampleReader,
   origin: number,
   duration: number,
   rate: number,
   channels: number,
   long: boolean,
   audioSeconds: number,
-  overview: { peaks: Float32Array; decoded: Set<number> },
+  overview: { peaks: Float32Array; decoded: Set<number>; continuousMp3: boolean },
   ownsInput = true,
 ): AudioSource {
   const sampleRate = long ? 24000 : outputRate(rate)
@@ -163,16 +166,20 @@ function pagedSource(
       // One extra packet of margin avoids missing the sample that straddles a page edge.
       const from = origin + srcStart / rate
       const to = origin + srcEnd / rate
+      // Standalone MP3 timestamps are continuous. Unlike a movie soundtrack,
+      // there is no intentional silence between packets or at the end.
+      const requiredEnd = Math.min(srcEnd, Math.round(audioSeconds * rate))
+      let through = Math.max(0, srcStart)
       for await (const sample of sink.samples(from - 0.05, to + 0.001)) {
         try {
           if (closed) throw new DOMException('Closed', 'AbortError')
           if (sample.sampleRate !== rate || sample.numberOfChannels !== channels) throw errorDecode()
           const base = Math.round((sample.timestamp - origin) * rate) - srcStart
-          const last = Math.min(
-            sample.numberOfFrames,
-            data[0].length - base,
-            Math.round(audioSeconds * rate) - srcStart - base,
-          )
+          const last = Math.min(sample.numberOfFrames, requiredEnd - srcStart - base)
+          if (overview.continuousMp3 && through < requiredEnd) {
+            if (srcStart + base > through) throw incompleteAudio()
+            through = Math.max(through, srcStart + base + last)
+          }
           for (let f = Math.max(0, -base); f < last; f += temp.length) {
             const n = Math.min(temp.length, last - f)
             for (let c = 0; c < channels; c++) {
@@ -191,6 +198,7 @@ function pagedSource(
           sample.close()
         }
       }
+      if (overview.continuousMp3 && through < requiredEnd) throw incompleteAudio()
       const decoded = resample ? data.map((d) => resample(d, srcStart, start, end)) : data
       for (const channel of decoded) addPeaks(peaks, channel, start, length)
       covered.add(page)
@@ -446,11 +454,29 @@ async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progre
       }
     }
     if (!canDecode) throw errorDecode()
-    const sink = new m.AudioSampleSink(audioTrack)
-    const overview = { peaks: peaksFor(duration), decoded: new Set<number>() }
+    const windowed =
+      mp3 &&
+      duration >= 300 &&
+      typeof OfflineAudioContext !== 'undefined' &&
+      typeof navigator !== 'undefined' &&
+      /apple/i.test(navigator.vendor)
+    const reader = () => {
+      const sink = new m.AudioSampleSink(audioTrack)
+      return windowed
+        ? mp3Windows(
+            new m.EncodedPacketSink(audioTrack),
+            audioTrack,
+            sampleRate,
+            numberOfChannels,
+            audioEnd,
+            sink,
+          )
+        : sink
+    }
+    const overview = { peaks: peaksFor(duration), decoded: new Set<number>(), continuousMp3: mp3 }
     const buffer = pagedSource(
       input,
-      sink,
+      reader(),
       origin,
       duration,
       sampleRate,
@@ -472,7 +498,7 @@ async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progre
         open: () =>
           pagedSource(
             input,
-            new m.AudioSampleSink(audioTrack),
+            reader(),
             origin,
             buffer.duration,
             sampleRate,
