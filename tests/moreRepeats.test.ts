@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { tokenize, initial, edit, type Token } from '../src/edl'
-import { roughItems, selectRows, otherTake, roughAction } from '../src/rough'
+import { roughItems, selectRows, otherTake, roughAction, refreshSelection } from '../src/rough'
 
 function timed(parts: string[]) {
   return tokenize(
@@ -113,4 +113,132 @@ test('normal proposals, filler edits and protected copies take priority over the
     assert.ok(!hits.some((r) => 'supplemental' in r))
   }
   assert.deepEqual(extra(timed(['我', '我', '知道。'])), [])
+})
+
+test('model coverage of both takes cannot disable the separate review, even across partial ranges', () => {
+  for (const [parts, conflicts] of [
+    [
+      ['原来', '原来', '是你。'],
+      [
+        [[0, 1]],
+        [
+          [0, 0],
+          [1, 1],
+        ],
+      ],
+    ],
+    [
+      ['本来', '打算', '本来打算', '下周去。'],
+      [
+        [[1, 2]],
+        [
+          [0, 0],
+          [2, 2],
+        ],
+      ],
+    ],
+  ] as [string[], number[][][]][]) {
+    const tokens = timed([...parts, '另外，', '今天。'])
+    const before = roughItems(tokens)
+    for (const ranges of conflicts) {
+      const model = [...ranges, [parts.length, parts.length]].map(([start, end]) => ({
+        start,
+        end,
+        reason: 'model',
+      }))
+      for (const moreChinese of [false, true]) {
+        const rows = roughItems(tokens, model, { moreChinese })
+        const selected = refreshSelection(before, new Set(), rows)
+        assert.deepEqual([...selected], ['repeat-' + parts.length + '-' + parts.length])
+        assert.equal(rows.filter((r) => r.supplemental).length, moreChinese ? 1 : 0)
+        assert.deepEqual(
+          rows.filter((r) => !r.supplemental).map((r) => r.start),
+          [parts.length],
+        )
+      }
+    }
+  }
+})
+test('short repeats do not cut into negation, open quotes or object and subject boundaries', () => {
+  for (const parts of [
+    ['下次', '下次', '甭去了。'],
+    ['下次', '下次', '唔好去。'],
+    ['下次', '下次', '禁止进入。'],
+    ['他没', '有', '有', '效签证。'],
+    ['我', '有', '有', '效证件。'],
+    ['我', '有', '有', '关文件。'],
+    ['他喜欢', '我', '我', '也喜欢他。'],
+    ['我支持', '你', '你', '可以走。'],
+    ['他说：', '“', '下次', '下次', '回来。'],
+    ['他说：', '「', '下次', '下次', '回来。'],
+  ])
+    assert.deepEqual(extra(timed(parts)), [], parts.join('|'))
+})
+
+test('prefer a longer timed pair over a single overlapping character', () => {
+  for (const [prefix, second, third] of [
+    ['这', '里', '这里'],
+    ['在', '家', '在家'],
+    ['还', '能', '还能'],
+    ['有', '效', '有效'],
+  ]) {
+    const t = timed(['我', prefix, prefix, second, third, '试试看。'])
+    assert.deepEqual(
+      extra(t).map((r) => [r.start, r.end, r.alternate]),
+      [[2, 3, { start: 4, end: 4 }]],
+      third,
+    )
+  }
+  for (const parts of [
+    ['下次', '下次', '下次', '下次', '来吧。'],
+    ['请回答', '＂', '明晚', '明晚', '见。＂'],
+  ]) {
+    assert.deepEqual(extra(timed(parts)), [])
+  }
+})
+test('a single false-start comma can close a take but other punctuation cannot', () => {
+  const cases = ['本来', '我想去']
+  for (const text of cases) {
+    for (const comma of [',', '，']) {
+      const t = timed([text + comma, text, '准备出发。'])
+      assert.deepEqual(
+        extra(t).map((r) => [r.start, r.end, r.alternate]),
+        [[0, 0, { start: 1, end: 1 }]],
+      )
+    }
+    for (const end of ['。', '!', '？', '！', '；'])
+      assert.deepEqual(extra(timed([text + end, text, '出发。'])), [])
+  }
+})
+test('model approval of one take must not combine with fillers on the other take', () => {
+  const tokens = timed(['呃', '嗯', '呃嗯', '我们走。'])
+  const model = [{ start: 2, end: 2, reason: 'model' }]
+  for (const moreChinese of [false, true]) {
+    const rows = roughItems(tokens, model, { moreChinese })
+    const selected = selectRows(new Set(), rows, true)
+    const after = edit(initial(tokens), roughAction(rows.filter((r) => selected.has(r.id))))
+    assert.ok(!after.tokens[2].deleted || (!after.tokens[0].deleted && !after.tokens[1].deleted))
+  }
+})
+
+test('refreshing a model scan cannot upgrade a bulk choice into consent for either copy', () => {
+  const tokens = timed(['原来', '原来', '这里。'])
+  for (const i of [0, 1]) {
+    const prev = roughItems(tokens, [{ start: i, end: i, reason: 'model' }])
+    const row = extra(tokens)[0]
+    const next = [i === 0 ? row : otherTake(row)!]
+    assert.equal(refreshSelection(prev, selectRows(new Set(), prev, true), next).size, 0)
+    assert.equal(refreshSelection(next, new Set([next[0].id]), next).size, 1)
+  }
+})
+test('a long repeat following a prohibition or a quote is never preselected', () => {
+  for (const parts of [
+    ['请记录', '＂', '祝大家身体健康。', '祝大家身体健康。', '＂', '这句话。'],
+    ['请记录', '＇', '祝大家身体健康。', '祝大家身体健康。', '＇', '这句话。'],
+    ['例句是', '“', '祝大家身体健康。', '祝大家身体健康。', '接着看。'],
+    ['绝对不要', '忘记带钥匙。', '忘记带钥匙。', '就进不去了。'],
+  ]) {
+    const t = timed(parts)
+    assert.equal(selectRows(new Set(), roughItems(t), true).size, 0, parts.join('|'))
+  }
 })
