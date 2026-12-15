@@ -26,17 +26,25 @@ The mock deliberately proposes deleting a question echoed by the next speaker, e
 | Split and detector | Reference spans | With an adjacent copy | Suggestions | Exact | Other copy | Unmatched suggestions | Missed spans |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Validation, before short repeats | 588 | 359 | 52 | 3 | 46 | 3 | 585 |
-| Validation, v0.5.1 | 588 | 359 | 88 | 34 | 46 | 8 | 554 |
+| Validation, v0.5.1 default | 588 | 359 | 88 | 34 | 46 | 8 | 554 |
+| Validation, default plus extra review | 588 | 359 | 230 | 138 | 54 | 38 | 450 |
 | Test, before short repeats | 553 | 280 | 18 | 0 | 17 | 1 | 553 |
-| Test, v0.5.1 | 553 | 280 | 53 | 23 | 19 | 11 | 530 |
+| Test, v0.5.1 default | 553 | 280 | 53 | 23 | 19 | 11 | 530 |
+| Test, default plus extra review | 553 | 280 | 178 | 118 | 22 | 38 | 435 |
 
-The [baseline](https://github.com/zzgtylor/WordCut/commit/d3b7e5d81e396674cf56f4b5123ad7116d5513d5) is a development build immediately before the short repeat rule. We used training and validation data while developing the rule and fetched the test split after fixing the detector settings. All 23 exact test matches had an adjacent identical copy. **257 of those 280 spans still lacked an exact match.** All 53 suggestions required individual review. The table scores the initially suggested interval once per reference, even when Studio lets you choose either take. An adjacent identical string may sound different. We count it separately and leave the original span missed. Unmatched suggestions include partial overlaps.
+The [baseline](https://github.com/zzgtylor/WordCut/commit/d3b7e5d81e396674cf56f4b5123ad7116d5513d5) is a development build immediately before the short repeat rule. We used training and validation data for development and then fetched the test split to measure the default rule. Its low aggregate match count prompted an extra review option. We developed that pass with training and validation text and handwritten cases before rerunning the same test split. Both results use the same transcripts. An independent replication still needs new data.
+
+The 280 test spans next to an identical copy include all 23 exact default matches and all 118 exact matches with extra review. **162 adjacent repeats still lack an exact match.** Extra review adds 125 suggestions. Of those, 95 match exactly, three point to the other copy and 27 are unmatched. Each row counts all suggestions in that configuration. Each reference can match once. We score the initial interval even when you can choose another take. An adjacent copy may sound different, so we leave the original reference missed. Unmatched suggestions include partial overlaps.
+
+In **AI Rough Cut**, choose **Check more short repeats** when the editor finds additional Mandarin pairs. It looks for short, adjacent openings at separate word timestamps. Both takes need clear boundaries. All 178 suggestions on this split required individual approval. Only checked takes in this separate view are applied. Going back clears extra checks and restores your ordinary selection.
 
 To reproduce with your own local copy of the dataset, run the [scorer](../scripts/eval-spoken.mjs) from the WordCut checkout.
 
 ```sh
 node --import tsx scripts/eval-spoken.mjs < /path/to/CS2W/data/val.jsonl
 node --import tsx scripts/eval-spoken.mjs < /path/to/CS2W/data/test.jsonl
+node --import tsx scripts/eval-spoken.mjs --more-chinese < /path/to/CS2W/data/val.jsonl
+node --import tsx scripts/eval-spoken.mjs --more-chinese < /path/to/CS2W/data/test.jsonl
 ```
 
 Only the transcript enters detection. Each Unicode code point gets 0.25 seconds and the same speaker. Rows with whitespace or unequal character and label counts are skipped. We used 724 of 724 validation rows and 723 of 724 test rows. The script prints aggregate counts and does not copy the dataset. These results cannot measure speech recognition, the quality of a join, or the rate of accidental cuts in actual recordings.
@@ -53,4 +61,6 @@ Only the transcript enters detection. Each Unicode code point gets 0.25 seconds 
 
 上表还对照了 [CS2W 公开语料](https://github.com/guozishan/CS2W/tree/be6e0519b433cfa9d8388b23308f1380716254fd)。开发阶段使用训练集和验证集，确定规则后再取独立测试集。输入只有文字，按单一说话人、每个字符 0.25 秒模拟时间。连续的 `2` 标注算一处，包含重复和自我修正，不能直接当成应删除的音频。含空白或字数和标注长度不一致的记录会跳过。验证集用到 724 条，测试集用到 723 条，跳过 1 条。
 
-测试集共 553 处标注，其中 280 处紧邻相同文字。新增短重复规则后，默认建议精确命中从 0 处增加到 23 处。相邻重复中仍有 257 处没有精确命中。另有 19 条建议指向另一遍，11 条未匹配，均不计为精确命中。53 条建议都需手动确认。若两遍文字相同且时间戳独立，可在粗剪中切换要剪的一遍，切换后请重新试听并勾选。此评估不衡量真实录音的转写准确率或剪口听感。
+测试集共 553 处标注，其中 280 处紧邻相同文字。默认模式精确命中 23 处。看到这个结果后，我们用训练集、验证集和手写样例开发了补查功能，再用同一测试集复测。加上补查后共精确命中 118 处，仍有 162 处相邻重复没能精确命中。另有 22 条建议指向另一遍，38 条未匹配，均不计为精确命中。两次结果来自同一批文字，尚需用新数据复验。
+
+在「AI Rough Cut · 一键智能粗剪」里，如果出现「补查短重复」，可以打开独立列表试听。两遍都要有明确的时间边界。切换要剪的一遍后请重新确认。此次测试的 178 条建议都需要单独勾选。补查仅应用当前列表里的选择，返回常规粗剪会清空补查勾选并保留原选择。此评估不衡量真实录音的转写准确率或剪口听感。
