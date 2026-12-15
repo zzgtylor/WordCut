@@ -38,9 +38,9 @@ The first pass runs locally. It looks for consecutive repeats and restart cues l
 | --- | --- |
 | [Human speech · 9.90 → 9.07 s](https://zzgtylor.github.io/WordCut/voice/) | Hear how deleting “after all” affects the next breath. [WAVs, word timings and project](./docs/listening.md) |
 | [Illustrated interview · 30.00 → 22.37 s](https://zzgtylor.github.io/WordCut/examples/) | Compare two MP4s with synthetic dialogue. FFmpeg rebuilt the picture from the manual WordCut timeline. [559 frames checked](./docs/case-study.md) |
-| [Long WAV benchmarks](./docs/benchmarks.md) | 1, 3 and 8 hours of generated PCM processed on disk in Node. Includes scripts and memory measurements. |
+| [Long audio and phone footage](./docs/benchmarks.md) | Desktop Safari and Chrome at 1, 3 and 8 hours. Two real portrait clips from an iPhone 12 Pro and a Pixel 6 Pro. Includes the Node memory measurements. |
 
-Run the [bilingual retake evaluation](./docs/evaluate-retakes.md) with `npm run eval:rough` to see exact matches, false positives and misses. The [roadmap](./ROADMAP.md) tracks remaining checks for live transcription, long browser sessions, desktop relinking, false positives and listening quality.
+Run the [bilingual retake evaluation](./docs/evaluate-retakes.md) with `npm run eval:rough` to see exact matches, false positives, misses and suggestions that require review. The [roadmap](./ROADMAP.md) tracks independent checks for transcription, storage, desktop relinking and listening quality. Share a [two-minute test result](https://github.com/zzgtylor/WordCut/discussions/21) without uploading a recording.
 
 ## Make your first cut
 
@@ -80,7 +80,7 @@ The default **On device** mode runs multilingual Whisper Base. Tiny is faster an
 
 ### Retakes and show notes
 
-On your own recording, **Find retakes locally** flags repeated phrases when no key is configured. Review the amber underlines before accepting or dismissing each suggestion. Optional Gemini checks and **Generate show notes** send retained words and their indices to [Gemini Flash-Lite](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite). WordCut times chapters against the edited audio. Copy or save the notes before changing the cut or reloading.
+On your own recording, **Find retakes locally** identifies repeated phrases and some restarts without a key. In Rough Cut, listen to uncertain corrections and stutters before selecting them individually. Group selection skips them. Review the amber underlines before accepting or dismissing each suggestion. Optional Gemini checks and **Generate show notes** send retained words and their indices to [Gemini Flash-Lite](https://aistudio.google.com/docs/models/gemini-3.5-flash-lite). WordCut times chapters against the edited audio. Copy or save the notes before changing the cut or reloading.
 
 ## Export and relink
 
@@ -98,7 +98,7 @@ On your own recording, **Find retakes locally** flags repeated phrases when no k
 
 Import a video with sound, make a cut and choose **Export → MP4**. The browser must decode your source and encode H.264 through WebCodecs. WordCut uses the browser’s AAC encoder when available and a local software encoder otherwise. Import checks decoding and H.264 support and estimates the uncut file size. Export checks the edited duration and proposes a compatible resolution up to 1080p without upscaling. Smaller options include 720p, 480p and 360p. Original resolution is available when supported. Sizes are estimates and depend on the footage.
 
-The export uses a constant frame rate up to 60 fps. Check the first and last cuts on variable-frame-rate phone footage. Export separate SRT or WebVTT files, or enable **Burn captions into MP4** for a version with permanent text. For large renders, open the editor in its own desktop Chrome tab so it can save directly to disk. In-memory downloads are limited to 400 MB. If your browser cannot encode the video, try a lower resolution or use XML.
+MP4 uses a constant frame rate up to 60 fps. Review the first and last cuts on variable-frame-rate phone footage. Studio checks the video sources used in the edit. If the browser cannot decode HEVC, keep the original and use [the CLI](./docs/developers.md) or XML. Browser MP4 is SDR. Use XML to relink HDR originals for grading. Export SRT or WebVTT alongside the video, or enable **Burn captions into MP4** for permanent text. Large videos need a top-level desktop tab with direct file saving.
 
 To try the same edit with known timings, import [before.mp4](./public/examples/before.mp4) and [words.json](./public/examples/words.json) together. [Follow the manual cut](./docs/case-study.md#repeat-the-edit), then export MP4. The published comparison clip was assembled separately with FFmpeg.
 
@@ -112,7 +112,9 @@ For XML, check the detected frame rate and enter the original file’s absolute 
 
 The Studio preview reads EDL v1–v5. Simple edits use v2, first-minute previews use v3 and recovered projects can use v4. Rearranged or joined projects use **v5**. Reopen v5 in this preview with the original files. Use the preview to retain fine trims and other new edit metadata. [Recover an older MP3 project](./docs/v0.4.1.md#recover-an-older-mp3-edit).
 
-The app has no application server. IndexedDB stores the original media, transcript, edits and up to 100 undo steps on this device. Refreshing restores the most recently saved draft. Clearing site data removes drafts. If saving fails, cancel the switch, retry saving or back up the current edits as JSON. A download does not mark a draft as saved. Keep the original separately. The system clipboard gets retained text only. The project has its own temporary media clipboard. Treat JSON as private because it includes deleted words.
+The app has no application server. IndexedDB normally stores media, transcripts, edits and up to 100 undo steps on this device. If you see **Edits saved**, the browser could only cache some or none of the media. Keep every original. After reload, choose the originals in **Drafts**. WordCut verifies their size and SHA-256. If saving times out, back up JSON before refreshing. Saving a JSON file leaves the draft status unchanged.
+
+Keep the originals and a private JSON backup before closing a temporary session, switching devices or clearing site data. JSON includes deleted words. The system clipboard gets retained text only. The project has its own temporary media clipboard.
 
 Interrupted local jobs can leave partial transcripts and timing information in IndexedDB. WordCut keeps up to eight jobs, clears completed ones and discards checkpoints older than seven days when it next opens a resumable job. Clearing site data deletes checkpoints along with drafts and model caches.
 
@@ -150,7 +152,7 @@ The resulting subtitles run for three seconds. Use [Docker](./docs/developers.md
 
 - [EDL](./src/edl.ts) preserves source timestamps. Gaps over 0.4 seconds become selectable tokens. A tail longer than 120 seconds after the last recognized word is locked and flagged. The guard checks timing, so it cannot detect every transcription error.
 - [Audio mixing](./src/mix.ts) protects up to 30 ms before retained speech when unlabelled audio is available. A splice borrows up to 15 ms per side for overlapping cosine and sine gains. Short cuts use shorter handles. The output clock stays aligned with [captions and timelines](./src/exports.ts).
-- [Media](./src/media.ts) uses incremental SHA-256, paged audio decoding and a progressive waveform. At one hour or longer, the editing mix uses 24 kHz mono. For compatible mono and stereo sources, WAV, MP3 and MP4 exports can read the original audio through a separate paged decoder. Check the output rate and channels in Export. Use XML to link to original tracks. Use a top-level tab with direct file saving for large renders. The app blocks in-memory audio exports over 400 MB.
+- [Media](./src/media.ts) uses incremental SHA-256, paged audio decoding and a progressive waveform. At one hour or longer, the editing mix uses 24 kHz mono. For compatible mono and stereo sources, WAV, MP3 and MP4 exports can read the original audio through a separate paged decoder. Check the output rate and channels in Export. Use XML to link to original tracks. In-memory downloads are limited to 400 MB. Large audio can stream to disk or temporary browser storage. When space is tight, download one section at a time under **WAV → Export range**.
 
 ```sh
 npm test
@@ -218,7 +220,7 @@ Can you test a short timeline in your video editor, or share a case where a fill
 
 [逐词 JSON 导入教程](./docs/import-word-json.md#中文) · [离线评估重录建议](./docs/evaluate-retakes.md#中文)
 
-打开英文示例，点击右上方的 **AI Rough Cut · 一键智能粗剪**。小屏幕请先打开「快捷剪辑」。首轮在本机查找重复表达、已勾选的语气词和长停顿，使用当前停顿阈值和保留时长。粗剪默认不勾选超过 5 秒或识别时间有冲突的停顿，建议先试听是否有音乐或漏识别的人声。可以切换剪前、剪后，检查每处修改，取消部分建议后再应用。整批修改只需一次撤销。已配置密钥时，可另选「用 Gemini 补查重录」，此时才会发送保留文字与编号，调用可能产生费用。
+打开英文示例，点击右上方的 **AI Rough Cut · 一键智能粗剪**。小屏幕请先打开「快捷剪辑」。首轮在本机查找重复表达、已勾选的语气词和长停顿，使用当前停顿阈值和保留时长。粗剪默认不勾选超过 5 秒或识别时间有冲突的停顿，建议先试听是否有音乐或漏识别的人声。遇到“等一下啊，我重讲一次”或短口吃，请逐条试听并勾选。全选会跳过需要确认的建议。可切换剪前、剪后，再应用修改。整批修改只需一次撤销。已配置密钥时，可另选「用 Gemini 补查重录」，此时才会发送保留文字与编号，调用可能产生费用。
 
 英文示例默认粗剪剩 22.7 秒，保留开头的 “Well,”。上方动图按手动方式多删了这个词，得到 22.4 秒。两者均可复现。
 
@@ -228,7 +230,7 @@ Can you test a short timeline in your video editor, or share a case where a fill
 
 [提问与交流](https://github.com/zzgtylor/WordCut/discussions) · [报告问题](https://github.com/zzgtylor/WordCut/issues/new/choose) · [私密安全报告](./SECURITY.md) · [贡献指南](./CONTRIBUTING.md#中文贡献说明)
 
-想帮忙验证剪口，可以参加[随机盲听](https://zzgtylor.github.io/WordCut/listening.html)。长录音验证覆盖 Chrome 中 1、3、8 小时的 WAV 和 MP3，详见[测试方法与限制](./docs/benchmarks.md)。[Final Cut Pro 实测](./docs/edit-safety.md#final-cut-pro-round-trip)使用合成的固定帧率竖屏视频，重连原片后 270 帧逐帧匹配。
+欢迎参加[随机盲听](https://zzgtylor.github.io/WordCut/listening.html)，或在[两分钟试剪讨论](https://github.com/zzgtylor/WordCut/discussions/21)中分享结果，无需上传录音。[桌面实测](./docs/benchmarks.md)覆盖 Safari 和 Chrome 中 1、3、8 小时的 WAV、MP3，以及 iPhone 12 Pro 和 Pixel 6 Pro 拍摄的竖屏原片。手机浏览器和更多机型仍需验证。[Final Cut Pro 实测](./docs/edit-safety.md#final-cut-pro-round-trip)使用合成固定帧率竖屏视频，重连后 270 帧逐帧匹配。
 
 [开发者指南](./docs/developers.md#中文快速上手) 提供 JS/TS、Python、命令行、MCP 和 Docker 示例。用同一份 [JSON 任务](./examples/two-takes.json) 可复现剪点、生成字幕、在本机渲染成片，并将工程带回网页继续剪辑。
 
@@ -245,10 +247,11 @@ Can you test a short timeline in your video editor, or share a case where a fill
 
 - 播客可导出含交叉淡化的 WAV、128 kbps MP3、净稿和带时间戳的章节。SRT、WebVTT 字幕均使用剪辑后的时间。
 - 直接导出的 MP4 采用最高 60 fps 的恒定帧率。需要在桌面软件里继续精剪时，可导出 FCPXML，Premiere 请另选 XML。请核对帧率，导入后按需重新链接原片。时间轴按恒定帧率、零起始时码处理，包含剪点。想保留相同的淡化效果，可将导出的 WAV 放在时间轴起点并静音原轨。变帧率、相机时码和不同剪辑软件版本都需要用短片复核。剪映专业版的时间轴直导尚未验证。
-- 草稿在当前浏览器的 IndexedDB 中保存原片、文稿与最多 100 步撤销记录。刷新会恢复最近保存的草稿。浏览器清理站点数据、空间不足或跨设备工作时，请保留原片和 `.wordcut.json`。JSON 含已删文字，不含媒体和密钥。常规项目用 v2，试剪用 v3，部分恢复过尾段的项目用 v4。重排和多素材工程使用 v5。请用本预览版打开 v5 和包含剪口微调的工程，保留每份原始素材。预览版兼容 v1 至 v4。
+- 草稿通常在当前浏览器中保存原片、文稿与最多 100 步撤销记录。看到「剪辑已保存」时，有原片尚未缓存，请保留所有原片，重开草稿时重新选择，编辑器会核对大小和 SHA-256。保存超时时结果尚未确认，请先备份 `.wordcut.json` 再刷新。关闭临时会话或跨设备前也要备份。JSON 含已删文字，不含媒体和密钥。常规项目用 v2，试剪用 v3，部分恢复过尾段的项目用 v4。重排和多素材工程使用 v5。请用本预览版打开 v5 和包含剪口微调的工程，保留每份原始素材。预览版兼容 v1 至 v4。
 - 复制文稿仅包含保留词。保存失败时可取消切换、重试或导出当前修改的 JSON 备份。旧项目若少了 MP3 尾段，请参考 [0.4.1 恢复步骤](./docs/v0.4.1.md#旧版-mp3-项目恢复)。
 - 超过 0.4 秒的停顿可单独选择。保留词前最多保护 30 毫秒，剪口两侧各借最多 15 毫秒做等功率交叉淡化。末词距结尾超过 120 秒时，尾段会弹窗提示并锁定，请定位试听后单独补转写。
-- 大文件分段解码并流式计算 SHA-256。达到一小时的素材用 24 kHz 单声道试听。导出 WAV、MP3 或 MP4 时，支持的单声道和双声道长素材可从原片重新读取音频，导出面板会显示实际采样率和声道数。XML 仍引用原片。内存下载上限为 400 MB，较大的音视频请在支持直接写入磁盘的桌面 Chrome 独立标签页中导出。具体媒体格式支持取决于浏览器与编解码器。
+- 大文件分段解码并流式计算 SHA-256。一小时以上的素材用 24 kHz 单声道试听，导出时可从兼容的单声道和双声道原片读取，面板会显示实际采样率和声道数。内存下载上限为 400 MB。大音频可直接写盘或暂存到浏览器，空间不足时可在「WAV → 导出范围」按顺序逐段下载。
+- 手机视频导出前会检查成片中用到的素材。浏览器不支持 HEVC 时可用[命令行](./docs/developers.md)或 XML。网页 MP4 输出为 SDR，HDR 调色请用 XML 重连原片。大型视频请用支持直接写盘的桌面浏览器独立标签页。
 - 新密钥默认保存在当前标签页的 sessionStorage。勾选「在这台设备上记住密钥」后使用 localStorage。旧版已保存的密钥会继续生效，可清除或取消勾选后重新保存。同源脚本可以读取相应存储。使用真实密钥和私人素材时，推荐在本机或可信的独立域名部署。同一 GitHub Pages 域名下的其他项目也能访问相同的浏览器存储。选择 Gemini 转写并确认后，音轨会发给 Google，视频画面留在本地。应用结束转写时会请求删除远端文件，中断或失败时可能留有副本。Gemini 重录分析和章节生成仅发送保留文字与编号。精彩片段默认本地推荐，主动选择云端复选才会发送候选文稿和编号。长文稿可能分批请求，按 Google 的实际条款、配额与计费规则执行。
 
 执行 `npm test` 运行单元测试，再用 `npm run build` 构建静态站点。构建后执行 `npm run test:browser`，会用本机 Chrome 稳定版访问 `localhost:4198`，使用内置素材测试，无需密钥。也可通过环境变量 `WORDCUT_CHROME` 指定 Chrome for Testing 可执行文件的绝对路径。发布时请保留构建产物中的 `models/` 和 `ort/` 目录。源码发布请使用上面的 Git 打包命令。

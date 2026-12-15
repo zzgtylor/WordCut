@@ -38,8 +38,8 @@ Use a failing example before fixing a bug. Run the checks relevant to the change
 | Change | How to verify |
 | --- | --- |
 | Documentation | Run `npm test` to catch missing local links and inconsistent package versions. Try the instructions in a clean directory. |
-| Editor or draft | Run `npm run build`, then `npm run test:browser`. Check undo, redo and reloading an edited draft. Use both languages. |
-| Media timing | Add a small fixture, compare decoded audio or video and run [the clock check](./docs/edit-safety.md). Note sample rate, fps and whether the source uses variable frame intervals. |
+| Editor or draft | Run `npm run build`, then `npm run test:browser`. Check undo, redo and reloading an edited draft. Use both languages. For long files try the [browser benchmark](./docs/benchmarks.md) with a fresh profile. |
+| Media timing | Add a small fixture, compare decoded audio or video and run [the clock check](./docs/edit-safety.md). Note sample rate, fps and whether the source uses variable frame intervals. For HEVC or HDR, see the optional [phone recordings](./docs/benchmarks.md#phone-recordings). |
 | Local retakes | Add a case to [the tests](./tests/roughLocal.test.ts) and run `npm run --silent eval:rough`. Explain missed edits and false positives separately. |
 | SDK, CLI, schemas or MCP | Run `npm run build:tools` and `npm run test:tools` with FFmpeg, ffprobe and Python 3.9+ on PATH. The packaging test also uses Bash and shasum. Keep the example plan, TypeScript declarations and CLI results consistent. |
 | Python | Follow [the local wheel instructions](./python/README.md), install the built package and run `python3 -m pytest -xvs python/tests`. |

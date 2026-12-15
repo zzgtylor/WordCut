@@ -33,6 +33,8 @@ console.log(restored.duration) // 4
 
 `plan(job)` validates and returns an inspectable snapshot. `exportEdit(job, format, options?)` returns a string. Formats include `txt`, `srt`, `vtt`, `fcpxml`, `xml` (FCP 7 exchange), `edl` (Studio backup) and `plan`. For XML, pass `{fps: 25, paths: ['/absolute/path/to/interview.mov']}` or omit paths and relink later. Supply the real audio channel count and sample rate for XML. Without audio metadata the defaults are stereo at 48 kHz.
 
+Inspect `plan(job).suggestions` before generating edits. Each suggestion uses inclusive, zero-based indices in the plan's token array. If `reviewFirst` is true, keep the item out of bulk actions and ask the editor to audition it. A retake can contain a date or negation missing from the next take. See the [bilingual evaluation](./evaluate-retakes.md) for examples.
+
 Advanced integrations can use the same low-level functions as Studio, including `tokenize`, `edit`, `buildPlan`, `editedAt`, `sourceAt`, `roughItems`, `splitPlan` and `parseCaptions`. The low-level `cues(tokens, plan)` helper uses integer milliseconds internally. High-level `plan(job).cues` uses seconds like the rest of the public plan.
 
 ### Cut a cue from SRT and export WebVTT

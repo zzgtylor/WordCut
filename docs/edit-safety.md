@@ -8,6 +8,10 @@ Quoted interjections, questions, speaker changes and repeated negative instructi
 
 字幕预览、烧录和 SRT / WebVTT 文件使用相同的字素边界规则。文件导出以每行约 42 个显示列为目标，计入说话人名字，优先保留完整的拉丁单词和组合表情，尽量避免标点出现在行首。播放器仍可按自己的屏幕宽度重新排版。换行不增加时间戳，真实的重叠发言可以保留同时显示的字幕。
 
+## Phone recordings
+
+See [desktop tests with real phone recordings](./benchmarks.md#phone-recordings) for the HEVC clips, exact cuts and measured offsets. Studio preflights video files that contribute frames to the edit. A later HDR clip can trigger the SDR warning. Removing every frame from an incompatible clip takes it out of this check. Retain original files if you plan to undo a cut or relink XML.
+
 ## Reproduce the picture and sound check
 
 Use Node 24, Chrome, FFmpeg and ffprobe on PATH. Run from the repository root. No API key or personal media is required.
@@ -68,7 +72,7 @@ JS
 
 The 9.009 s native export contained 270 pictures and 432,432 audio frames. Every decoded frame matched its expected source index. Flashes at 0.9009, 4.1041 and 7.8078 seconds matched the three audio onsets with a maximum measured difference of about 0.171 ms. The middle clip started at output frame 60 with zero frames of drift. These measurements concern the generated file, independent of display or Bluetooth latency.
 
-Final Cut Pro 实测只覆盖这段 29.97 fps 的合成竖屏视频。移动并重连原片后，三段剪点与回导 XML 完全一致，重新渲染的 270 帧逐帧匹配。真实手机变帧率、HDR 和其他剪辑软件仍需单独验证。
+Final Cut Pro 实测只覆盖这段 29.97 fps 的合成竖屏视频。移动并重连原片后，三段剪点与回导 XML 完全一致，重新渲染的 270 帧逐帧匹配。[实拍手机素材](./benchmarks.md#phone-recordings)已在 WordCut 网页和命令行验证。它们在 Final Cut Pro、Premiere 中的回链和 HDR 调色仍需单独验证。
 
 ## Other checks
 
