@@ -6,7 +6,7 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 
 ### Review, recover and export
 
-- Chinese correction cues and short repeated subjects now appear under **Listen first**. Select each one to apply it. [Both labeled Chinese spans](./docs/evaluate-retakes.md) now match in the synthetic example. The earlier date and the rest of the sentence stay intact.
+- Chinese correction cues and short repeated subjects now appear under **Listen first**. Select each one to apply it. If both copies have identical text at separate timestamps, you can switch which one to cut. This clears the old selection. [Both labeled Chinese spans](./docs/evaluate-retakes.md) now match in the synthetic example. The earlier date and the rest of the sentence stay intact.
 - If the original media exceeds the browser quota, WordCut tries to save the edits and undo history separately. **Edits saved** means you must keep the original media. Export JSON before ending a temporary session. The draft checks file size and SHA-256 when you reconnect it. A stalled save offers a backup and reports an unconfirmed result. Returning to an older tab now checks whether the draft changed or was removed. You can back up your edits before opening a newer version.
 - Large WAV and MP3 exports can use private browser storage on Safari. For WAV, you can download smaller sections even if writing to a chosen file fails. WordCut closes readers on navigation and checks that a file was read in full before accepting its fingerprint.
 - Long MP3s on WebKit decode in small windows. The reader checks the packet clock, compensates for decoder delay and rejects gaps. Waveform scans pause during export. Wait for the output to close before leaving the page.
@@ -17,7 +17,7 @@ Job v1 and EDL v1–v5 are unchanged. For a rollback, keep the originals and a J
 
 ### 中文
 
-中文重录提示和短口吃加入逐条试听，前一句没有重复的日期会保留。浏览器空间不足时优先保存剪辑，重新打开后可用原片恢复。回到旧标签页时会检查草稿是否已在别处更新或删除。临时会话结束前请先备份 JSON。Safari 分段解码长 MP3，校验时间位置，并可通过浏览器临时文件导出长音频。空间不足时可分段下载 WAV。手机 HDR 素材导出 MP4 时按 SDR 处理，调色请用 XML 重连原片。[使用反馈](https://zzgtylor.github.io/WordCut/feedback.html)只在本机生成，是否公开由你决定。
+中文重录提示和短口吃加入逐条试听，前一句没有重复的日期会保留。两遍文字相同且有独立时间戳时，可选择剪前一遍或后一遍。切换后需重新确认。浏览器空间不足时优先保存剪辑，重新打开后可用原片恢复。回到旧标签页时会检查草稿是否已在别处更新或删除。临时会话结束前请先备份 JSON。Safari 分段解码长 MP3，校验时间位置，并可通过浏览器临时文件导出长音频。空间不足时可分段下载 WAV。手机 HDR 素材导出 MP4 时按 SDR 处理，调色请用 XML 重连原片。[使用反馈](https://zzgtylor.github.io/WordCut/feedback.html)只在本机生成，是否公开由你决定。
 
 ## v0.5.0 · 2026-12-14
 

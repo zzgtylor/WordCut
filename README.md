@@ -30,7 +30,7 @@ Open the English sample and click **AI Rough Cut** at the top of Quick edits. Wo
 - **Review edits** lets you audition a join and deselect individual suggestions or a whole category. The estimate follows your selection.
 - **Apply all** commits the selected changes. One undo restores the previous edit. Closing the dialog leaves the project untouched.
 
-The first pass runs locally. It looks for consecutive repeats and restart cues like “let me start over,” then checks your selected fillers and pause settings. Both Quick edits and Rough Cut leave gaps over five seconds, gaps with conflicting transcription times and gaps flagged for audible activity unchecked because they might contain music or missed speech. Choose **Review** to listen and opt in to each one. Even Select all leaves these gaps alone. When a key is configured, **Check with Gemini** optionally sends the retained words and indices to Google for a second pass. It can incur charges. Review the results, especially deliberate repetition.
+The first pass runs locally. It looks for consecutive repeats and restart cues like “let me start over,” then checks your selected fillers and pause settings. Both Quick edits and Rough Cut leave gaps over five seconds, gaps with conflicting transcription times and gaps flagged for audible activity unchecked because they might contain music or missed speech. Choose **Review** to listen and opt in to each one. Even Select all leaves these gaps alone. Short Mandarin restarts require a separate check. When both takes use exactly the same words at independent timestamps, you can choose **Cut first** or **Cut second**. Changing the take clears the checkbox. When a key is configured, **Check with Gemini** optionally sends the retained words and indices to Google for a second pass. It can incur charges. Review the results, especially deliberate repetition.
 
 ## Check the results
 
@@ -220,7 +220,7 @@ Can you test a short timeline in your video editor, or share a case where a fill
 
 [逐词 JSON 导入教程](./docs/import-word-json.md#中文) · [离线评估重录建议](./docs/evaluate-retakes.md#中文)
 
-打开英文示例，点击右上方的 **AI Rough Cut · 一键智能粗剪**。小屏幕请先打开「快捷剪辑」。首轮在本机查找重复表达、已勾选的语气词和长停顿，使用当前停顿阈值和保留时长。粗剪默认不勾选超过 5 秒或识别时间有冲突的停顿，建议先试听是否有音乐或漏识别的人声。遇到“等一下啊，我重讲一次”或短口吃，请逐条试听并勾选。全选会跳过需要确认的建议。可切换剪前、剪后，再应用修改。整批修改只需一次撤销。已配置密钥时，可另选「用 Gemini 补查重录」，此时才会发送保留文字与编号，调用可能产生费用。
+打开英文示例，点击右上方的 **AI Rough Cut · 一键智能粗剪**。小屏幕请先打开「快捷剪辑」。首轮在本机查找重复表达、已勾选的语气词和长停顿，使用当前停顿阈值和保留时长。粗剪默认不勾选超过 5 秒或识别时间有冲突的停顿，建议先试听是否有音乐或漏识别的人声。遇到“等一下啊，我重讲一次”或短口吃，请逐条试听并勾选。全选会跳过需要确认的建议。两遍文字相同且各自有独立时间戳时，可选择「剪前一遍」或「剪后一遍」。切换后需重新勾选。可切换剪前、剪后，再应用修改。整批修改只需一次撤销。已配置密钥时，可另选「用 Gemini 补查重录」，此时才会发送保留文字与编号，调用可能产生费用。
 
 英文示例默认粗剪剩 22.7 秒，保留开头的 “Well,”。上方动图按手动方式多删了这个词，得到 22.4 秒。两者均可复现。
 

@@ -1,31 +1,96 @@
-# Long sessions in Chrome and Node.js
+# Long recordings and phone video
+
+These are individual runs on an Apple silicon Mac with macOS 27.3 and 16 GiB RAM. The inputs were local. Timing depends on hardware, free storage and other work on the machine. Keep original media and a JSON backup, especially in a private session.
 
 ## Chrome with a local, disk-backed profile
 
-Run `npm run build` followed by `node scripts/benchmark-browser.mjs 1:wav`. Use `3:mp3`, `8:wav` or omit arguments for the full matrix. This requires Node 24, local Chrome or `WORDCUT_CHROME`, FFmpeg with libmp3lame, ffprobe, a free loopback port 4297 and at least 7 GiB available for the longest test. The [script](../scripts/benchmark-browser.mjs) creates and removes a fresh browser profile and synthetic file for each case.
+Run `npm ci` and `npm run build` with Node 24. The [browser benchmark](../scripts/benchmark-browser.mjs) uses Chrome or `WORDCUT_CHROME`, FFmpeg with libmp3lame, ffprobe, loopback port 4297 and at least 7 GiB of free disk for the longest test. It creates and removes its own profile and synthetic inputs. Omit the case arguments to run all six.
 
-Each input consists of a 220 Hz tone ending with the last 30 s of the [bundled English demo](../public/demo-en.mp3). All inputs are mono at 24 kHz. WAV uses 16-bit PCM, MP3 uses 48 kb/s. We imported word timings, sought on the waveform to 10%, 50% and 99%, played each location, removed the final “cat”, waited for the draft, reloaded and undid the edit. We cancelled a WAV write after progress began, checked that zero bytes were committed, then exported again. The automated picker returned a real browser-private file handle. The operating system's save dialog was outside this check.
+```sh
+node scripts/benchmark-browser.mjs 1:wav 3:mp3
+node scripts/benchmark-browser.mjs --dense 8:wav
+node scripts/benchmark-browser.mjs --ephemeral --drafts-only 8:wav
+node scripts/benchmark-browser.mjs --ephemeral --dense 8:wav
+```
 
-One run per case on an Apple silicon Mac with macOS 27.3, 16 GiB of RAM, 57.8–61.2 GiB free disk at test start and a 10 GiB reported origin quota. Chrome 158.0.8127.108 ran headless with WebGPU disabled. Other work ran on the machine. Timings vary with other activity and hardware.
+Each mono 24 kHz input is a 220 Hz tone followed by the last 30 seconds of the [English demo](../public/demo-en.mp3). WAV uses 16-bit PCM and MP3 uses 48 kb/s. The standard transcript has one label over the tone, followed by word timings for the demo. `--dense` adds three synthetic labels per second with alternating speakers every ten seconds. Neither mode measures transcription quality.
 
-| Input | First waveform (s) | Seek + play at 10 / 50 / 99% (s) | Reload (s) | Renderer RSS / JS heap (MiB) | WAV retry (s) | Output (s) | Storage (MiB) |
-| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
-| 1 h WAV | 3.72 | 2.56 / 0.47 / 0.39 | 0.54 | 304 / 18 | 15.81 | 3600 | 330 |
-| 1 h MP3 | 6.29 | 2.40 / 4.45 / 3.31 | 4.28 | 363 / 41 | 38.21 | 3600.024 | 185 |
-| 3 h WAV | 18.96 | 8.87 / 0.75 / 1.33 | 3.40 | 287 / 19 | 54.05 | 10800 | 989 |
-| 3 h MP3 | 10.00 | 3.34 / 0.67 / 2.92 | 3.97 | 343 / 90 | 185.24 | 10800.024 | 556 |
-| 8 h WAV | 34.73 | 3.33 / 0.61 / 1.31 | 0.72 | 292 / 26 | 77.39 | 28800 | 2637 |
-| 8 h MP3 | 3.37 | 1.23 / 0.46 / 0.43 | 2.53 | 465 / 139 | 349.73 | 28800.024 | 1483 |
+Chrome 159.0.8154.59 ran headless with WebGPU disabled and a fresh disk-backed profile for each row. Each started with about 29.5 GiB free on disk and a reported 10 GiB browser quota. We opened each project, waited for the first non-placeholder waveform bar, sought to 10%, 50% and 99%, played each location, removed the last “cat”, reloaded the draft and undid the cut. Cancelling the first export committed zero bytes. The retry produced one WAV file. A real browser-private file handle replaced the interactive OS chooser. The final spoken word matched the original with normalized correlation 1.000 for WAV and 0.965 for MP3, searching ±100 ms. The MP3 decoder retained 24 ms of padding in these fixtures.
 
-The waveform timer starts at **Open project** and ends at the first non-placeholder amplitude bar, while the background scan continues. Seek measurements include UI input, at least 200 ms of playback-clock movement and pause. Renderer RSS sums the dedicated browser's renderer processes. The main-page heap and RSS are sampled once per second, so peaks can fall between samples. They exclude GPU and OS cache. Storage is the browser's estimate after the retry, including the draft and output.
+| Input | Waveform (s) | Seek and play at 10 / 50 / 99% (s) | Saved (s) | Reload (s) | RSS / heap (MiB) | WAV retry (s) | Output (s) | Storage (MiB) |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 h WAV | 1.43 | 1.09 / 0.51 / 0.35 | 3.55 | 0.40 | 390 / 14 | 3.41 | 3600 | 330 |
+| 1 h MP3 | 0.51 | 0.94 / 0.38 / 0.38 | 2.33 | 0.40 | 523 / 41 | 9.02 | 3600.024 | 185 |
+| 3 h WAV | 3.42 | 1.46 / 0.38 / 0.38 | 5.76 | 0.39 | 429 / 16 | 12.37 | 10800 | 989 |
+| 3 h MP3 | 1.32 | 1.16 / 0.36 / 0.37 | 3.35 | 0.52 | 474 / 88 | 33.12 | 10800.024 | 556 |
+| 8 h WAV | 9.15 | 2.28 / 0.42 / 0.39 | 12.52 | 0.57 | 366 / 16 | 38.92 | 28800 | 2637 |
+| 8 h MP3 | 3.07 | 1.11 / 0.40 / 0.40 | 5.09 | 1.40 | 621 / 178 | 92.15 | 28800.024 | 1483 |
 
-All six disk-backed cases recovered the cut and then restored the final cue. Each WAV's frame count equalled the rounded decoded duration × 24,000. The last word matched the original demo with normalized correlation 1.000 for WAV and 0.965 for MP3, searching ±100 ms. MP3 decoded 24 ms longer than the nominal input in this fixture. A separate ephemeral Playwright context timed out after ten minutes waiting for the 8 h WAV to show “Saved”. Its trace did not identify a cause. Keep the original media and back up the edit as JSON before closing a tab if storage is slow or unavailable.
+Waveform and saved times start at **Open project**. The latter includes the seeks and cut. Each seek includes at least 200 ms of playback-clock movement and a pause. Reload ends when the last deleted word is visible. Renderer RSS and main-page JS heap were sampled once a second and can miss peaks. GPU and OS caches are excluded. Storage is the browser estimate for the draft and output combined.
 
-The test covers long media with sparse labels and a short spoken ending. The [scripted transcript checks below](#local-rough-cut-stress-check) exercise many more tokens. Device capture, long multi-speaker recordings, OS file-picker interactions and Safari still need independent testing.
+## When the original will not fit
+
+An earlier temporary Chrome run stopped waiting for “Saved” after ten minutes. That trace alone did not identify the cause. In a fresh reproduction the 1,382,400,078-byte WAV request succeeded but its IndexedDB transaction aborted with `QuotaExceededError`, even with a reported quota of 10 GiB. The editor now checks the transaction result. On confirmed media quota failure it retries the edits and undo history without duplicating the source. **Edits saved** means the original must be selected again. File size and SHA-256 must match. A timeout leaves the result unconfirmed. Keep the original and download JSON before refreshing or closing the session.
+
+In the temporary 8 h WAV run with 86,389 timed entries the editor reached **Edits saved** in 10.07 s, exported a 14,585,343-byte JSON backup containing the cut, and reopened the cut after relinking in 8.92 s. Undo restored the last word. Cancellation committed zero bytes. A full-file retry exceeded the test handle's private storage quota. Choosing **WAV → Export range** bypassed that storage. We downloaded all 16 sections separately and verified each header, sample rate and channel count. The concatenated PCM contained 691,200,000 samples. Its SHA-256 matched the single WAV saved by Safari after stripping the WAV headers. This demonstrates the recovery path. The OS picker was outside this test.
+
+## Safari on macOS
+
+Safari 27.3 ran the built editor in a same-origin frame on localhost. The outer page passed files selected in Safari and timed JSON to the editor. We checked the waveform, selected and cut the last word, saved, reloaded, checked the cut, undid it and rendered WAV. The harness inspected each download's header, byte length and final second. For the 8 h WAV case we also saved the download to disk. We cancelled and retried the 3 h WAV. A separate user-initiated playback check advanced near the end of the 8 h recording.
+
+| Input | Waveform (s) | Saved (s) | Reload and undo (s) | WAV render (s) | Output (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 h WAV | 1.45 | 1.77 | 1.10 | 5.32 | 3600 |
+| 1 h MP3 | 1.44 | 1.59 | 0.73 | 6.69 | 3600.024 |
+| 3 h WAV | 4.26 | 5.53 | 0.63 | 22.90 | 10800 |
+| 3 h MP3 | 2.28 | 2.42 | 1.44 | 31.79 | 10800.024 |
+| 8 h WAV | 7.54 | 11.38 | 0.38 | 41.72 | 28800 |
+| 8 h MP3 | 4.92 | 5.25 | 3.99 | 88.04 | 28800.024 |
+
+Safari timers start before file import. The 3 h WAV time includes cancellation. Large audio used a temporary private file. The saved 8 h WAV was 1,382,400,044 bytes and decoded to 28,800 s at 24 kHz. Four half-second samples at 1, 14,400, 28,786 and 28,799.4 s matched the original with correlation 1.000.
+
+Four of these six forced reloads produced a handled `NotReadableError` from background read-ahead as the old page closed. Each draft reopened and each export finished. A failed requested read still rejects. One **earlier** build reloaded mid-export under memory pressure on the fifth file, the 8 h MP3. The draft survived but the render was lost. The table above is the rerun after pausing redundant waveform work and batching WebKit MP3 decoding. We had about 33 GiB of disk available near the start. In 22 samples about ten seconds apart the largest observed physical footprint of the active WebContent process was 951 MiB. Its lifetime high-water mark rose from 1,684 to 1,787 MiB. The process had handled earlier tests and a lifetime figure cannot be attributed to one file.
+
+In a separate run we put a timed word at 10%, 50% and 99% in each recording. With only the editor muted, we selected each marker, checked its source timestamp, played and paused. In all 18 cases the first scheduled audio block was non-silent and the playhead advanced by more than 240 ms. With 86,389 timed entries, the 8 h WAV and MP3 took 16.77 and 6.31 seconds respectively to save. Reload and undo took 0.88 and 6.01 seconds, and WAV render took 46.23 and 86.96 seconds. The 8 h WAV's 165 blocks of up to 8 MiB matched the earlier download in both transcript modes.
+
+### Checking the MP3 timeline
+
+The [WebKit reader](../src/mp3Windows.ts) checks timestamps, includes decoding context on each side of a page and compensates for a measured 529-sample decoder delay. We sequentially decoded the 8 h MP3 with FFmpeg. In both transcript modes, 200 ms of Safari output centered at 6, 8, 16, 32, 3,600, 3,888, 14,392, 22,224, 28,776, 28,784, 28,792 and 28,797 seconds had normalized correlation 1.00000 (rounded) with that reference at zero shift. The peak within ±1,200 samples also occurred at zero. The final four windows contained speech. This checks the encoded timeline, including its delay relative to the original WAV.
+
+We also exercised the reader directly in Safari with five short synthetic MP3s between 22.05 and 48 kHz. Across nine channels, we checked 4,800 samples at the start, three internal boundaries and a non-silent ending. All 45 correlations with FFmpeg exceeded 0.99998. The largest absolute sample difference was 0.013625 on a scale of −1 to 1, at the start of a stream without a Xing tag. These spot checks cannot guarantee bit-exact output for every encoder.
+
+For a manual check, open a long recording with a matching transcript, play the last sentence, cut its last word, wait for the save status, then refresh. Supply the original if prompted. Verify the cut, undo once, export and listen to the ending. If the browser cannot stage the file, download WAV sections in order. Leave the tab open until the download finishes. This test covers desktop file editing. It does not cover iOS background suspension, continuous microphone capture or an eight-hour natural conversation.
+
+## Phone recordings
+
+We used two public [Immich test assets](https://github.com/immich-app/test-assets/tree/ee92ed3e9e209a07a8a6ed5e7f78e58f73f04034/videos). Both use HEVC and AAC with variable frame intervals and a −90° rotation tag. We edited the original files on the Mac. We did not run the editor on those phones.
+
+| Recording | Source | Edited duration | Studio MP4 | CLI MP4 |
+| --- | --- | ---: | --- | --- |
+| iPhone 12 Pro · `train.mov` | 1920 × 1080, 10-bit HLG, 44.1 kHz | 18.973 s | 720 × 1280 | 1080 × 1920 |
+| Pixel 6 Pro · `waterfall.mp4` | 3840 × 2160, SDR, 48 kHz | 7.594 s | 720 × 1280 | 2160 × 3840 |
+
+We cut 1.920–3.174 s and 5.910–7.421 s. Studio also reloaded the saved draft. All six outputs from Safari, Chrome and the CLI decoded upright as H.264 and AAC. The largest difference between planned and container duration was 6.27 ms. The corresponding maximum across individual audio and video tracks was 7.61 ms. No source location tag was found in the outputs.
+
+For each output we compared the first and last frames plus two frames per retained clip against the source timestamps. The best match within roughly one 30 fps frame had normalized luma correlation of at least 0.956 across 48 checks. For audio we compared 200 ms windows centered 200 ms inside either end of each clip, searching ±90 ms at 16 kHz. Across 36 windows the maximum absolute offset was 11.19 ms and minimum correlation was 0.969. These checks can catch the wrong clip, orientation or a timing error. They cannot establish lip sync, perceived quality or HDR grading accuracy.
+
+In a separate Chrome check we kept seconds 1–3 of the Pixel recording followed by seconds 1–3 of the iPhone recording. Four deleted timestamps survived a reload. The second source triggered an HDR warning, which disappeared when we cut its last retained portion. The mixed file was 4.000 s long. All six picture probes and four audio probes matched the intended source.
+
+### Reproduce the phone checks
+
+Download the original `train.mov` and `waterfall.mp4` from the linked revision into the same local directory. [The script](../scripts/check-phones.mjs) verifies each file's SHA-256. No recordings are bundled or uploaded. Run after building the app, with Chrome capable of decoding HEVC, port 4298 free, and FFmpeg with libx264, AAC, zscale and tonemap plus ffprobe. Add `--cli-only` to run the FFmpeg checks without Chrome. Native Safari and the mixed timeline were separate manual runs.
+
+```sh
+node --import tsx scripts/check-phones.mjs /path/to/test-assets/videos
+```
+
+Browser MP4 is SDR. The CLI tone maps HLG and PQ to Rec.709. The iPhone recording tested HLG. PQ was covered with synthetic video. For HDR delivery export XML, relink the original media and grade in your editor.
 
 ### 中文实测说明
 
-在使用独立磁盘配置的 Chrome 中，1、3 和 8 小时的 WAV 与 MP3 均已完成拖动播放、末尾剪辑、刷新、撤销、取消导出和重试。8 小时 WAV 的草稿及导出文件合计约 2.58 GiB。另一轮临时浏览器会话等待 8 小时 WAV 保存超时，未确认根因。看到“正在保存”时请保留原片，先导出 JSON 备份，等写入完成再关闭。测试使用生成的音频及末尾 30 秒人声，未验证整段长访谈的转写质量。
+桌面 Safari 和 Chrome 均完成 1、3、8 小时 WAV 与 MP3 的末尾剪辑、保存、重载、撤销和 WAV 导出。长文件是测试音，只有最后 30 秒为示例人声。另测了带 86,389 个时间标记的 8 小时长文稿。Safari 曾在旧版本导出时自动重载，新版六项连测和两项密集文稿导出都已通过。强制刷新前仍可见后台预读警告。临时 Chrome 会话无法缓存整份 8 小时原片时，剪辑和撤销记录仍可保存，重新打开需选择原片。若显示超时，请保留原片并先备份 JSON。临时会话关闭后，草稿可能消失。
+
+实拍素材来自 iPhone 12 Pro 和 Pixel 6 Pro，在 Mac 上用 Safari、Chrome 和命令行分别导出。六份成片方向正确，容器时长与计划相差最多 6.27 毫秒。音频抽查的最大偏移为 11.19 毫秒。手机浏览器、更多机型、长视频和人声口型仍需验证。[分享一次试用结果](https://github.com/zzgtylor/WordCut/discussions/21)时请省略录音、文件名和私人内容。
 
 ## Node WAV checks
 
@@ -82,6 +147,6 @@ The local detector returned 2,862 repeats, 2,862 fillers and 2,861 gaps. The scr
 
 ## Still to verify
 
-- **Browser coverage.** Please repeat with a full transcript, multiple sources, private storage limits and Safari. Include storage warnings and the exported duration.
+- **Browser coverage.** Please repeat with a natural conversation, more devices, multiple sources and different storage limits. Include storage warnings and the exported duration.
 - **Real speech.** Measure alignment and tail coverage from a live Gemini request with consented material. The scripted tokens do not measure recognition accuracy, diarization or retake detection.
 - **Listening and picture sync.** Audition consonants, room tone and overlapping talkers against the original. Check the first and last cuts after relinking an actual camera source in each target editor. Tone errors alone cannot establish how natural a cut sounds.
