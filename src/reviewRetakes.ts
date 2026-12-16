@@ -269,13 +269,54 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
 const single = /^[我你他她它咱就在这這那是有还還会會也都要为為]$/u
 // An isolated start of a function word can repeat without the whole word
 // repeating. Require the completion too, so 反反复复 stays intact.
-const lexicalWords =
-  typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('zh-Hans', { granularity: 'word' }) : null
+const lexicalWords = (() => {
+  if (typeof Intl.Segmenter !== 'function') return null
+  const words = new Intl.Segmenter('zh-Hans', { granularity: 'word' })
+  return typeof words.segment('').containing === 'function' ? words : null
+})()
 const clipped =
   /^(?:所[以有]|自[己身]|每[个個次天年周月]|反正|另外|特[别別]|[当當][然时時初]|可[能以]|只[有是要]|[虽雖]然|[应應][该該]|其[实實]|[现現]在|[然以][后後]|比[较較]|因[为為]|如果|而且|包括|或[者是]|[总總]之)/u
 const protectedText = /[不勿未没沒别別無无非莫甭禁唔零〇一二三四五六七八九十百千万萬亿億两兩]/u
 const deliberate =
   /^(?:非常|特别|特別|真的|小心|注意|加油|再[见見]|[谢謝][谢謝]|[对對]的|[可真]好|太好|[请請]停|停下|快点|快點|[赶趕][紧緊]|重要|[很更最].*)$/u
+
+// A repeated verb can be an invitation to do something briefly (读读书).
+// Segmenters can also split nouns at common suffixes (办公 | 室). In either
+// case a repeated character alone is too weak a reason to propose a cut.
+const commonDoubling =
+  /[好很最太多慢快真小大对對老少高低常特单單仅僅等看想听聽说說试試读讀写寫爬弹彈遛开開摆擺游遊帮幫握讲講填浇澆扫掃理吃喝玩走跑下敲见見唱跳练練找坐聊逛买買卖賣问問做打放洗画畫学學拉拿换換摸散转轉]/u
+// An apparent restart can straddle a name and the following word, as in
+// 李强 | 强调. Check the local clause even when a timestamp spans sentences.
+const commonSurname =
+  /^[李王张張刘劉陈陳赵趙黄黃周吴吳徐孙孫胡朱高林何郭马馬罗羅梁宋郑鄭谢謝韩韓唐冯馮于董萧蕭程曹袁邓鄧许許傅沈曾彭吕呂苏蘇卢盧蔡蒋蔣贾賈丁魏薛叶葉余潘杜戴夏钟鍾汪田任姜范方石姚谭譚金陆陸文]$/u
+const nounEnding = /[室章馆館店厅廳屋厂廠校站型院园園区區路市县縣村镇鎮场場门門局所]/u
+const digitEnd = /[零〇一二三四五六七八九十百千万萬亿億两兩壹贰貳叁參肆伍陆陸柒捌玖拾佰仟\p{N}]$/u
+
+// In 经 | 经 | 济 the second 经 starts a word. In 请 | 看 | 看 | 电影
+// both 看 can be intentional. Ask for review only when the same word starts
+// at the second syllable and survives removing the first one.
+function repeatsWordStart(before: string, syllable: string, after: string) {
+  if (
+    !lexicalWords ||
+    /(?:^|[，,。．.？?！!；;：:])\p{Script=Han}$/u.test(before) ||
+    /[这這那每哪]$/u.test(before) ||
+    !/^\p{Script=Han}/u.test(after) ||
+    after[0] === after[1] ||
+    commonDoubling.test(syllable) ||
+    (before.length > 0 && nounEnding.test(syllable))
+  )
+    return false
+  const pair = syllable + syllable
+  if (lexicalWords.segment(pair).containing(0)?.segment === pair) return false
+  const pos = before.length
+  const original = lexicalWords.segment(before + pair + after)
+  if (original.containing(pos)?.segment !== syllable) return false
+  if (pos && commonSurname.test(original.containing(pos - 1)?.segment ?? '')) return false
+  const word = original.containing(pos + 1)?.segment
+  if (!word || !/^\p{Script=Han}{2,4}$/u.test(word) || protectedText.test(word)) return false
+  const remaining = lexicalWords.segment(before + syllable + after).containing(pos)
+  return remaining?.index === pos && remaining.segment === word
+}
 
 export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) => boolean) {
   const pairs: { first: number; end: number; last: number; width: number }[] = []
@@ -346,8 +387,19 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
       const before = nearby(i, -1).replace(/[,，]$/u, '')
       const after = nearby(last, 1)
       if (text.length === 1 && !single.test(text)) {
-        if (!clipped.test(text + after) || /[零〇一二三四五六七八九十百千万萬亿億两兩\p{N}]$/u.test(before))
+        const next = tokens[last + 1]
+        if (
+          !next ||
+          next.trim ||
+          next.waveCut ||
+          next.keep !== undefined ||
+          blocked(last + 1) ||
+          before.length > 64 ||
+          after.length > 64 ||
+          digitEnd.test(before)
+        )
           continue
+        if (!clipped.test(text + after) && !repeatsWordStart(before, text, after)) continue
         // The same syllable may complete the previous word (原因 | 因为).
         // If no segmenter can confirm a boundary, skip this extra hint.
         if (

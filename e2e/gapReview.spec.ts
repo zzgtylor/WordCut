@@ -465,3 +465,38 @@ test('Select all keeps spoken amounts and an English price correction pending in
   await button(page, 'Undo').click()
   await expect(page.locator('.words .token.deleted')).toHaveCount(0)
 })
+
+test('an interrupted word stays in manual Mandarin review while deliberate doubling survives', async ({
+  page,
+}) => {
+  const parts = [
+    '关于，',
+    '经',
+    '经',
+    '济方面。',
+    '好',
+    '好',
+    '吃饭。',
+    '有空，',
+    '读',
+    '读',
+    '书也不错。',
+    '李',
+    '强',
+    '强',
+    '调安全。',
+  ]
+  const dialog = await shortTakes(page, parts)
+  await button(page, 'Check 1 more short repeat').click()
+  const check = dialog.getByRole('checkbox')
+  await expect(check).toHaveCount(1)
+  await expect(check).not.toBeChecked()
+  await expect(button(page, 'Cut selected takes')).toBeDisabled()
+  await check.check()
+  await button(page, 'Cut selected takes').click()
+  const removed = page.locator('.words .token.deleted')
+  await expect(removed).toHaveText(['经'])
+  await expect(page.locator('.words .token:not(.deleted)')).toHaveText([parts[0], ...parts.slice(2)])
+  await button(page, 'Undo').click()
+  await expect(removed).toHaveCount(0)
+})

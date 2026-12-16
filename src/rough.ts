@@ -494,6 +494,42 @@ export function quickEditGuards(tokens: readonly Token[]): CleanupGuards {
   }
 }
 
+// The model can propose both syllables even if the platform has no
+// dictionary, or a longer pair took precedence in the optional review.
+// Compare timestamps independently of the display list.
+function protectRepeatedSyllables(tokens: readonly Token[], candidates: readonly Suggestion[]) {
+  if (!candidates.length) return []
+  const requested = new Uint8Array(tokens.length)
+  for (const { start, end } of candidates) requested.fill(1, start, end + 1)
+  const safe: Suggestion[] = []
+  for (const item of candidates) {
+    let confirm = false
+    let conflict = false
+    for (let i = item.start; i <= item.end && !conflict; i++) {
+      const t = tokens[i]
+      if (t.kind !== 'word') continue
+      const syllable = /^(\p{Script=Han})[,，]?$/u.exec(t.text.trim())?.[1]
+      if (!syllable) continue
+      for (const j of [i - 1, i + 1]) {
+        const adjacent = tokens[j]
+        if (
+          adjacent?.kind !== 'word' ||
+          adjacent.speaker !== t.speaker ||
+          adjacent.text.trim().replace(/[,，]$/u, '') !== syllable
+        )
+          continue
+        if (requested[j]) conflict = true
+        confirm = true
+      }
+    }
+    if (conflict) continue
+    if (confirm || containsQuantity(tokens.slice(item.start, item.end + 1)))
+      safe.push({ ...item, reviewFirst: true })
+    else safe.push(item)
+  }
+  return safe
+}
+
 // A single suggestion or several independent ones can reach into both
 // takes. Resolve their combined coverage before either the side panel or
 // Rough Cut offers any of them. A one-sided request also rules out removing
@@ -501,8 +537,9 @@ export function quickEditGuards(tokens: readonly Token[]): CleanupGuards {
 function inspectRetakes(tokens: readonly Token[], quoted: Uint8Array, suggestions: readonly Suggestion[]) {
   const local = classifyRetakes(tokens, quoted)
   const { reserved } = local
-  const external = suggestions
-    .filter(
+  const external = protectRepeatedSyllables(
+    tokens,
+    suggestions.filter(
       ({ start, end, local }) =>
         !local &&
         Number.isInteger(start) &&
@@ -513,12 +550,8 @@ function inspectRetakes(tokens: readonly Token[], quoted: Uint8Array, suggestion
         end < tokens.length &&
         !quoted.subarray(start, end + 1).some(Boolean) &&
         !reserved.subarray(start, end + 1).some(Boolean),
-    )
-    .map((item) => {
-      return containsQuantity(tokens.slice(item.start, item.end + 1))
-        ? { ...item, reviewFirst: true }
-        : item
-    })
+    ),
+  )
   const pairs = tokens.some((t) => t.kind === 'word' && han.test(t.text))
     ? moreChinesePairs(tokens, (i) => !!(quoted[i] || reserved[i]))
     : []

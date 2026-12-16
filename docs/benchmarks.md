@@ -36,6 +36,8 @@ In the temporary 8 h WAV run with 86,389 timed entries the editor reached **Edit
 
 In a second temporary session with the same dense transcript, the edits were saved in 6.58 s and reloaded after relinking in 5.42 s. Again the full WAV exceeded the available storage. All 16 downloaded sections passed the same PCM check.
 
+We also delayed two browser events in isolated Chrome sessions with a short recording. With the database open request stalled, the editor reported an unconfirmed result after 15.48 s. We downloaded the current JSON, restored access, retried and verified the saved cut after reloading. When we held the write completion callback past the 90 s deadline, the backup contained the cut both during the wait and after the timeout. The late callback did not turn the warning into a success. Reopening the committed draft and undoing the cut worked. These controlled delays test recovery from a missing signal, without establishing the cause of the earlier ten-minute wait.
+
 ## Safari on macOS
 
 Safari 27.3 ran the built editor in a same-origin frame on localhost. The outer page passed files selected in Safari and timed JSON to the editor. We checked the waveform, selected and cut the last word, saved, reloaded, checked the cut, undid it and rendered WAV. The harness inspected each download's header, byte length and final second. For the 8 h WAV case we also saved the download to disk. We cancelled and retried the 3 h WAV. A separate user-initiated playback check advanced near the end of the 8 h recording.
@@ -100,7 +102,7 @@ Browser MP4 is SDR. The CLI tone maps HLG and PQ to Rec.709. The iPhone recordin
 
 ### 中文实测说明
 
-桌面 Safari 和 Chrome 均完成 1、3、8 小时 WAV 与 MP3 的末尾剪辑、保存、重载、撤销和 WAV 导出。长文件是测试音，只有最后 30 秒为示例人声。另测了带 86,389 个时间标记的 8 小时长文稿。Safari 曾在旧版本导出时自动重载，新版六项连测和两项密集文稿导出都已通过。强制刷新前仍可见后台预读警告。临时 Chrome 会话无法缓存整份 8 小时原片时，剪辑和撤销记录仍可保存，重新打开需选择原片。若显示超时，请保留原片并先备份 JSON。临时会话关闭后，草稿可能消失。
+桌面 Safari 和 Chrome 均完成 1、3、8 小时 WAV 与 MP3 的末尾剪辑、保存、重载、撤销和 WAV 导出。长文件是测试音，只有最后 30 秒为示例人声。另测了带 86,389 个时间标记的 8 小时长文稿。Safari 曾在旧版本导出时自动重载，新版六项连测和两项密集文稿导出都已通过。强制刷新前仍可见后台预读警告。临时 Chrome 会话无法缓存整份 8 小时原片时，剪辑和撤销记录仍可保存，重新打开需选择原片。另模拟了数据库打开卡住和写入完成通知延迟，两次均提示结果未确认，均可备份当前剪辑。若显示超时，请保留原片并先备份 JSON。临时会话关闭后，草稿可能消失。
 
 在 Mac 上用 Safari、Chrome 和命令行测试了 iPhone 12 Pro、Pixel 6 Pro、Galaxy A3 和 Redmi S2 拍摄的 5 份横竖屏原片。另测了 Chrome 无法使用 AudioDecoder 时的兼容路径。16 份成片方向正确，容器与各轨时长和计划的差值均在 15.74 毫秒以内。按音频时间戳对齐参考信号后，96 个窗口中测得的最大偏移为一个 16 kHz 采样点。手机浏览器、更多机型、长视频和人声口型仍需验证。[分享一次试用结果](https://github.com/zzgtylor/WordCut/discussions/21)时请省略录音、文件名和私人内容。
 

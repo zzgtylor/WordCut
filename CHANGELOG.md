@@ -7,7 +7,7 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 ### Review, recover and export
 
 - Chinese correction cues and short repeated subjects now appear under **Listen first**. Select each one to apply it. If both copies have identical text at separate timestamps, you can switch which one to cut. This clears the old selection. Additional short Mandarin pairs have a separate review list. A model suggestion cannot preselect both copies or half a take in that list. [Both labeled Chinese spans](./docs/evaluate-retakes.md) now match in the synthetic example. The earlier date and the rest of the sentence stay intact.
-- Review short false starts across an untouched pause of up to 750 ms. Check each proposed cut containing a detected amount, date or identifier, including when a model suggests it. “Select all” skips these edits.
+- Review short false starts across an untouched pause of up to 750 ms. The optional short-repeat check can now suggest “经 | 经 | 济” while preserving common expressions like “读读书”. Check each proposed cut containing a detected amount, date or identifier, including when a model suggests it. “Select all” skips these edits.
 - New local Mandarin transcriptions check [the sound around a restart cue](./docs/evaluate-retakes.md#local-mandarin-audio) to help keep adjacent syllables intact. The same pause thresholds now apply hours into a recording.
 - Local transcription keeps resumable windows until the editor accepts the import. If a later file fails, retry with the same originals and settings. The browser keeps up to eight jobs.
 - If the original media exceeds the browser quota, WordCut tries to save the edits and undo history separately. **Edits saved** means you must keep the original media. Export JSON before ending a temporary session. The draft checks file size and SHA-256 when you reconnect it. A stalled save offers a backup and reports an unconfirmed result. Returning to an older tab now checks whether the draft changed or was removed. You can back up your edits before opening a newer version.
@@ -21,7 +21,7 @@ Job v1 and EDL v1–v5 are unchanged. For a rollback, keep the originals and a J
 
 ### 中文
 
-中文重录提示和短口吃加入逐条试听，可跨过未剪过的短停顿检查重复开头。检测到金额、日期或编号时，全选会跳过这些候选，模型建议也要逐条确认。两遍文字相同且有独立时间戳时，可选择剪前一遍或后一遍。切换后需重新确认。新增独立的「补查短重复」列表，普通粗剪的预选项不会一并应用。新做的普通话本地转写会检查重录提示两侧的静音，尽量保住相邻音节。批量导入失败后可用原片和相同设置重试，最多保留 8 个任务的断点。浏览器空间不足时优先保存剪辑，重新打开后可用原片恢复。回到旧标签页时会检查草稿是否已在别处更新或删除。临时会话结束前请先备份 JSON。Safari 分段解码长 MP3，校验时间位置，并可通过浏览器临时文件导出长音频。空间不足时可分段下载 WAV。修正部分手机视频开头 AAC 时间戳有间隔时声音提前的问题，并保留画面结束后的声音。手机 HDR 素材导出 MP4 时按 SDR 处理，调色请用 XML 重连原片。[使用反馈](https://zzgtylor.github.io/WordCut/feedback.html)只在本机生成，是否公开由你决定。
+中文重录提示和短口吃加入逐条试听，可跨过未剪过的短停顿检查重复开头。补查会区分“经｜经｜济”这类词首重录和“读读书”这类常见叠词。检测到金额、日期或编号时，全选会跳过这些候选，模型建议也要逐条确认。两遍文字相同且有独立时间戳时，可选择剪前一遍或后一遍。切换后需重新确认。新增独立的「补查短重复」列表，普通粗剪的预选项不会一并应用。新做的普通话本地转写会检查重录提示两侧的静音，尽量保住相邻音节。批量导入失败后可用原片和相同设置重试，最多保留 8 个任务的断点。浏览器空间不足时优先保存剪辑，重新打开后可用原片恢复。回到旧标签页时会检查草稿是否已在别处更新或删除。临时会话结束前请先备份 JSON。Safari 分段解码长 MP3，校验时间位置，并可通过浏览器临时文件导出长音频。空间不足时可分段下载 WAV。修正部分手机视频开头 AAC 时间戳有间隔时声音提前的问题，并保留画面结束后的声音。手机 HDR 素材导出 MP4 时按 SDR 处理，调色请用 XML 重连原片。[使用反馈](https://zzgtylor.github.io/WordCut/feedback.html)只在本机生成，是否公开由你决定。
 
 ## v0.5.0 · 2026-12-14
 

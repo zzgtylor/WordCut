@@ -43,16 +43,18 @@ Only new local Mandarin transcriptions can adjust the edges of an explicit resta
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Validation, before short repeats | 588 | 359 | 52 | 3 | 46 | 3 | 585 |
 | Validation, v0.5.1 default | 588 | 359 | 88 | 34 | 46 | 8 | 554 |
-| Validation, default plus extra review | 588 | 359 | 236 | 143 | 54 | 39 | 445 |
+| Validation, default plus extra review | 588 | 359 | 264 | 168 | 55 | 41 | 420 |
 | Test, before short repeats | 553 | 280 | 18 | 0 | 17 | 1 | 553 |
 | Test, v0.5.1 default | 553 | 280 | 53 | 23 | 19 | 11 | 530 |
-| Test, default plus extra review | 553 | 280 | 180 | 119 | 22 | 39 | 434 |
+| Test, default plus extra review | 553 | 280 | 208 | 144 | 22 | 42 | 409 |
 
 The [baseline](https://github.com/zzgtylor/WordCut/commit/d3b7e5d81e396674cf56f4b5123ad7116d5513d5) is a development build immediately before the short repeat rule. We used training and validation data for development and then fetched the test split to measure the default rule. Its low aggregate match count prompted an extra review option. We developed that pass with training and validation text and handwritten cases before rerunning the same test split. Both results use the same transcripts. An independent replication still needs new data.
 
-The 280 test spans next to an identical copy include all 23 exact default matches and all 119 exact matches with extra review. **161 adjacent repeats still lack an exact match.** Extra review adds 127 suggestions. Of those, 96 match exactly, three point to the other copy and 28 are unmatched. Each row counts all suggestions in that configuration. Each reference can match once. We score the initial interval even when you can choose another take. An adjacent copy may sound different, so we leave the original reference missed. Unmatched suggestions include partial overlaps.
+The 280 test spans next to an identical copy include all 23 exact default matches and all 144 exact matches with extra review. **136 adjacent repeats still lack an exact match.** Extra review adds 155 suggestions. Of those, 121 match exactly, three point to the other copy and 31 are unmatched. Each row counts all suggestions in that configuration. Each reference can match once. We score the initial interval even when you can choose another take. An adjacent copy may sound different, so we leave the original reference missed. Unmatched suggestions include partial overlaps.
 
-In **AI Rough Cut**, choose **Check more short repeats** when the editor finds additional Mandarin pairs. It looks for short, adjacent openings at separate word timestamps. Both takes need clear boundaries. All 180 suggestions on this split required individual approval. Only checked takes in this separate view are applied. Going back clears extra checks and restores your ordinary selection.
+In **AI Rough Cut**, choose **Check more short repeats** when the editor finds additional Mandarin pairs. It looks for short, adjacent openings at separate word timestamps. Both takes need clear boundaries. All 208 suggestions on this split required individual approval. Only checked takes in this separate view are applied. Going back clears extra checks and restores your ordinary selection.
+
+The extra pass can recognize a restarted word such as “经 | 经 | 济方面” when the two copies of 经 have separate timestamps. It checks that the rest of the word stays intact and skips common deliberate repetitions such as “读读书”. This check depends on the platform’s Chinese word segmentation. The table uses Node.js 24.18.1. Another browser may show different suggestions. If the platform cannot confirm a boundary, fewer suggestions are offered. Conflicting model cuts on both adjacent syllables are blocked independently of that check.
 
 To reproduce with your own local copy of the dataset, run the [scorer](../scripts/eval-spoken.mjs) from the WordCut checkout.
 
@@ -85,6 +87,8 @@ Only the transcript enters detection. Each Unicode code point gets 0.25 seconds 
 
 上表还对照了 [CS2W 公开语料](https://github.com/guozishan/CS2W/tree/be6e0519b433cfa9d8388b23308f1380716254fd)。开发阶段使用训练集和验证集，确定规则后再取独立测试集。输入只有文字，按单一说话人、每个字符 0.25 秒模拟时间。连续的 `2` 标注算一处，包含重复和自我修正，不能直接当成应删除的音频。含空白或字数和标注长度不一致的记录会跳过。验证集用到 724 条，测试集用到 723 条，跳过 1 条。
 
-测试集共 553 处标注，其中 280 处紧邻相同文字。默认模式精确命中 23 处。看到这个结果后，我们用训练集、验证集和手写样例开发了补查功能，再用同一测试集复测。加上补查后共精确命中 119 处，仍有 161 处相邻重复没能精确命中。另有 22 条建议指向另一遍，39 条未匹配，均不计为精确命中。两次结果来自同一批文字，尚需用新数据复验。
+测试集共 553 处标注，其中 280 处紧邻相同文字。默认模式精确命中 23 处。看到这个结果后，我们用训练集、验证集和手写样例开发了补查功能，再用同一测试集复测。加上补查后共精确命中 144 处，仍有 136 处相邻重复没能精确命中。另有 22 条建议指向另一遍，42 条未匹配，均不计为精确命中。两次结果来自同一批文字，尚需用新数据复验。
 
-在「AI Rough Cut · 一键智能粗剪」里，如果出现「补查短重复」，可以打开独立列表试听。两遍都要有明确的时间边界。切换要剪的一遍后请重新确认。此次测试的 180 条建议都需要单独勾选。补查仅应用当前列表里的选择，返回常规粗剪会清空补查勾选并保留原选择。此评估不衡量真实录音的转写准确率或剪口听感。
+在「AI Rough Cut · 一键智能粗剪」里，如果出现「补查短重复」，可以打开独立列表试听。两遍都要有明确的时间边界。切换要剪的一遍后请重新确认。此次测试的 208 条建议都需要单独勾选。补查仅应用当前列表里的选择，返回常规粗剪会清空补查勾选并保留原选择。此评估不衡量真实录音的转写准确率或剪口听感。
+
+例如“经｜经｜济方面”中的两个“经”都有独立时间戳时，补查会检查剪掉一个字后“经济”是否完整。“读读书”这类正常叠词会跳过。表格使用 Node.js 24.18.1，浏览器的中文分词结果可能不同。即使浏览器无法判断词界，也会阻止模型建议同时剪掉这两个相邻的字。
