@@ -13,7 +13,9 @@ These are two synthetic conversations contributed by [Flavio Martil](https://git
 
 On these same examples the previous detector matched one English edit and neither Chinese edit. In v0.5.1 both Chinese suggestions and the English stutter have `reviewFirst: true`. Studio leaves them unchecked even when you select a group. The table counts suggestions. The user decides whether to cut.
 
-The [Mandarin regression tests](../tests/retakeReview.test.ts) also cover 12 spoken cues, each timed as one phrase, two parts and separate characters. These 36 variations share their wording and labels. The tests check the exact interval, preservation of earlier facts, explicit confirmation and undo. They also check quotations, changes of speaker, negation and meaningful repetition. Separate cases cover mixed digits and Latin text and seven written forms of an interruption (`……`, `⋯⋯`, `⋯`, `。。。`, `...`, `．．．`, `——`). A repeated opening after one of these marks still requires individual review. If a timestamp contains both a correction and a fact, split or realign the transcript before trying to cut the correction alone.
+The [Mandarin regression tests](../tests/retakeReview.test.ts) also cover 20 spoken cues, each timed as one phrase, two parts and separate characters. These 60 variations share their wording and labels. The tests check the exact interval, preservation of earlier facts, explicit confirmation and undo. They also check quotations, changes of speaker, negation and meaningful repetition. Separate cases cover mixed digits and Latin text and seven written forms of an interruption (`……`, `⋯⋯`, `⋯`, `。。。`, `...`, `．．．`, `——`). A repeated opening after one of these marks still requires individual review. If a timestamp contains both a correction and a fact, split or realign the transcript before trying to cut the correction alone.
+
+A short false start can lead into the same opening across a pause of up to 750 ms. The pause must be unmodified and belong to the same speaker. Review the pause separately. A repeated opening may be deliberate, especially around quoted words, questions and numbers. When the detector recognizes an amount, date or identifier in a proposed cut, it requires individual approval. This also applies to model suggestions. Check the amounts you want to keep before applying a correction.
 
 A match uses both inclusive, zero-based token boundaries exactly once. Partial overlaps, duplicate suggestions, extra words and any overlap with a protected reference count as false positives. Each unmatched cut is a miss. The English restart includes the discarded Friday take and the cue before the corrected spring take. The Chinese speaker changes the wording after the cue, so the date is kept. Both one-word stutters require a judgment call. Review edits in context.
 
@@ -41,16 +43,16 @@ Only new local Mandarin transcriptions can adjust the edges of an explicit resta
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Validation, before short repeats | 588 | 359 | 52 | 3 | 46 | 3 | 585 |
 | Validation, v0.5.1 default | 588 | 359 | 88 | 34 | 46 | 8 | 554 |
-| Validation, default plus extra review | 588 | 359 | 230 | 138 | 54 | 38 | 450 |
+| Validation, default plus extra review | 588 | 359 | 236 | 143 | 54 | 39 | 445 |
 | Test, before short repeats | 553 | 280 | 18 | 0 | 17 | 1 | 553 |
 | Test, v0.5.1 default | 553 | 280 | 53 | 23 | 19 | 11 | 530 |
-| Test, default plus extra review | 553 | 280 | 178 | 118 | 22 | 38 | 435 |
+| Test, default plus extra review | 553 | 280 | 180 | 119 | 22 | 39 | 434 |
 
 The [baseline](https://github.com/zzgtylor/WordCut/commit/d3b7e5d81e396674cf56f4b5123ad7116d5513d5) is a development build immediately before the short repeat rule. We used training and validation data for development and then fetched the test split to measure the default rule. Its low aggregate match count prompted an extra review option. We developed that pass with training and validation text and handwritten cases before rerunning the same test split. Both results use the same transcripts. An independent replication still needs new data.
 
-The 280 test spans next to an identical copy include all 23 exact default matches and all 118 exact matches with extra review. **162 adjacent repeats still lack an exact match.** Extra review adds 125 suggestions. Of those, 95 match exactly, three point to the other copy and 27 are unmatched. Each row counts all suggestions in that configuration. Each reference can match once. We score the initial interval even when you can choose another take. An adjacent copy may sound different, so we leave the original reference missed. Unmatched suggestions include partial overlaps.
+The 280 test spans next to an identical copy include all 23 exact default matches and all 119 exact matches with extra review. **161 adjacent repeats still lack an exact match.** Extra review adds 127 suggestions. Of those, 96 match exactly, three point to the other copy and 28 are unmatched. Each row counts all suggestions in that configuration. Each reference can match once. We score the initial interval even when you can choose another take. An adjacent copy may sound different, so we leave the original reference missed. Unmatched suggestions include partial overlaps.
 
-In **AI Rough Cut**, choose **Check more short repeats** when the editor finds additional Mandarin pairs. It looks for short, adjacent openings at separate word timestamps. Both takes need clear boundaries. All 178 suggestions on this split required individual approval. Only checked takes in this separate view are applied. Going back clears extra checks and restores your ordinary selection.
+In **AI Rough Cut**, choose **Check more short repeats** when the editor finds additional Mandarin pairs. It looks for short, adjacent openings at separate word timestamps. Both takes need clear boundaries. All 180 suggestions on this split required individual approval. Only checked takes in this separate view are applied. Going back clears extra checks and restores your ordinary selection.
 
 To reproduce with your own local copy of the dataset, run the [scorer](../scripts/eval-spoken.mjs) from the WordCut checkout.
 
@@ -67,7 +69,9 @@ Only the transcript enters detection. Each Unicode code point gets 0.25 seconds 
 
 执行 `npm run --silent eval:rough` 可以离线评估本地重复检测。表中按语言和来源分别列出提议数、精确命中、误报和漏检。每个标注只能命中一次，首尾都要一致。少剪、多剪、重复提议或波及保留内容都算误报。
 
-同一组样例里，旧版英文命中 1/2，中文命中 0/2。v0.5.1 两种语言都命中 2/2。中文两处和英文口吃都默认不勾选，全选也会跳过。另有 12 句中文重录提示，按整句、两段、逐字三种时间戳做 36 次回归检查。这些变体来自相同的句子，不能当作 36 位用户或 36 份独立录音。另有测试覆盖数字、中英文混写和七种中断标点。带有这些标点的重复开头仍需逐条确认。提示与事实共用一个时间戳时，请先校准边界。
+同一组样例里，旧版英文命中 1/2，中文命中 0/2。v0.5.1 两种语言都命中 2/2。中文两处和英文口吃都默认不勾选，全选也会跳过。另有 20 句中文重录提示，按整句、两段、逐字三种时间戳做 60 次回归检查。这些变体来自同一组句子。另有测试覆盖数字、中英文混写和七种中断标点。带有这些标点的重复开头仍需逐条确认。提示与事实共用一个时间戳时，请先校准边界。
+
+同一人停顿不超过 750 毫秒后重新开口，编辑器可以跨过未剪过的短停顿检查重复开头，停顿本身保留。系统识别到拟剪内容包含金额、日期或编号时，会要求逐条确认，模型建议也遵循这一规则。口述数字有多种表达方式，应用前请试听并核对要保留的内容。
 
 英文样例中说话人把 Friday 改为 spring，标注包含第一次说错的内容和重录提示。中文样例后一句没有重复日期，因此保留日期，仅把重录提示标为可剪。两处单字口吃均留给用户判断。模拟模型的三处误报是刻意构造的测试输入，分别覆盖换人复述、强调和引用。编辑器先过滤引用，测试再取消勾选另外两项，核对保留内容，再执行整批撤销和重做。没有调用在线模型。只有两段合成对话，结果不能代表真实录音的总体准确率。
 
@@ -81,6 +85,6 @@ Only the transcript enters detection. Each Unicode code point gets 0.25 seconds 
 
 上表还对照了 [CS2W 公开语料](https://github.com/guozishan/CS2W/tree/be6e0519b433cfa9d8388b23308f1380716254fd)。开发阶段使用训练集和验证集，确定规则后再取独立测试集。输入只有文字，按单一说话人、每个字符 0.25 秒模拟时间。连续的 `2` 标注算一处，包含重复和自我修正，不能直接当成应删除的音频。含空白或字数和标注长度不一致的记录会跳过。验证集用到 724 条，测试集用到 723 条，跳过 1 条。
 
-测试集共 553 处标注，其中 280 处紧邻相同文字。默认模式精确命中 23 处。看到这个结果后，我们用训练集、验证集和手写样例开发了补查功能，再用同一测试集复测。加上补查后共精确命中 118 处，仍有 162 处相邻重复没能精确命中。另有 22 条建议指向另一遍，38 条未匹配，均不计为精确命中。两次结果来自同一批文字，尚需用新数据复验。
+测试集共 553 处标注，其中 280 处紧邻相同文字。默认模式精确命中 23 处。看到这个结果后，我们用训练集、验证集和手写样例开发了补查功能，再用同一测试集复测。加上补查后共精确命中 119 处，仍有 161 处相邻重复没能精确命中。另有 22 条建议指向另一遍，39 条未匹配，均不计为精确命中。两次结果来自同一批文字，尚需用新数据复验。
 
-在「AI Rough Cut · 一键智能粗剪」里，如果出现「补查短重复」，可以打开独立列表试听。两遍都要有明确的时间边界。切换要剪的一遍后请重新确认。此次测试的 178 条建议都需要单独勾选。补查仅应用当前列表里的选择，返回常规粗剪会清空补查勾选并保留原选择。此评估不衡量真实录音的转写准确率或剪口听感。
+在「AI Rough Cut · 一键智能粗剪」里，如果出现「补查短重复」，可以打开独立列表试听。两遍都要有明确的时间边界。切换要剪的一遍后请重新确认。此次测试的 180 条建议都需要单独勾选。补查仅应用当前列表里的选择，返回常规粗剪会清空补查勾选并保留原选择。此评估不衡量真实录音的转写准确率或剪口听感。

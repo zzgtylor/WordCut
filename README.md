@@ -38,7 +38,7 @@ The first pass runs locally. It looks for consecutive repeats and restart cues l
 | --- | --- |
 | [Human speech · 9.90 → 9.07 s](https://zzgtylor.github.io/WordCut/voice/) | Hear how deleting “after all” affects the next breath. [WAVs, word timings and project](./docs/listening.md) |
 | [Illustrated interview · 30.00 → 22.37 s](https://zzgtylor.github.io/WordCut/examples/) | Compare two MP4s with synthetic dialogue. FFmpeg rebuilt the picture from the manual WordCut timeline. [559 frames checked](./docs/case-study.md) |
-| [Long audio and phone footage](./docs/benchmarks.md) | Desktop Safari and Chrome at 1, 3 and 8 hours. Two real portrait clips from an iPhone 12 Pro and a Pixel 6 Pro. Includes the Node memory measurements. |
+| [Long audio and phone footage](./docs/benchmarks.md) | Desktop Safari and Chrome at 1, 3 and 8 hours. Five phone recordings in portrait and landscape, including 4K, HLG and an AAC timing gap. Includes the Node memory measurements. |
 
 Run the [bilingual retake evaluation](./docs/evaluate-retakes.md) with `npm run eval:rough` to see exact matches, false positives, misses and suggestions that require review. The [roadmap](./ROADMAP.md) tracks independent checks for transcription, storage, desktop relinking and listening quality. Share a [two-minute test result](https://github.com/zzgtylor/WordCut/discussions/21) without uploading a recording.
 
@@ -230,7 +230,7 @@ Can you test a short timeline in your video editor, or share a case where a fill
 
 [提问与交流](https://github.com/zzgtylor/WordCut/discussions) · [报告问题](https://github.com/zzgtylor/WordCut/issues/new/choose) · [私密安全报告](./SECURITY.md) · [贡献指南](./CONTRIBUTING.md#中文贡献说明)
 
-欢迎参加[随机盲听](https://zzgtylor.github.io/WordCut/listening.html)，或在[两分钟试剪讨论](https://github.com/zzgtylor/WordCut/discussions/21)中分享结果，无需上传录音。[桌面实测](./docs/benchmarks.md)覆盖 Safari 和 Chrome 中 1、3、8 小时的 WAV、MP3，以及 iPhone 12 Pro 和 Pixel 6 Pro 拍摄的竖屏原片。手机浏览器和更多机型仍需验证。[Final Cut Pro 实测](./docs/edit-safety.md#final-cut-pro-round-trip)使用合成固定帧率竖屏视频，重连后 270 帧逐帧匹配。
+欢迎参加[随机盲听](https://zzgtylor.github.io/WordCut/listening.html)，或在[两分钟试剪讨论](https://github.com/zzgtylor/WordCut/discussions/21)中分享结果，无需上传录音。[桌面实测](./docs/benchmarks.md)覆盖 Safari 和 Chrome 中 1、3、8 小时的 WAV、MP3，以及 iPhone 12 Pro、Pixel 6 Pro、Galaxy A3 和 Redmi S2 拍摄的 5 份横竖屏原片。手机浏览器和更多机型仍需验证。[Final Cut Pro 实测](./docs/edit-safety.md#final-cut-pro-round-trip)使用合成固定帧率竖屏视频，重连后 270 帧逐帧匹配。
 
 [开发者指南](./docs/developers.md#中文快速上手) 提供 JS/TS、Python、命令行、MCP 和 Docker 示例。用同一份 [JSON 任务](./examples/two-takes.json) 可复现剪点、生成字幕、在本机渲染成片，并将工程带回网页继续剪辑。
 
