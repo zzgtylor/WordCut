@@ -438,3 +438,30 @@ test('model conflicts stay out of the side panel and never preselect either take
   await page.keyboard.press('Escape')
   await expect(page.locator('.words .token.deleted')).toHaveCount(0)
 })
+
+test('Select all keeps spoken amounts and an English price correction pending individual approval', async ({
+  page,
+}) => {
+  const dialog = await shortTakes(page, [
+    'Welcome.',
+    'um',
+    'We will pay 500 dollars.',
+    'Let me start over.',
+    'We will pay 600 dollars.',
+    '价格是五块钱。',
+    '价格是五块钱。',
+    '我们有三张票。',
+    '我们有三张票。',
+    'Thanks.',
+  ])
+  await button(page, 'Review edits').click()
+  const checks = dialog.getByRole('checkbox', { name: /Review retake at/ })
+  await expect(checks).toHaveCount(3)
+  await button(page, 'Deselect all').click()
+  await button(page, 'Select all').click()
+  await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(1)
+  await button(page, 'Apply selected').click()
+  await expect(page.locator('.words .token.deleted')).toHaveText(['um'])
+  await button(page, 'Undo').click()
+  await expect(page.locator('.words .token.deleted')).toHaveCount(0)
+})

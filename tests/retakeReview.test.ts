@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { tokenize, initial, edit } from '../src/edl'
 import {
+  filterModelRetakes,
   otherTake,
   localRetakes,
   roughItems,
@@ -254,6 +255,14 @@ test('spoken Mandarin restarts preserve surrounding facts across three timing gr
     ['不对。', '我重说一遍。'],
     ['等等。', '让我重说一次。'],
     ['我说错了。', '再来一次。'],
+    ['等下，', '让我重说一下。'],
+    ['剛才這句說錯了，', '我從頭講一遍。'],
+    ['不对，', '我再说一遍。'],
+    ['哎，口误了。', '我再讲一次。'],
+    ['我刚才口误了，', '重新说。'],
+    ['不好意思，', '我从头讲一下。'],
+    ['不對，', '我重說。'],
+    ['我说错了，', '让我再讲一遍。'],
   ]) {
     const whole = lead + restart
     const characters = whole.match(/[^。，][。，]?/gu)!
@@ -286,6 +295,15 @@ test('a sentence break or filler cannot detach a quoted, negated or unrelated re
     ['他没有', '刚刚', '说错了，', '重来。', '继续。'],
     ['他说，', '不好意思，', '让我重新录一下。', '继续。'],
     ['你先去，', '不对。', '别走。', '我重说一遍。', '听好。'],
+    ['我没有', '口误了，', '重说。', '继续。'],
+    ['他说，', '我刚才口误了，', '我再讲一次。', '继续。'],
+    ['她说', '刚才这句', '说错了，', '我再说一遍。', '继续。'],
+    ['请', '等下，', '我再说一遍。', '再记笔记。'],
+    ['这是他', '口误了，', '重说。', '继续。'],
+    ['明明都', '不对，', '我再说一遍吗？', '继续。'],
+    ['我知道，', '等下，', '再说。', '散会。'],
+    ['周五，', '我口误了。', '周六来。', '继续。'],
+    ['周五，', '不对，', '我再说一遍，周六。', '继续。'],
     ['下一步，', '等一下，', '我再来一次。', '先歇一会。'],
     ['下一步，', '不好意思，', '我们重新录一下。', '先歇一会。'],
     ['走吧。', '等一下啊，', '我重讲一次？', '好。'],
@@ -452,6 +470,9 @@ test('a short restart breaks at unsafe timestamps on either side', () => {
       { protected: true },
       { deleted: true },
       { keep: 0.1 },
+      { reviewBefore: true },
+      { waveCut: true },
+      { trim: { start: 10 } },
       { breakBefore: true },
     ]) {
       const t = timed(['因', '为', '因', '为', '天气好。'])
@@ -611,5 +632,258 @@ test('Mandarin review limits mean the same thing at the start and hours into a r
       ]),
       [[false, true]],
     )
+  }
+})
+
+test('a short interrupted Mandarin opening needs real punctuation and individual consent', () => {
+  for (const first of ['我打算', '这次我', '我們要去', '今天先']) {
+    const parts = [first + '……', first + '去现场看看。']
+    const tokens = timed(parts)
+    const rows = roughItems(tokens)
+    assert.deepEqual(
+      rows.map((r) => [r.start, r.end, r.reviewFirst]),
+      [[0, 0, true]],
+      first,
+    )
+    assert.equal(selectRows(new Set(), rows, true).size, 0)
+    const h = initial(tokens)
+    assert.equal(edit(h, roughAction(rows)), h)
+    assert.equal(otherTake(rows[0]), undefined)
+    assert.deepEqual(spans([first + '，', parts[1]]), [])
+    assert.deepEqual(spans([first + '。', parts[1]]), [])
+    assert.deepEqual(spans(['他说，', ...parts]), [])
+    assert.deepEqual(spans([first + '……', first + '去哪儿？']), [])
+  }
+  for (const p of [
+    ['不要去……', '不要去北京。'],
+    ['非常好……', '非常好吃！'],
+    ['我去——', '我去现场。'],
+    ['我打算…', '我打算'],
+    ['好好好…', '好好好吃。'],
+  ])
+    assert.deepEqual(spans(p), [], p.join('|'))
+})
+
+test('a quiet hesitation between short openings preserves the pause and the complete take', () => {
+  const make = (gap: number) =>
+    tokenize(
+      [
+        { text: '因为', speaker: 'A', start: 0, end: 0.38 },
+        { text: '因为', speaker: 'A', start: 0.38 + gap, end: 0.76 + gap },
+        { text: '下雨了。', speaker: 'A', start: 0.87 + gap, end: 1.45 + gap },
+      ],
+      1.45 + gap,
+    )
+  const tokens = make(0.55)
+  assert.equal(tokens[1].kind, 'pause')
+  const rows = roughItems(tokens, [], { threshold: 0.45 })
+  assert.deepEqual(
+    rows.map((r) => [r.start, r.end, r.reviewFirst, r.alternate]),
+    [[0, 0, true, { start: 2, end: 2 }]],
+  )
+  assert.equal(selectRows(new Set(), rows, true).size, 0)
+  for (const r of [rows[0], otherTake(rows[0])!]) {
+    const h = initial(tokens)
+    const cut = edit(h, roughAction([r], 0.3, { confirmedRepeats: [r.id] }))
+    assert.deepEqual(
+      cut.tokens.filter((t) => !t.deleted).map((t) => t.text),
+      tokens.filter((t, i) => i !== r.start).map((t) => t.text),
+    )
+    assert.deepEqual(cut.tokens[1], tokens[1])
+    assert.deepEqual(edit(cut, { type: 'undo' }).tokens, tokens)
+  }
+  for (const patch of [
+    { reviewBefore: true },
+    { audible: true },
+    { protected: true },
+    { deleted: true },
+    { keep: 0.2 },
+    { speaker: 'B' },
+    { breakBefore: true },
+    { waveCut: true },
+  ]) {
+    const t = make(0.48)
+    Object.assign(t[1], patch)
+    assert.deepEqual(localRetakes(t), [], JSON.stringify(patch))
+  }
+  assert.deepEqual(localRetakes(make(0.751)), [])
+})
+
+test('a short interrupted opening must lead into the same thought', () => {
+  for (const p of [
+    ['我打算……', '我打算。', '他要走。'],
+    ['我打算……', '我打算', '不再做了。'],
+    ['我打算……', '我打算不去了。'],
+    ['我打算……', '我打算', '出门吗？'],
+    ['这是他', '刚才口误了，', '重说。', '继续。'],
+    ['这是她', '刚', '才', '口', '误', '了，', '我再说一次。', '继续。'],
+    ['她说', '这句', '说错了，', '再来一次。', '接着走。'],
+  ])
+    assert.deepEqual(spans(p), [], p.join('|'))
+  for (const attr of [
+    { reviewBefore: true },
+    { waveCut: true },
+    { trim: { left: 0, right: 0, keep: 0 } },
+  ]) {
+    const words = timed(['我打算……', '我打算去看看。'])
+    Object.assign(words[1], attr)
+    assert.deepEqual(localRetakes(words), [])
+  }
+})
+
+test('amounts, identifiers and dates cannot be removed by bulk review or a model', () => {
+  for (const pieces of [
+    ['一千五百元。'],
+    ['一千', '五百元。'],
+    ['壹仟伍佰元。'],
+    ['一', '二', '三', '四', '五。'],
+    ['二零二六年。'],
+    ['１２月１６日。'],
+    ['100万元。'],
+    ['3点钟。'],
+    ['1.5万元。'],
+    ['会议在三点钟。'],
+    ['会费是五元。'],
+    ['会议在周五。'],
+  ]) {
+    const tokens = timed(['请记下来，', ...pieces, ...pieces, '要核实。'])
+    for (const model of [[], [{ start: 1, end: 2 * pieces.length, reason: 'model' }]]) {
+      const rows = roughItems(tokens, model, { moreChinese: true })
+      assert.equal(rows.length, 1, pieces.join('|'))
+      assert.equal(rows[0].reviewFirst, true, pieces.join('|'))
+      assert.equal(selectRows(new Set(), rows, true).size, 0)
+      const h = initial(tokens)
+      assert.equal(edit(h, roughAction(rows)), h)
+      const cut = edit(h, roughAction(rows, 0.3, { confirmedRepeats: [rows[0].id] }))
+      assert.deepEqual(
+        cut.tokens.filter((t) => !t.deleted).map((t) => t.text),
+        ['请记下来，', ...pieces, '要核实。'],
+      )
+      assert.deepEqual(edit(cut, { type: 'undo' }).tokens, tokens)
+    }
+  }
+  const tokens = timed(['费用是', '一千', '五百元。', '请核对。'])
+  const [hit] = filterModelRetakes(tokens, [{ start: 1, end: 2, reason: 'model' }])
+  assert.equal(hit.reviewFirst, true)
+  const rows = roughItems(tokens, [hit])
+  assert.equal(selectRows(new Set(), rows, true).size, 0)
+})
+
+test('short amounts, questions and reported speech cannot masquerade as restarts', () => {
+  for (const parts of [
+    ['预算，', '三百元……', '三百元可以报销。'],
+    ['约在', '三点半……', '三点半左右到。'],
+    ['拨打', '一二三……', '一二三是号码。'],
+    ['他写，', '我打算……', '我打算出发。'],
+    ['他問，', '我打算……', '我打算出發。'],
+    ['我打算……', '我打算', '去', '吗？'],
+    ['我没', '口误了，', '重说。', '继续。'],
+    ['这是他', '刚才', '这句', '口误了，', '重说。', '继续。'],
+    ['她剛才這', '句', '口誤了，', '重說。', '繼續。'],
+  ])
+    assert.deepEqual(spans(parts), [], parts.join('|'))
+  for (const intro of [['我说，'], ['记者写，'], ['例如，'], ['比', '如，']]) {
+    for (const copies of [
+      ['我打算……', '我打算出发。'],
+      ['快到家里来。', '快到家里来。'],
+    ]) {
+      const tokens = timed([...intro, ...copies, '之后就回去了。'])
+      for (const start of [intro.length, intro.length + 1]) {
+        const proposed = [{ start, end: start, reason: 'model' }]
+        assert.deepEqual(filterModelRetakes(tokens, proposed), [], intro.join('|') + copies[0])
+        assert.deepEqual(roughItems(tokens, proposed, { moreChinese: true }), [])
+      }
+    }
+  }
+})
+
+test('short restarts can contain common expressions that resemble quantities', () => {
+  for (const [opening, ending] of [
+    ['一时兴起', '去旅行。'],
+    ['我十分', '赞成。'],
+    ['我有一点', '紧张。'],
+    ['万一有', '变化。'],
+  ]) {
+    assert.deepEqual(spans([opening + '……', opening + ending]), [[0, 0, true]], opening)
+  }
+})
+
+test('spoken quantities protect the entire proposed take, regardless of token boundaries', () => {
+  for (const phrase of [
+    '价格是五块钱。',
+    '我们有三个人。',
+    '温度零下五度。',
+    '我们有三张票。',
+    '项目分成三组。',
+    '会议时间是三 pm。',
+    '报名费是一英鎊。',
+    '只剩一張票。',
+    '请预订六间房。',
+    '需要五美元。',
+    '金额是伍圆。',
+    '总共是三欧元。',
+    '费用是三毛钱。',
+    '重量为三公斤。',
+    '这是第七名。',
+    '价格是壹元。',
+    '編號是貳號。',
+    '请记住周三。',
+    '會議在週五。',
+    '请记录五折。',
+    'One hundred dollars.',
+    'Meet at five.',
+    'The code is zero one two.',
+    'We paid TWENTY-FIVE euros.',
+    'Use MIⅣ post.',
+  ]) {
+    for (const parts of [
+      [phrase],
+      // Do not invent a separate source timestamp for a space between scripts.
+      /\p{Script=Han}/u.test(phrase)
+        ? [...phrase.slice(0, -2), phrase.slice(-2)].filter((p) => p.trim())
+        : phrase.split(' '),
+    ]) {
+      const tokens = timed([...parts, ...parts, 'Thanks.'])
+      const [local] = localRetakes(tokens)
+      assert.equal(local?.reviewFirst, true, parts.join('|'))
+      const modelInput = timed(['Start.', ...parts, 'Thanks.'])
+      const [model] = filterModelRetakes(modelInput, [{ start: 1, end: parts.length, reason: 'model' }])
+      assert.equal(model?.reviewFirst, true, 'model ' + parts.join('|'))
+      assert.equal(selectRows(new Set(), roughItems(tokens, []), true).size, 0)
+      const h = initial(tokens)
+      assert.equal(edit(h, roughAction(roughItems(tokens, []))), h)
+    }
+  }
+  for (const parts of [
+    ['价格是', '五', '元。'],
+    ['时间是', '三', '点半。'],
+    ['日期是周', '一', '上午。'],
+    ['I paid', 'five', 'dollars.'],
+  ]) {
+    const tokens = timed(parts)
+    const [model] = filterModelRetakes(tokens, [{ start: 1, end: 1, reason: 'model' }])
+    assert.equal(model?.reviewFirst, true, parts.join('|'))
+    assert.equal(selectRows(new Set(), roughItems(tokens, [model]), true).size, 0)
+  }
+  for (const line of [
+    'We will pay 500 dollars. Let me start over. We will pay 600 dollars.',
+    'The code is 1234. Sorry, I meant the code is 1243.',
+    'We will pay nine dollars. Let me start over. We will pay ten dollars.',
+  ]) {
+    const tokens = timed(line.split(' '))
+    const [row] = roughItems(tokens, [])
+    assert.equal(row?.reviewFirst, true, line)
+    assert.equal(selectRows(new Set(), [row], true).size, 0)
+  }
+  for (const phrase of [
+    '一起去公园。',
+    '第三个重点是价格。',
+    '我們一起回家。',
+    '我们一定准时。',
+    'Everyone just arrived.',
+    'We called someone.',
+    'Please use stone.',
+  ]) {
+    assert.deepEqual(spans([phrase, phrase]), [[0, 0, false]], phrase)
   }
 })

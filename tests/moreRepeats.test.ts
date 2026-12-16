@@ -297,3 +297,63 @@ test('quick fillers cannot punch matching holes in two adjacent phrases', () => 
   assert.equal(rows.length, 1)
   assert.ok(rows[0].supplemental && rows[0].reviewFirst)
 })
+
+test('a timed false start inside a connective is available only for individual review', () => {
+  for (const [a, b] of [
+    ['所', '有文件。'],
+    ['自', '己决定。'],
+    ['每', '個人都去。'],
+    ['反', '正明天就出发。'],
+    ['另', '外还有事。'],
+    ['特', '别高兴。'],
+    ['当', '然可以。'],
+  ]) {
+    const words = timed(['请先，', a, a, b])
+    const rows = extra(words)
+    assert.deepEqual(
+      rows.map((r) => [r.start, r.end, r.reviewFirst, r.alternate]),
+      [[1, 1, true, { start: 2, end: 2 }]],
+      a,
+    )
+    assert.equal(selectRows(new Set(), rows, true).size, 0)
+    assert.deepEqual(roughItems(words), [])
+  }
+  for (const parts of [
+    ['一', '所', '所', '有学生都喜欢的学校。'],
+    ['他来', '自', '自', '己的家乡。'],
+    ['想', '想', '办法。'],
+    ['特别', '特别', '认真。'],
+    ['我', '特', '特', '意来。'],
+    ['他說，', '每', '每', '个人都要来。'],
+    ['我', '反', '反', '复复地看。'],
+    ['你好，', '另', '另外请听。'],
+  ])
+    assert.deepEqual(extra(timed(parts)), [], parts.join('|'))
+})
+
+test('the end of an ordinary word can be the first syllable of the next one', () => {
+  for (const [before, syllable, after] of [
+    ['然', '后', '来我们改了。'],
+    ['來', '自', '己的選擇。'],
+    ['已经出', '现', '在前面了。'],
+    ['这个场', '所', '有东西都齐。'],
+    ['对', '比', '较明显。'],
+    ['应', '当', '然可以。'],
+    ['并非理所当', '然', '后就知道了。'],
+    ['每个场', '所', '以安全为先。'],
+  ])
+    assert.deepEqual(extra(timed([before, syllable, syllable, after])), [], before + syllable)
+})
+
+test('a clipped word is only proposed at a lexical boundary, even with full-width numbers', () => {
+  for (const parts of [
+    ['说清原', '因', '因', '为很重要。'],
+    ['他有许', '可', '可', '以进入。'],
+    ['我已经答', '应', '应', '该去。'],
+    ['他们同意承', '包', '包', '括维护。'],
+    ['这个模', '特', '特', '别高。'],
+    ['作个比', '如', '如', '果要去。'],
+    ['１２', '所', '所', '有学生都喜欢的学校。'],
+  ])
+    assert.deepEqual(extra(timed(parts)), [], parts.join('|'))
+})
