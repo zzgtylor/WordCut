@@ -11,7 +11,7 @@ import {
   type Token,
 } from './edl'
 import { tr } from './i18n'
-import { moreChinesePairs, reviewRetakes } from './reviewRetakes'
+import { moreChinesePairs, reviewRetakes, restartContext } from './reviewRetakes'
 
 export type RoughItem = Suggestion & {
   id: string
@@ -126,10 +126,69 @@ function protectedLead(tokens: readonly Token[], start: number) {
       break
     lead = t.text.trim().slice(-5) + lead
   }
-  return /(?:[“‘「『«"'＂＇:：]|不要|不是|不能|[没沒]有|[别別])[,，]?$/u.test(lead)
+  const text = lead.replace(/[,，]$/u, '')
+  return /[“‘「『«"'＂＇:：]$/u.test(text) || restartContext.test(text)
 }
 
-function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array) {
+// Repeating prices, dates or identifiers can be deliberate. Preserve both
+// until the user selects the proposed cut, including for model suggestions.
+const zhNumber = '[零〇一二三四五六七八九十百千万萬亿億两兩壹贰貳叁參肆伍陆陸柒捌玖拾佰仟]'
+const zhUnit =
+  '(?:[点點时時分秒元角毛块塊钱錢圆圓年月日号號岁歲折成吨噸斤克米升人份名度张張组組间間台輛辆件]|[aApP]\\.?[mM]|公[斤里尺分]|[美欧歐日港加澳新]元|英[镑鎊]|[美港台日臺][币幣])'
+const chineseQuantity = new RegExp(
+  [
+    `${zhNumber}{2}`,
+    `(?:周|週|星期|礼拜|禮拜)(?:${zhNumber}|[日天])`,
+    `${zhNumber}${zhUnit}`,
+    // Distinguish a count such as 三个人 from a section title such as 第三个重点.
+    `(?:^|[^第])${zhNumber}[个個]`,
+    // A model can mark only the digit in a split timestamp such as 五 | 元.
+    String.raw`${zhNumber}\p{P}*$`,
+  ].join('|'),
+  'u',
+)
+const englishQuantity =
+  /\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|trillion)\b/iu
+
+function containsQuantity(take: readonly Token[]) {
+  // Check source text before NFKC turns e.g. Roman numerals into letters.
+  // Keep English word boundaries but let Chinese digits and units span tokens.
+  const text = take.map((t) => t.text).join(' ')
+  if (/\p{N}/u.test(text)) return true
+  const normalized = text.normalize('NFKC')
+  const compact = normalized.replace(/\s+/gu, '')
+  // A spoken count can precede an uncommon classifier. Keep section ordinals
+  // and ambiguous 一 in everyday phrases such as 一起 available for rough cut.
+  return (
+    englishQuantity.test(normalized) ||
+    chineseQuantity.test(compact) ||
+    /(?:^|[^第])[零〇二三四五六七八九十两兩]/u.test(compact)
+  )
+}
+
+function interruptedQuantity(opening: string) {
+  // An unfinished idiom can look like a time or amount. These still need
+  // individual listening and confirmation like every other short opening.
+  return chineseQuantity.test(opening.replace(/一[时時][兴興]起|十分|有一[点點]|[万萬]一/gu, ''))
+}
+
+function endsAsQuestion(tokens: readonly Token[], start: number) {
+  for (let i = start; i < start + 8 && i < tokens.length; i++) {
+    const t = tokens[i]
+    if (
+      i > start &&
+      (t.breakBefore ||
+        t.kind !== 'word' ||
+        t.speaker !== tokens[start].speaker ||
+        t.start - tokens[i - 1].end > MIN_PAUSE)
+    )
+      break
+    if (emphasis.test(t.text)) return true
+    if (/[。．.…⋯，,]/u.test(t.text)) break
+  }
+  return false
+}
+function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array, reserved: Uint8Array) {
   const found: (Suggestion & { retained: [number, number] })[] = []
   const keys: string[] = []
   const owners: number[] = []
@@ -156,7 +215,28 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array) {
         if (new Set(prefix).size < 2) continue
         const identical = i + n === next
         let reviewFirst = false
-        if (prefix.every((k) => han.test(k)) && n < (identical ? 5 : 4)) continue
+        if (identical && protectedLead(tokens, start)) {
+          reserved.fill(1, start, owners[next + n - 1] + 1)
+          continue
+        }
+        if (prefix.every((k) => han.test(k)) && n < (identical ? 5 : 4)) {
+          // Short, unfinished openings are distinct from ordinary emphasis:
+          // require an interruption mark followed by the same opening and
+          // more speech. A complete second timestamp is never split.
+          const repeatedEnd = owners[next + n - 1]
+          const continuation = owners[next + n]
+          if (
+            !identical ||
+            !interruptedEnd.test(tokens[end].text) ||
+            !han.test(keys[next + n] ?? '') ||
+            negation.test(keys[next + n]) ||
+            interruptedQuantity(prefix.join('')) ||
+            endsAsQuestion(tokens, continuation) ||
+            continuation > repeatedEnd + 1 ||
+            (continuation !== repeatedEnd && sentenceEnd.test(tokens[repeatedEnd].text))
+          )
+            continue
+        }
         if (identical) {
           // Do not discard a statement just because the next sentence starts
           // with it. Both copies must end on a complete word and clause.
@@ -168,7 +248,6 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array) {
           // Repeating a prohibition or quote can be intentional emphasis.
           // Explicit restart cues are evaluated separately below.
           if (prefix.some((k) => negation.test(k))) continue
-          if (protectedLead(tokens, start)) continue
           if (
             owners[next + n] === otherEnd + 1 &&
             !sentenceEnd.test(tokens[otherEnd].text) &&
@@ -188,6 +267,8 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array) {
         }
         const take = tokens.slice(start, end + 1)
         if (take.some((t) => emphasis.test(t.text))) continue
+        // In a correction the amount can be in the differing tail, not the common prefix.
+        if (containsQuantity(take)) reviewFirst = true
         // Never absorb a separate intervening sentence as part of a repair.
         if (take.slice(0, -1).filter((t) => sentenceEnd.test(t.text)).length > (identical ? 0 : 1)) continue
         found.push({
@@ -218,7 +299,17 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array) {
   }
   tokens.forEach((t, i) => {
     if (t.breakBefore || t.speaker !== tokens[i - 1]?.speaker) scan()
-    if (quoted[i] || t.mediaOnly || t.deleted || t.protected || t.keep !== undefined || t.text.length > 128)
+    if (
+      quoted[i] ||
+      t.mediaOnly ||
+      t.deleted ||
+      t.protected ||
+      t.reviewBefore ||
+      t.waveCut ||
+      t.trim ||
+      t.keep !== undefined ||
+      t.text.length > 128
+    )
       return scan()
     if (t.kind === 'pause') {
       if (t.end - t.start > 2 || needsGapReview(t)) scan()
@@ -359,7 +450,7 @@ function classifyRetakes(tokens: readonly Token[], quoted: Uint8Array) {
     )
       alternatives.set(r.start, r.preserve)
   }
-  const repeats = repeatedPhrases(tokens, quoted).filter(
+  const repeats = repeatedPhrases(tokens, quoted, reserved).filter(
     (r) => !(r.reviewFirst ? paired : reserved).subarray(r.start, r.end + 1).some(Boolean),
   )
   for (const r of repeats) {
@@ -403,6 +494,42 @@ export function quickEditGuards(tokens: readonly Token[]): CleanupGuards {
   }
 }
 
+// The model can propose both syllables even if the platform has no
+// dictionary, or a longer pair took precedence in the optional review.
+// Compare timestamps independently of the display list.
+function protectRepeatedSyllables(tokens: readonly Token[], candidates: readonly Suggestion[]) {
+  if (!candidates.length) return []
+  const requested = new Uint8Array(tokens.length)
+  for (const { start, end } of candidates) requested.fill(1, start, end + 1)
+  const safe: Suggestion[] = []
+  for (const item of candidates) {
+    let confirm = false
+    let conflict = false
+    for (let i = item.start; i <= item.end && !conflict; i++) {
+      const t = tokens[i]
+      if (t.kind !== 'word') continue
+      const syllable = /^(\p{Script=Han})[,，]?$/u.exec(t.text.trim())?.[1]
+      if (!syllable) continue
+      for (const j of [i - 1, i + 1]) {
+        const adjacent = tokens[j]
+        if (
+          adjacent?.kind !== 'word' ||
+          adjacent.speaker !== t.speaker ||
+          adjacent.text.trim().replace(/[,，]$/u, '') !== syllable
+        )
+          continue
+        if (requested[j]) conflict = true
+        confirm = true
+      }
+    }
+    if (conflict) continue
+    if (confirm || containsQuantity(tokens.slice(item.start, item.end + 1)))
+      safe.push({ ...item, reviewFirst: true })
+    else safe.push(item)
+  }
+  return safe
+}
+
 // A single suggestion or several independent ones can reach into both
 // takes. Resolve their combined coverage before either the side panel or
 // Rough Cut offers any of them. A one-sided request also rules out removing
@@ -410,17 +537,20 @@ export function quickEditGuards(tokens: readonly Token[]): CleanupGuards {
 function inspectRetakes(tokens: readonly Token[], quoted: Uint8Array, suggestions: readonly Suggestion[]) {
   const local = classifyRetakes(tokens, quoted)
   const { reserved } = local
-  const external = suggestions.filter(
-    ({ start, end, local }) =>
-      !local &&
-      Number.isInteger(start) &&
-      Number.isInteger(end) &&
-      start >= 0 &&
-      end >= start &&
-      end - start <= 120 &&
-      end < tokens.length &&
-      !quoted.subarray(start, end + 1).some(Boolean) &&
-      !reserved.subarray(start, end + 1).some(Boolean),
+  const external = protectRepeatedSyllables(
+    tokens,
+    suggestions.filter(
+      ({ start, end, local }) =>
+        !local &&
+        Number.isInteger(start) &&
+        Number.isInteger(end) &&
+        start >= 0 &&
+        end >= start &&
+        end - start <= 120 &&
+        end < tokens.length &&
+        !quoted.subarray(start, end + 1).some(Boolean) &&
+        !reserved.subarray(start, end + 1).some(Boolean),
+    ),
   )
   const pairs = tokens.some((t) => t.kind === 'word' && han.test(t.text))
     ? moreChinesePairs(tokens, (i) => !!(quoted[i] || reserved[i]))

@@ -438,3 +438,65 @@ test('model conflicts stay out of the side panel and never preselect either take
   await page.keyboard.press('Escape')
   await expect(page.locator('.words .token.deleted')).toHaveCount(0)
 })
+
+test('Select all keeps spoken amounts and an English price correction pending individual approval', async ({
+  page,
+}) => {
+  const dialog = await shortTakes(page, [
+    'Welcome.',
+    'um',
+    'We will pay 500 dollars.',
+    'Let me start over.',
+    'We will pay 600 dollars.',
+    '价格是五块钱。',
+    '价格是五块钱。',
+    '我们有三张票。',
+    '我们有三张票。',
+    'Thanks.',
+  ])
+  await button(page, 'Review edits').click()
+  const checks = dialog.getByRole('checkbox', { name: /Review retake at/ })
+  await expect(checks).toHaveCount(3)
+  await button(page, 'Deselect all').click()
+  await button(page, 'Select all').click()
+  await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(1)
+  await button(page, 'Apply selected').click()
+  await expect(page.locator('.words .token.deleted')).toHaveText(['um'])
+  await button(page, 'Undo').click()
+  await expect(page.locator('.words .token.deleted')).toHaveCount(0)
+})
+
+test('an interrupted word stays in manual Mandarin review while deliberate doubling survives', async ({
+  page,
+}) => {
+  const parts = [
+    '关于，',
+    '经',
+    '经',
+    '济方面。',
+    '好',
+    '好',
+    '吃饭。',
+    '有空，',
+    '读',
+    '读',
+    '书也不错。',
+    '李',
+    '强',
+    '强',
+    '调安全。',
+  ]
+  const dialog = await shortTakes(page, parts)
+  await button(page, 'Check 1 more short repeat').click()
+  const check = dialog.getByRole('checkbox')
+  await expect(check).toHaveCount(1)
+  await expect(check).not.toBeChecked()
+  await expect(button(page, 'Cut selected takes')).toBeDisabled()
+  await check.check()
+  await button(page, 'Cut selected takes').click()
+  const removed = page.locator('.words .token.deleted')
+  await expect(removed).toHaveText(['经'])
+  await expect(page.locator('.words .token:not(.deleted)')).toHaveText([parts[0], ...parts.slice(2)])
+  await button(page, 'Undo').click()
+  await expect(removed).toHaveCount(0)
+})

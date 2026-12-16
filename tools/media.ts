@@ -184,8 +184,10 @@ async function batch(
       labels.push(`[v${i}]`)
     }
     if (clip.samples) {
+      // Keep short packet gaps (e.g. the second AAC packet on Android)
+      // on the same clock as later -ss seeks. The default ignores up to 100 ms.
       filters.push(
-        `[${i}:${file.audio.index}]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,` +
+        `[${i}:${file.audio.index}]aresample=48000:async=1:first_pts=0:min_hard_comp=0.001,aformat=channel_layouts=stereo,` +
           `apad=whole_len=${clip.samples},atrim=end_sample=${clip.samples},asetpts=N/SR/TB,` +
           `afade=t=in:d=${seconds(fade)},afade=t=out:st=${seconds(len - fade)}:d=${seconds(fade)}[a${i}]`,
       )

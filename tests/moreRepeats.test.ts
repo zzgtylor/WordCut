@@ -297,3 +297,210 @@ test('quick fillers cannot punch matching holes in two adjacent phrases', () => 
   assert.equal(rows.length, 1)
   assert.ok(rows[0].supplemental && rows[0].reviewFirst)
 })
+
+test('a timed false start inside a connective is available only for individual review', () => {
+  for (const [a, b] of [
+    ['所', '有文件。'],
+    ['自', '己决定。'],
+    ['每', '個人都去。'],
+    ['反', '正明天就出发。'],
+    ['另', '外还有事。'],
+    ['特', '别高兴。'],
+    ['当', '然可以。'],
+  ]) {
+    const words = timed(['请先，', a, a, b])
+    const rows = extra(words)
+    assert.deepEqual(
+      rows.map((r) => [r.start, r.end, r.reviewFirst, r.alternate]),
+      [[1, 1, true, { start: 2, end: 2 }]],
+      a,
+    )
+    assert.equal(selectRows(new Set(), rows, true).size, 0)
+    assert.deepEqual(roughItems(words), [])
+  }
+  for (const parts of [
+    ['一', '所', '所', '有学生都喜欢的学校。'],
+    ['他来', '自', '自', '己的家乡。'],
+    ['想', '想', '办法。'],
+    ['特别', '特别', '认真。'],
+    ['我', '特', '特', '意来。'],
+    ['他說，', '每', '每', '个人都要来。'],
+    ['我', '反', '反', '复复地看。'],
+    ['你好，', '另', '另外请听。'],
+  ])
+    assert.deepEqual(extra(timed(parts)), [], parts.join('|'))
+})
+
+test('the end of an ordinary word can be the first syllable of the next one', () => {
+  for (const [before, syllable, after] of [
+    ['然', '后', '来我们改了。'],
+    ['來', '自', '己的選擇。'],
+    ['已经出', '现', '在前面了。'],
+    ['这个场', '所', '有东西都齐。'],
+    ['对', '比', '较明显。'],
+    ['应', '当', '然可以。'],
+    ['并非理所当', '然', '后就知道了。'],
+    ['每个场', '所', '以安全为先。'],
+  ])
+    assert.deepEqual(extra(timed([before, syllable, syllable, after])), [], before + syllable)
+})
+
+test('a clipped word is only proposed at a lexical boundary, even with full-width numbers', () => {
+  for (const parts of [
+    ['说清原', '因', '因', '为很重要。'],
+    ['他有许', '可', '可', '以进入。'],
+    ['我已经答', '应', '应', '该去。'],
+    ['他们同意承', '包', '包', '括维护。'],
+    ['这个模', '特', '特', '别高。'],
+    ['作个比', '如', '如', '果要去。'],
+    ['１２', '所', '所', '有学生都喜欢的学校。'],
+  ])
+    assert.deepEqual(extra(timed(parts)), [], parts.join('|'))
+})
+
+test('an isolated syllable can restart a longer word without enabling a bulk cut', () => {
+  for (const [syllable, rest] of [
+    ['经', '济方面。'],
+    ['科', '学方面。'],
+    ['工', '程方面。'],
+    ['质', '量方面。'],
+    ['技', '术方面。'],
+  ]) {
+    for (const ending of [[rest], [rest[0], rest.slice(1)]]) {
+      const tokens = timed(['关于，', syllable, syllable, ...ending])
+      const rows = extra(tokens)
+      assert.equal(rows.length, 1, syllable + rest)
+      const [row] = rows
+      assert.deepEqual([row.start, row.end, row.reviewFirst], [1, 1, true])
+      assert.deepEqual(row.alternate, { start: 2, end: 2 })
+      assert.deepEqual(roughItems(tokens), [])
+      assert.equal(selectRows(new Set(), rows, true).size, 0)
+      const h = initial(tokens)
+      assert.equal(edit(h, roughAction(rows)), h)
+      const updated = edit(h, roughAction(rows, 0.3, { confirmedRepeats: [row.id] }))
+      assert.deepEqual(
+        updated.tokens.filter((t) => t.deleted).map((t) => t.text),
+        [syllable],
+      )
+      assert.equal(
+        updated.tokens
+          .filter((t) => !t.deleted)
+          .map((t) => t.text)
+          .join(''),
+        '关于，' + syllable + rest,
+      )
+      assert.deepEqual(edit(updated, { type: 'undo' }).tokens, tokens)
+    }
+  }
+})
+
+test('extra word starts respect conventional doubling, word endings and edit boundaries', () => {
+  for (const parts of [
+    ['这家店，', '好', '好', '吃饭。'],
+    ['先', '想', '想', '办法。'],
+    ['看', '看', '电影。'],
+    ['慢', '慢', '学习。'],
+    ['让他', '试', '试', '用这个。'],
+    ['我', '单', '单', '纯纯地想。'],
+    ['可以', '交', '交', '朋友。'],
+    ['我已', '经', '经', '过这里。'],
+    ['大学文', '科', '科', '学研究。'],
+    ['他写，', '经', '经', '济方面。'],
+    ['关于，', '经', '经济方面。'],
+    ['今天，', '经', '经', '济如何？'],
+    ['设计', '三', '三', '角形。'],
+    ['关于，', '经', '经', '经', '济方面。'],
+  ])
+    assert.deepEqual(extra(timed(parts)), [], parts.join('|'))
+  for (const patch of [
+    { speaker: 'B' },
+    { breakBefore: true },
+    { protected: true },
+    { deleted: true },
+    { trim: { left: 0, right: 0, keep: 0 } },
+    { waveCut: true },
+    { reviewBefore: true },
+  ]) {
+    const tokens = timed(['关于，', '经', '经', '济方面。'])
+    Object.assign(tokens[3], patch)
+    assert.deepEqual(extra(tokens), [], JSON.stringify(patch))
+  }
+})
+
+test('a repeated verb before its object and a shared noun ending need no extra suggestion', () => {
+  for (const phrase of [
+    '读读书',
+    '寫寫字',
+    '爬爬山',
+    '弹弹琴',
+    '遛遛狗',
+    '开开车',
+    '摆摆手',
+    '游游泳',
+    '帮帮忙',
+    '握握手',
+    '讲讲课',
+    '填填表',
+    '浇浇水',
+    '扫扫地',
+    '理理发',
+    '听听歌',
+    '試試用',
+    '玩玩具',
+  ]) {
+    const parts = ['有空，', phrase[0], phrase[1], phrase[2] + '也不错。']
+    assert.deepEqual(extra(timed(parts)), [], phrase)
+  }
+  for (const parts of [
+    ['办公', '室', '室', '内很安静。'],
+    ['李', '强', '强', '调安全。'],
+    ['昨天。', '李', '强', '强', '调安全。'],
+    ['主持人请王', '军', '军', '训后发言。'],
+    ['会议结束，李', '强', '强', '调安全。'],
+    ['介绍完毕。', '郁', '文', '文', '明天来。'],
+    ['李', '文', '文', '明天来。'],
+    ['王', '军', '军', '训刚结束。'],
+    ['请看这', '本', '本', '子。'],
+    ['这', '张', '张', '贴画。'],
+    ['壹佰', '美', '美', '元。'],
+    ['请', '帮', '帮', '忙。'],
+    ['周末', '下', '下', '棋。'],
+    ['请', '敲', '敲', '门。'],
+    ['一起', '见', '见', '面。'],
+    ['第叁', '章', '章', '节介绍。'],
+    ['车', '站', '站', '台很宽。'],
+    ['壹', '经', '经', '济指标。'],
+    ['开', '开', '心', '心地走。'],
+  ])
+    assert.deepEqual(extra(timed(parts)), [], parts.join('|'))
+})
+
+test('model safeguards for both copies hold even when lexical review skips or prefers a longer match', () => {
+  for (const parts of [
+    ['关于'.repeat(40), '经', '经', '济方面。'],
+    ['关于，', '经', '经', '济', '经', '济', '问题。'],
+    ['有空，', '读，', '读', '书。'],
+    ['请先，', '看', '看', '这里。'],
+  ]) {
+    const tokens = timed(parts)
+    const suggestions = (a: number, b: number) => ({ start: a, end: b, reason: 'model' })
+    for (const model of [[suggestions(1, 2)], [suggestions(1, 1), suggestions(2, 2)]]) {
+      const rows = roughItems(tokens, model)
+      assert.deepEqual(rows, [], parts.join('|'))
+    }
+    const rows = roughItems(tokens, [suggestions(1, 1)])
+    assert.equal(rows[0]?.reviewFirst, true, parts.join('|'))
+    assert.equal(selectRows(new Set(), rows, true).size, 0)
+    const h = initial(tokens)
+    assert.equal(edit(h, roughAction(rows)), h)
+  }
+})
+
+test('a familiar connective needs a short context and an untouched completion too', () => {
+  for (const patch of [{ trim: { left: 0, right: 0, keep: 0 } }, { waveCut: true }, { keep: 0.2 }]) {
+    const t = timed(['请先，', '所', '所', '有文件。'])
+    Object.assign(t[3], patch)
+    assert.deepEqual(extra(t), [])
+  }
+  assert.deepEqual(extra(timed(['请先'.repeat(32768), '所', '所', '有文件。'])), [])
+})

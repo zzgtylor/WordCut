@@ -59,7 +59,7 @@ try {
     try {
       const script = join(dir, 'marks.json')
       await writeFile(script, JSON.stringify(words))
-      for (const mode of ['portrait', 'rotated', 'vfr']) {
+      for (const mode of ['portrait', 'rotated', 'vfr', 'aac-gap']) {
         const path = makeSource(dir, mode)
         const raw = readFrames(path)
         assert.equal(raw.length, mode === 'vfr' ? 270 : 360)

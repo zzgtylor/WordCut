@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict'
 
 // Exercise import, two edits, draft persistence and MP4 export through the UI.
-export async function studio(browser, path, output, words, { resolution, hdr } = {}) {
+export async function studio(browser, path, output, words, { resolution, hdr, nativeAudio = false } = {}) {
   const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1366, height: 768 } })
   try {
     const button = (name) => page.getByRole('button', { name, exact: true })
     const errors = []
     page.on('pageerror', (error) => errors.push(error.message))
     page.setDefaultTimeout(180000)
+    // Exercise the small movie fallback without altering the browser's
+    // native Web Audio decoder, video support or encoders.
+    if (nativeAudio) await page.addInitScript(() => Reflect.deleteProperty(globalThis, 'AudioDecoder'))
     await page.goto('http://127.0.0.1:4298/WordCut/')
+    if (nativeAudio) assert.equal(await page.evaluate(() => typeof AudioDecoder), 'undefined')
     await button('Import').click()
     await button('Project / JSON').click()
     const files = page.locator('.import-dialog input[type=file]')

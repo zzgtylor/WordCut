@@ -4,19 +4,20 @@ import { tr } from './i18n'
 
 // A speaker can change the entire sentence after a repair cue. In this case
 // we can locate the cue, but cannot infer which earlier facts to discard.
-const cueStart = /^[哎诶誒欸唉呃哦嗯等不抱对對说說刚剛我那]/u
+const cueStart = /^[哎诶誒欸唉呃哦嗯等不抱对對说說刚剛我那这這口]/u
 // Require both an interruption and a restart. An apology or a request
 // to repeat something is meaningful speech on its own.
 const interruption =
-  /^[哎诶誒欸唉呃哦嗯]?(?:等(?:等|一下|一等|一?[会會][儿兒]?)|(?:不[对對]){1,2}|抱歉|[对對]不起|不好意思|我?(?:[刚剛][才刚剛]我?)?(?:那一?句)?[说說][错錯]了)[啊呀]?/u
+  /^[哎诶誒欸唉呃哦嗯]?(?:等(?:等|一?下|一等|一?[会會][儿兒]?)|(?:不[对對]){1,2}|抱歉|[对對]不起|不好意思|我?(?:[刚剛][才刚剛]我?)?(?:[这這那]一?句)?(?:[说說][错錯]|口[误誤])了)[啊呀]?/u
 const restart =
-  /^(?:[让讓]?我)?(?:再?重(?:新)?[说說講讲錄录来來]|[从從][头頭]再?[说說])(?:一遍|一次|一下)$/u
+  /^(?:[让讓]?我)?(?:再?重(?:新)?[说說講讲錄录来來]|[从從][头頭]再?[说說讲講])(?:一遍|一次|一下)$/u
 function isRestart(lead: string, rest: string, stopped: boolean) {
   if (restart.test(rest)) return true
-  if (/(?:不[对對]|[说說][错錯]了)/u.test(lead))
+  if (/(?:不[对對]|[说說][错錯]了|口[误誤]了)/u.test(lead))
     return (
       /^(?:我)?(?:重(?:新)?[来來][过過]|再[来來]一[遍次])$/u.test(rest) ||
-      (stopped && /^我?重[来來]$/u.test(rest))
+      /^(?:[让讓]?我)再[说說讲講](?:一遍|一次)$/u.test(rest) ||
+      (stopped && /^(?:[让讓]?我)?重(?:新)?[来來说說讲講录錄]$/u.test(rest))
     )
   return stopped && /^[让讓]?我重(?:新)?[说說录錄讲講]$/u.test(rest)
 }
@@ -25,8 +26,8 @@ const speech = /[\p{L}\p{N}]/u
 const negativeStart = /^[不未勿没沒别別無无非莫甭禁唔]/u
 const pronoun = /^(?:我|你|他|她|I)$/u
 const stop = /[。．.…⋯]$/u
-const context =
-  /(?:[说說讲講读讀写寫叫讓让]|例如|比如|不是|不要|[没沒]有|不能|[别別])[哎诶誒欸唉呃哦嗯]?我?(?:[刚剛][才刚剛]我?)?(?:那一?句)?$/u
+export const restartContext =
+  /(?:[说說讲講读讀写寫问問叫讓让]|例如|比如|不是|不要|[没沒]有?|不能|[别別])[哎诶誒欸唉呃哦嗯]?我?(?:[刚剛][才刚剛]我?)?(?:[这這那]一?句)?$/u
 
 // Only grammatical openings. Ordinary reduplication (看看, 慢慢, 妈妈),
 // repeated numbers, emphasis and negation should not become retakes.
@@ -53,6 +54,9 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
       !t.protected &&
       !t.deleted &&
       !t.breakBefore &&
+      !t.reviewBefore &&
+      !t.trim &&
+      !t.waveCut &&
       t.keep === undefined &&
       t.text.length <= 100 &&
       t.end > t.start
@@ -74,6 +78,8 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
         gap.deleted ||
         gap.protected ||
         gap.breakBefore ||
+        gap.trim ||
+        gap.waveCut ||
         gap.mediaOnly ||
         gap.keep !== undefined ||
         needsGapReview(gap) ||
@@ -95,7 +101,7 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
       if (!clean(j) || !follows(j + 1, 0.35) || stop.test(tokens[j].text)) break
       before = tokens[j].text.trim() + before
     }
-    if (context.test(before.replace(/[,，:：]/gu, '')) || /[问問:：]$/u.test(before)) return
+    if (restartContext.test(before.replace(/[,，:：]/gu, '')) || /[问問:：]$/u.test(before)) return
     let fragment = ''
     for (let end = start; end < start + 4; end++) {
       if (end > start && (!follows(end, 0.35) || /[,，]$/u.test(tokens[end - 1].text))) break
@@ -106,9 +112,13 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
       if (n > 4 || tokens[end].end - tokens[start].start > n * 0.46 + TIME_EPSILON) break
       if (n > 1 && !shortOpening.test(fragment)) continue
       if (before.replace(/[,，]$/u, '').endsWith(fragment)) continue
+      // A brief quiet hesitation can separate two complete openings.
+      // Never include it in either proposed cut, or bridge it for one syllable.
+      const second = adjacent(end, 1)
+      if (second < 0 || (n === 1 && (second !== end + 1 || !follows(second, 0.35)))) continue
       let next = '',
-        last = end
-      for (let k = end + 1; next.length <= 2 * n && follows(k, 0.35); k++) {
+        last = second
+      for (let k = second; next.length <= 2 * n && (k === second || follows(k, 0.35)); k++) {
         const part = tokens[k].text.trim()
         if (!part) break
         if (next.length < n) last = k
@@ -129,7 +139,7 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
         )
           continue
       }
-      return { end, last }
+      return { end, second, last }
     }
   }
   for (let i = 0; i < tokens.length; i++) {
@@ -191,7 +201,7 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
       found.push({
         start: i,
         end: short.end,
-        preserve: [short.end + 1, short.last],
+        preserve: [short.second, short.last],
         reviewFirst: true,
         reason: tr(
           '短语连续起了两次头。请试听，确认是否保留后一遍。',
@@ -214,7 +224,8 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
       if (k < 0) break
       lead = tokens[k].text + lead
     }
-    if (context.test(lead.replace(/[\s,，：:。．.…⋯]/gu, ''))) continue
+    const otherSpeaker = /[他她你您它](?:[刚剛][才刚剛])?(?:[这這那]一?句)?$/u.test(lead)
+    if (restartContext.test(lead.replace(/[\s,，：:。．.…⋯]/gu, ''))) continue
     let key = ''
     for (let j = i; j < Math.min(i + 22, tokens.length);) {
       const cur = tokens[j]
@@ -226,6 +237,7 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
       const opening = interruption.exec(key)?.[0]
       if (
         opening &&
+        !(otherSpeaker && /口[误誤]了/u.test(opening) && !opening.includes('我')) &&
         isRestart(opening, key.slice(opening.length), stop.test(cur.text)) &&
         speech.test(tokens[next].text) &&
         !/^[!?！？]/u.test(tokens[next].text)
@@ -255,9 +267,56 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
 // Match only complete, separately timed copies, even when their ASR word
 // boundaries differ. Never invent a cut point inside a word.
 const single = /^[我你他她它咱就在这這那是有还還会會也都要为為]$/u
+// An isolated start of a function word can repeat without the whole word
+// repeating. Require the completion too, so 反反复复 stays intact.
+const lexicalWords = (() => {
+  if (typeof Intl.Segmenter !== 'function') return null
+  const words = new Intl.Segmenter('zh-Hans', { granularity: 'word' })
+  return typeof words.segment('').containing === 'function' ? words : null
+})()
+const clipped =
+  /^(?:所[以有]|自[己身]|每[个個次天年周月]|反正|另外|特[别別]|[当當][然时時初]|可[能以]|只[有是要]|[虽雖]然|[应應][该該]|其[实實]|[现現]在|[然以][后後]|比[较較]|因[为為]|如果|而且|包括|或[者是]|[总總]之)/u
 const protectedText = /[不勿未没沒别別無无非莫甭禁唔零〇一二三四五六七八九十百千万萬亿億两兩]/u
 const deliberate =
   /^(?:非常|特别|特別|真的|小心|注意|加油|再[见見]|[谢謝][谢謝]|[对對]的|[可真]好|太好|[请請]停|停下|快点|快點|[赶趕][紧緊]|重要|[很更最].*)$/u
+
+// A repeated verb can be an invitation to do something briefly (读读书).
+// Segmenters can also split nouns at common suffixes (办公 | 室). In either
+// case a repeated character alone is too weak a reason to propose a cut.
+const commonDoubling =
+  /[好很最太多慢快真小大对對老少高低常特单單仅僅等看想听聽说說试試读讀写寫爬弹彈遛开開摆擺游遊帮幫握讲講填浇澆扫掃理吃喝玩走跑下敲见見唱跳练練找坐聊逛买買卖賣问問做打放洗画畫学學拉拿换換摸散转轉]/u
+// An apparent restart can straddle a name and the following word, as in
+// 李强 | 强调. Check the local clause even when a timestamp spans sentences.
+const commonSurname =
+  /^[李王张張刘劉陈陳赵趙黄黃周吴吳徐孙孫胡朱高林何郭马馬罗羅梁宋郑鄭谢謝韩韓唐冯馮于董萧蕭程曹袁邓鄧许許傅沈曾彭吕呂苏蘇卢盧蔡蒋蔣贾賈丁魏薛叶葉余潘杜戴夏钟鍾汪田任姜范方石姚谭譚金陆陸文]$/u
+const nounEnding = /[室章馆館店厅廳屋厂廠校站型院园園区區路市县縣村镇鎮场場门門局所]/u
+const digitEnd = /[零〇一二三四五六七八九十百千万萬亿億两兩壹贰貳叁參肆伍陆陸柒捌玖拾佰仟\p{N}]$/u
+
+// In 经 | 经 | 济 the second 经 starts a word. In 请 | 看 | 看 | 电影
+// both 看 can be intentional. Ask for review only when the same word starts
+// at the second syllable and survives removing the first one.
+function repeatsWordStart(before: string, syllable: string, after: string) {
+  if (
+    !lexicalWords ||
+    /(?:^|[，,。．.？?！!；;：:])\p{Script=Han}$/u.test(before) ||
+    /[这這那每哪]$/u.test(before) ||
+    !/^\p{Script=Han}/u.test(after) ||
+    after[0] === after[1] ||
+    commonDoubling.test(syllable) ||
+    (before.length > 0 && nounEnding.test(syllable))
+  )
+    return false
+  const pair = syllable + syllable
+  if (lexicalWords.segment(pair).containing(0)?.segment === pair) return false
+  const pos = before.length
+  const original = lexicalWords.segment(before + pair + after)
+  if (original.containing(pos)?.segment !== syllable) return false
+  if (pos && commonSurname.test(original.containing(pos - 1)?.segment ?? '')) return false
+  const word = original.containing(pos + 1)?.segment
+  if (!word || !/^\p{Script=Han}{2,4}$/u.test(word) || protectedText.test(word)) return false
+  const remaining = lexicalWords.segment(before + syllable + after).containing(pos)
+  return remaining?.index === pos && remaining.segment === word
+}
 
 export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) => boolean) {
   const pairs: { first: number; end: number; last: number; width: number }[] = []
@@ -318,8 +377,7 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
       text += parts[j]
       if (text.length > 8 || protectedText.test(text)) break
       if (!parts[j + 1] || parts[j + 1][0] !== text[0]) continue
-      if (text.length === 1 ? !single.test(text) : /^(.+)\1+$/u.test(text) || deliberate.test(text))
-        continue
+      if (text.length > 1 && (/^(.+)\1+$/u.test(text) || deliberate.test(text))) continue
       let second = '',
         last = j
       while (second.length < text.length && parts[last + 1] && !comma(last + 1) && follows(last + 1)) {
@@ -328,13 +386,35 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
       if (second !== text) continue
       const before = nearby(i, -1).replace(/[,，]$/u, '')
       const after = nearby(last, 1)
+      if (text.length === 1 && !single.test(text)) {
+        const next = tokens[last + 1]
+        if (
+          !next ||
+          next.trim ||
+          next.waveCut ||
+          next.keep !== undefined ||
+          blocked(last + 1) ||
+          before.length > 64 ||
+          after.length > 64 ||
+          digitEnd.test(before)
+        )
+          continue
+        if (!clipped.test(text + after) && !repeatsWordStart(before, text, after)) continue
+        // The same syllable may complete the previous word (原因 | 因为).
+        // If no segmenter can confirm a boundary, skip this extra hint.
+        if (
+          before &&
+          lexicalWords?.segment(before + text).containing(before.length)?.index !== before.length
+        )
+          continue
+      }
       if (
         !/^\p{Script=Han}/u.test(after) ||
-        negativeStart.test(after) ||
+        (negativeStart.test(after) && !(text === '特' && /^[别別]/u.test(after))) ||
         /[!?！？]/u.test(after) ||
         after.startsWith(text) ||
         before.endsWith(text) ||
-        context.test(before) ||
+        restartContext.test(before) ||
         /[问問:：不未勿没沒别別無无非莫甭禁唔“‘「『«"'＂＇]$/u.test(before) ||
         (text === '有' && /^[效限关關益用]/u.test(after))
       )

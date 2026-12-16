@@ -34,6 +34,10 @@ An earlier temporary Chrome run stopped waiting for “Saved” after ten minute
 
 In the temporary 8 h WAV run with 86,389 timed entries the editor reached **Edits saved** in 10.07 s, exported a 14,585,343-byte JSON backup containing the cut, and reopened the cut after relinking in 8.92 s. Undo restored the last word. Cancellation committed zero bytes. A full-file retry exceeded the test handle's private storage quota. Choosing **WAV → Export range** bypassed that storage. We downloaded all 16 sections separately and verified each header, sample rate and channel count. The concatenated PCM contained 691,200,000 samples. Its SHA-256 matched the single WAV saved by Safari after stripping the WAV headers. This demonstrates the recovery path. The OS picker was outside this test.
 
+In a second temporary session with the same dense transcript, the edits were saved in 6.58 s and reloaded after relinking in 5.42 s. Again the full WAV exceeded the available storage. All 16 downloaded sections passed the same PCM check.
+
+We also delayed two browser events in isolated Chrome sessions with a short recording. With the database open request stalled, the editor reported an unconfirmed result after 15.48 s. We downloaded the current JSON, restored access, retried and verified the saved cut after reloading. When we held the write completion callback past the 90 s deadline, the backup contained the cut both during the wait and after the timeout. The late callback did not turn the warning into a success. Reopening the committed draft and undoing the cut worked. These controlled delays test recovery from a missing signal, without establishing the cause of the earlier ten-minute wait.
+
 ## Safari on macOS
 
 Safari 27.3 ran the built editor in a same-origin frame on localhost. The outer page passed files selected in Safari and timed JSON to the editor. We checked the waveform, selected and cut the last word, saved, reloaded, checked the cut, undid it and rendered WAV. The harness inspected each download's header, byte length and final second. For the 8 h WAV case we also saved the download to disk. We cancelled and retried the 3 h WAV. A separate user-initiated playback check advanced near the end of the 8 h recording.
@@ -53,6 +57,8 @@ Four of these six forced reloads produced a handled `NotReadableError` from back
 
 In a separate run we put a timed word at 10%, 50% and 99% in each recording. With only the editor muted, we selected each marker, checked its source timestamp, played and paused. In all 18 cases the first scheduled audio block was non-silent and the playhead advanced by more than 240 ms. With 86,389 timed entries, the 8 h WAV and MP3 took 16.77 and 6.31 seconds respectively to save. Reload and undo took 0.88 and 6.01 seconds, and WAV render took 46.23 and 86.96 seconds. The 8 h WAV's 165 blocks of up to 8 MiB matched the earlier download in both transcript modes.
 
+We repeated the dense 8 h runs with WAV and MP3 input. Both saved, reopened, restored the deleted word on undo and rendered to browser storage. The WAV output matched a separate Node render over 165 PCM blocks of up to 8 MiB. This comparison uses rendered PCM because 16-bit conversion can round individual source samples by one unit. A forced refresh still interrupted a background read in the outgoing MP3 page. The reopened draft and verified export succeeded.
+
 ### Checking the MP3 timeline
 
 The [WebKit reader](../src/mp3Windows.ts) checks timestamps, includes decoding context on each side of a page and compensates for a measured 529-sample decoder delay. We sequentially decoded the 8 h MP3 with FFmpeg. In both transcript modes, 200 ms of Safari output centered at 6, 8, 16, 32, 3,600, 3,888, 14,392, 22,224, 28,776, 28,784, 28,792 and 28,797 seconds had normalized correlation 1.00000 (rounded) with that reference at zero shift. The peak within ±1,200 samples also occurred at zero. The final four windows contained speech. This checks the encoded timeline, including its delay relative to the original WAV.
@@ -63,34 +69,42 @@ For a manual check, open a long recording with a matching transcript, play the l
 
 ## Phone recordings
 
-We used two public [Immich test assets](https://github.com/immich-app/test-assets/tree/ee92ed3e9e209a07a8a6ed5e7f78e58f73f04034/videos). Both use HEVC and AAC with variable frame intervals and a −90° rotation tag. We edited the original files on the Mac. We did not run the editor on those phones.
+We opened five public camera files on a Mac, removed 1.920–3.174 s and 5.910–7.421 s, then exported each timeline in desktop Safari, Chrome and the CLI. The browsers reopened a saved draft before rendering. The iPhone and Pixel files have variable frame intervals and a −90° rotation tag.
 
-| Recording | Source | Edited duration | Studio MP4 | CLI MP4 |
+| Recording | Source | Planned edit | Studio MP4 | CLI MP4 |
 | --- | --- | ---: | --- | --- |
-| iPhone 12 Pro · `train.mov` | 1920 × 1080, 10-bit HLG, 44.1 kHz | 18.973 s | 720 × 1280 | 1080 × 1920 |
-| Pixel 6 Pro · `waterfall.mp4` | 3840 × 2160, SDR, 48 kHz | 7.594 s | 720 × 1280 | 2160 × 3840 |
+| iPhone 12 Pro · `train.mov` | 1920 × 1080 HEVC, 10-bit HLG, 44.1 kHz | 18.973 s | 720 × 1280 | 1080 × 1920 |
+| Pixel 6 Pro · `waterfall.mp4` | 3840 × 2160 HEVC, SDR, 48 kHz | 7.594 s | 720 × 1280 | 2160 × 3840 |
+| Galaxy A3 · `galaxy-a3.mp4` | 1920 × 1080 H.264, 48 kHz | 8.008 s | 1280 × 720 | 1920 × 1080 |
+| Redmi S2 · `redmi-s2.mp4` | 1920 × 1080 H.264, 48 kHz | 8.197 s | 1280 × 720 | 1920 × 1080 |
+| Redmi S2 · `redmi-s2-4k.mp4` | 3840 × 2160 H.264, 48 kHz | 8.145 s | 1280 × 720 | 3840 × 2160 |
 
-We cut 1.920–3.174 s and 5.910–7.421 s. Studio also reloaded the saved draft. All six outputs from Safari, Chrome and the CLI decoded upright as H.264 and AAC. The largest difference between planned and container duration was 6.27 ms. The corresponding maximum across individual audio and video tracks was 7.61 ms. No source location tag was found in the outputs.
+We also rendered the Galaxy A3 file in Chrome with `AudioDecoder` unavailable. All 16 outputs decoded in the intended orientation as H.264 with AAC. All container and individual track durations were within 15.74 ms of the plan. No source location tag was found in the outputs.
 
-For each output we compared the first and last frames plus two frames per retained clip against the source timestamps. The best match within roughly one 30 fps frame had normalized luma correlation of at least 0.956 across 48 checks. For audio we compared 200 ms windows centered 200 ms inside either end of each clip, searching ±90 ms at 16 kHz. Across 36 windows the maximum absolute offset was 11.19 ms and minimum correlation was 0.969. These checks can catch the wrong clip, orientation or a timing error. They cannot establish lip sync, perceived quality or HDR grading accuracy.
+The Galaxy A3 file has a gap in the opening AAC timestamps and audio continues after the picture ends. We checked the quiet lead-in, matched the last five moving frames in order and verified six black frames over the audio tail. A synthetic video with a gap in the opening AAC timestamps gave a maximum difference between tone and flash of 0.07 ms in Chrome and 0.11 ms in the CLI.
+
+We matched the first and last visible frames plus two picture samples per retained clip against source timestamps. Across 128 checks the best match within about one 30 fps frame had normalized luma correlation of at least 0.956. For audio, we placed decoded samples at their presentation timestamps before comparing 200 ms windows near both ends of each retained clip. When the first window was silent we checked silence separately and moved the comparison forward. Searching ±90 ms at 16 kHz, the maximum measured offset in 96 windows was one sample (0.0625 ms) and the minimum correlation was 0.966. These short clips cannot establish lip sync, color accuracy, long-video stability or compatibility with browsers running on the phones themselves.
 
 In a separate Chrome check we kept seconds 1–3 of the Pixel recording followed by seconds 1–3 of the iPhone recording. Four deleted timestamps survived a reload. The second source triggered an HDR warning, which disappeared when we cut its last retained portion. The mixed file was 4.000 s long. All six picture probes and four audio probes matched the intended source.
 
 ### Reproduce the phone checks
 
-Download the original `train.mov` and `waterfall.mp4` from the linked revision into the same local directory. [The script](../scripts/check-phones.mjs) verifies each file's SHA-256. No recordings are bundled or uploaded. Run after building the app, with Chrome capable of decoding HEVC, port 4298 free, and FFmpeg with libx264, AAC, zscale and tonemap plus ffprobe. Add `--cli-only` to run the FFmpeg checks without Chrome. Native Safari and the mixed timeline were separate manual runs.
+For the portrait test, save `train.mov` and `waterfall.mp4` from the pinned [Immich test assets](https://github.com/immich-app/test-assets/tree/ee92ed3e9e209a07a8a6ed5e7f78e58f73f04034/videos). For the landscape test, use the original sample videos from GSMArena's [Galaxy A3 review](https://www.gsmarena.com/samsung_galaxy_a3-review-1199p8.php) and [Redmi S2 review](https://www.gsmarena.com/xiaomi_redmi_s2_y2-review-1781p5.php). Save the 1080p and 4K clips with the names in the table. [The script](../scripts/check-phones.mjs) verifies SHA-256 before reading each recording. No recordings are bundled or uploaded.
+
+Run after building the app, with port 4298 available, Chrome with the required decoders, ffprobe and FFmpeg with libx264, AAC, zscale and tonemap. Each command needs only the files for that orientation. Add `--cli-only` to test without Chrome. We tested Safari and the mixed timeline separately.
 
 ```sh
-node --import tsx scripts/check-phones.mjs /path/to/test-assets/videos
+node --import tsx scripts/check-phones.mjs /path/to/videos
+node --import tsx scripts/check-phones.mjs /path/to/videos --landscape
 ```
 
 Browser MP4 is SDR. The CLI tone maps HLG and PQ to Rec.709. The iPhone recording tested HLG. PQ was covered with synthetic video. For HDR delivery export XML, relink the original media and grade in your editor.
 
 ### 中文实测说明
 
-桌面 Safari 和 Chrome 均完成 1、3、8 小时 WAV 与 MP3 的末尾剪辑、保存、重载、撤销和 WAV 导出。长文件是测试音，只有最后 30 秒为示例人声。另测了带 86,389 个时间标记的 8 小时长文稿。Safari 曾在旧版本导出时自动重载，新版六项连测和两项密集文稿导出都已通过。强制刷新前仍可见后台预读警告。临时 Chrome 会话无法缓存整份 8 小时原片时，剪辑和撤销记录仍可保存，重新打开需选择原片。若显示超时，请保留原片并先备份 JSON。临时会话关闭后，草稿可能消失。
+桌面 Safari 和 Chrome 均完成 1、3、8 小时 WAV 与 MP3 的末尾剪辑、保存、重载、撤销和 WAV 导出。长文件是测试音，只有最后 30 秒为示例人声。另测了带 86,389 个时间标记的 8 小时长文稿。Safari 曾在旧版本导出时自动重载，新版六项连测和两项密集文稿导出都已通过。强制刷新前仍可见后台预读警告。临时 Chrome 会话无法缓存整份 8 小时原片时，剪辑和撤销记录仍可保存，重新打开需选择原片。另模拟了数据库打开卡住和写入完成通知延迟，两次均提示结果未确认，均可备份当前剪辑。若显示超时，请保留原片并先备份 JSON。临时会话关闭后，草稿可能消失。
 
-实拍素材来自 iPhone 12 Pro 和 Pixel 6 Pro，在 Mac 上用 Safari、Chrome 和命令行分别导出。六份成片方向正确，容器时长与计划相差最多 6.27 毫秒。音频抽查的最大偏移为 11.19 毫秒。手机浏览器、更多机型、长视频和人声口型仍需验证。[分享一次试用结果](https://github.com/zzgtylor/WordCut/discussions/21)时请省略录音、文件名和私人内容。
+在 Mac 上用 Safari、Chrome 和命令行测试了 iPhone 12 Pro、Pixel 6 Pro、Galaxy A3 和 Redmi S2 拍摄的 5 份横竖屏原片。另测了 Chrome 无法使用 AudioDecoder 时的兼容路径。16 份成片方向正确，容器与各轨时长和计划的差值均在 15.74 毫秒以内。按音频时间戳对齐参考信号后，96 个窗口中测得的最大偏移为一个 16 kHz 采样点。手机浏览器、更多机型、长视频和人声口型仍需验证。[分享一次试用结果](https://github.com/zzgtylor/WordCut/discussions/21)时请省略录音、文件名和私人内容。
 
 ## Node WAV checks
 
