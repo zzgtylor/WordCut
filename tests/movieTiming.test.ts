@@ -24,6 +24,8 @@ function movie(
     edits?: boolean
     repeat?: boolean
     tkhd?: number
+    media?: number
+    clock?: number
   } = {},
 ) {
   const width = opt.large ? 8 : 4
@@ -47,7 +49,13 @@ function movie(
       'trak',
       box('tkhd', prefix, u32(id), u32(0), time(len)),
       edits ? edit : Buffer.alloc(0),
-      box('mdia', box('hdlr', u32(0), u32(0), Buffer.from(name))),
+      box(
+        'mdia',
+        box('hdlr', u32(0), u32(0), Buffer.from(name)),
+        name === 'soun' && opt.media !== undefined
+          ? box('mdhd', prefix, u32(opt.clock ?? 48000), time(opt.media))
+          : Buffer.alloc(0),
+      ),
     )
   return box(
     'moov',
@@ -63,6 +71,34 @@ const file = (data: Buffer) =>
     [new Uint8Array(box('ftyp')), new Uint8Array(box('mdat', Buffer.alloc(4000))), new Uint8Array(data)],
     'a.mp4',
   )
+
+test('unedited phone AAC accepts a partial final packet only with matching media and track clocks', async () => {
+  const gap = { rate: 48000, first: 0, missing: 325 }
+  // Galaxy A3 records 505 packets. The second starts at sample 1349 and
+  // the last decodes only 699 samples. There is no edit list.
+  const end = 517445 / 48000
+  const media = 517120
+  const seconds = media / 48000
+  const source = (opt = {}) => file(movie(media, 507359, { edits: false, media, ...opt }))
+  for (const large of [true, false]) {
+    const duration = await aacPresentationEnd(source({ large }), end, undefined, gap)
+    assert.equal(duration, seconds)
+  }
+  assert.equal(await aacPresentationEnd(source(), end), end)
+  assert.equal(await aacPresentationEnd(source(), end, undefined, { ...gap, first: 42 }), end)
+  for (const opt of [
+    { clock: 44100 },
+    { tkhd: media - 100 },
+    { media: undefined },
+    { media: 0 },
+    { fragmented: true },
+    { repeat: true },
+  ])
+    assert.equal(await aacPresentationEnd(source(opt), end, undefined, gap), end)
+  for (const bad of [media - 1, media + 1024, media + 5000])
+    assert.equal(await aacPresentationEnd(source(), bad / 48000, undefined, gap), bad / 48000)
+  assert.deepEqual(movieDurationPatches(movie(media, 507359, { edits: false, media }), 40, 10.77), [])
+})
 
 test('presentation length respects short AAC end edits, including a leading gap and 64-bit timestamps', async () => {
   for (const large of [true, false]) {

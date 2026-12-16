@@ -18,6 +18,7 @@ import {
   canEncodeAudio,
   canEncodeVideo,
 } from 'mediabunny'
+import { correctAvcRange } from './avcRange'
 import { paintCaption, activeCues, type BurnIn } from './captionStyle'
 import { sourceFrames } from './exports'
 import { movieDurationPatches } from './movieTiming'
@@ -218,8 +219,12 @@ export async function encodeMp4(
         yield* movieFrames(new VideoSampleSink(v), segment, asset.picture, width, height)
       }
     }
+    const apple = /Apple/i.test(navigator.vendor)
     const picture = new VideoSampleSource({
       codec: 'avc',
+      onEncodedPacket(_packet, meta) {
+        correctAvcRange(meta?.decoderConfig, apple)
+      },
       quality,
       latencyMode: 'quality',
       sizeChangeBehavior: 'contain',

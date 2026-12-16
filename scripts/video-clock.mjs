@@ -18,8 +18,16 @@ const ff = (...args) =>
 export function makeSource(dir, mode) {
   const path = join(dir, mode + '.mp4')
   const rotated = mode === 'rotated'
+  // A phone can timestamp the second AAC packet much later than the end
+  // of the first 1024 decoded samples. Place it at sample 4539 here. Move
+  // the tones earlier in the input so they still coincide with the flashes
+  // on the container clock, accounting for the encoder's priming packet.
+  const lead = mode === 'aac-gap' ? 4539 : 0
+  const delay = lead / 48000
   const flashes = pulses.map((f) => 'between(n,' + f + ',' + (f + 5) + ')').join('+')
-  const sounds = pulses.map((f) => 'between(t,' + f * step + ',' + (f + 6) * step + ')').join('+')
+  const sounds = pulses
+    .map((f) => 'between(t,' + (f * step - delay) + ',' + ((f + 6) * step - delay) + ')')
+    .join('+')
   // Binary index at the top and a permanent white strip at the bottom reveal
   // cuts, repeated frames, flips and rotation. The centre flashes with the tone.
   const filter = [
@@ -41,7 +49,7 @@ export function makeSource(dir, mode) {
     '-f',
     'lavfi',
     '-i',
-    "aevalsrc='0.6*sin(2*PI*800*t)*(" + sounds + ")':s=48000:d=12.012",
+    "aevalsrc='0.6*sin(2*PI*800*t)*(" + sounds + ")':s=48000:d=" + (12.012 - delay),
     '-vf',
     filter.join(','),
     '-fps_mode',
@@ -60,8 +68,27 @@ export function makeSource(dir, mode) {
     'aac',
     '-b:a',
     '128k',
+    ...(lead ? ['-bsf:a', "setts=ts='if(eq(N,0),0,TS+" + lead + ")'"] : []),
     input,
   )
+  if (lead) {
+    const probe = execFileSync('ffprobe', [
+      '-v',
+      'error',
+      '-select_streams',
+      'a:0',
+      '-show_entries',
+      'packet=pts',
+      '-of',
+      'json',
+      input,
+    ])
+    const { packets } = JSON.parse(probe)
+    assert.deepEqual(
+      packets.slice(0, 3).map((p) => p.pts),
+      [0, lead, lead + 1024],
+    )
+  }
   if (rotated) ff('-display_rotation', '90', '-i', input, '-c', 'copy', path)
   return path
 }

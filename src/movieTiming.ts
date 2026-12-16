@@ -1,4 +1,5 @@
 import type { StreamTargetChunk } from 'mediabunny'
+import type { AacGap } from './aacTiming'
 
 // MP4 AAC can have a partial last packet. The edit list tells a player
 // how much to present. Packet timestamps alone include encoder padding.
@@ -59,6 +60,12 @@ function readTimeline(bytes: Uint8Array) {
   const sound = tracks.filter((t) => t.kind === 'soun')
   if (sound.length !== 1) return
   const track = sound[0].duration
+  if (!parts(sound[0].data).some((b) => b.type === 'edts')) {
+    const mdhd = child(child(sound[0].data, 'mdia'), 'mdhd')
+    const rate = mdhd.getUint32(4 + 2 * size(mdhd))
+    const frames = field(mdhd, 8 + 2 * size(mdhd)).value
+    return { scale, track, media: { rate, frames } }
+  }
   const edits = child(child(sound[0].data, 'edts'), 'elst')
   const step = size(edits)
   const count = edits.getUint32(4)
@@ -83,7 +90,12 @@ function readTimeline(bytes: Uint8Array) {
 }
 
 /** Skip mdat with bounded slices. Ignore unknown and fragmented layouts. */
-export async function aacPresentationEnd(file: Blob, packetEnd: number, signal?: AbortSignal) {
+export async function aacPresentationEnd(
+  file: Blob,
+  packetEnd: number,
+  signal?: AbortSignal,
+  gap?: AacGap,
+) {
   signal?.throwIfAborted()
   try {
     let offset = 0
@@ -96,7 +108,23 @@ export async function aacPresentationEnd(file: Blob, packetEnd: number, signal?:
         const bytes = new Uint8Array(await file.slice(offset, offset + length).arrayBuffer())
         signal?.throwIfAborted()
         const t = readTimeline(bytes)
-        if (t) {
+        if (t?.media) {
+          // Some phones have no edit list. The media clock is sample-accurate,
+          // while the track duration is rounded to movie ticks. Trust a partial
+          // last AAC frame only if both clocks independently confirm the end.
+          const { rate, frames } = t.media
+          const end = frames / rate
+          const padding = Math.round(packetEnd * rate) - frames
+          if (
+            gap?.first === 0 &&
+            rate === gap.rate &&
+            frames > 0 &&
+            Math.abs(end * t.scale - t.track.value) <= 1 &&
+            padding > 0 &&
+            padding < 1024
+          )
+            return end
+        } else if (t) {
           const end = t.track.value / t.scale
           if (end > 0 && end < packetEnd && packetEnd - end <= 0.1) return end
         }
@@ -119,7 +147,7 @@ export function movieDurationPatches(
 ): StreamTargetChunk[] {
   try {
     const t = readTimeline(data)
-    if (!t || t.empty) return []
+    if (!t || t.media || t.empty) return []
     const end = Math.round(seconds * t.scale)
     if (
       !Number.isSafeInteger(end) ||
