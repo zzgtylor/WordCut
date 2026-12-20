@@ -8,6 +8,12 @@ Quoted interjections, questions, speaker changes and repeated negative instructi
 
 字幕预览、烧录和 SRT / WebVTT 文件使用相同的字素边界规则。文件导出以每行约 42 个显示列为目标，计入说话人名字，优先保留完整的拉丁单词和组合表情，尽量避免标点出现在行首。播放器仍可按自己的屏幕宽度重新排版。换行不增加时间戳，真实的重叠发言可以保留同时显示的字幕。
 
+## Timing and review
+
+[Word timing](../src/textTiming.ts) preserves the outside of the selection and gives each Chinese character or word an estimated interval. A waveform dip is a hint. Listen before applying, especially when the text is a translation. [Search checks](../tests/matches.test.ts) cover partial and repeated matches. [Movement checks](../src/sequence.ts) compare the source intervals retained before and after a move. A move can be blocked if a neighboring trim would expose or drop media.
+
+New on-device transcriptions use [per-channel quiet intervals](../src/speechGaps.ts) to look for missed pauses. Existing timestamps remain in place when opening an older draft. [Quieter edges](../src/acoustics.ts) can shorten a proposed removal. Existing adjustments, uncertain boundaries and short words limit this change. [Review cuts](../src/cutReview.ts) groups adjoining removals. Restoring a group brings back the full interval, including shortened gaps. To keep only part of it, reapply the smaller edit after restoring.
+
 ## Phone recordings
 
 See [desktop tests with real phone recordings](./benchmarks.md#phone-recordings) for the HEVC clips, exact cuts and measured offsets. Studio preflights video files that contribute frames to the edit. A later HDR clip can trigger the SDR warning. Removing every frame from an incompatible clip takes it out of this check. Retain original files if you plan to undo a cut or relink XML.

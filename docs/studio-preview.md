@@ -28,6 +28,15 @@
 
 </details>
 
+### 精剪一句话
+
+1. 用上面的中英字幕示例搜索「面包店」。第一次命中的字幕从 6.973 秒到 10.047 秒。按退格键会先显示整段字幕和成片时长变化。两者相差约 0.16 秒，来自字词之间的空白和保留的起音。请先试听。译文的位置只能作为参考。
+2. 在确认框点「逐字对齐」。编辑器按文字估计时间，保留选区外沿。点一个字，试听它和相邻的字。可以拖动分界、输入精确到毫秒的时间或按波形重新估算。静音点也可能落在词里。「应用对齐」后，检查重新选中的几个字，再决定是否删除。
+3. 想改错别字，双击或选中连续文字后按回车。回车保存，Esc 取消。文字变化只影响文稿和字幕。字数改变时可以重新对齐。左右键移动文字光标，按住 Shift 扩展选区。用鼠标拖动已选文字会同步移动声音和画面。
+4. 选择「剪口微调 → 自动优化剪口」，循环试听再应用。多处剪辑可直接打开「复核剪口」，从此处连播或为待复核项寻找更安静的分界。逐个接受或恢复。只在这次窗口中保留复核进度。点击「应用复核」一次提交所有改动，撤销一次即可恢复。
+
+请选同一人、同一来源的连续文字。每次最多 180 秒、240 项。先恢复选区内的删减，避开锁定发言和已标出的停顿。每项至少需 20 毫秒。粗剪提示共用时间戳时，可跳到对齐窗口，离开前未应用的选择会清除。对齐后再运行粗剪。
+
 ### 十二个工具
 
 | 入口 | 操作和边界 |
@@ -75,6 +84,15 @@
 4. Choose **Export → MP4**, turn on **Burn captions into MP4**, preview the style and export. For toggleable subtitles, export a clean MP4 and a separate SRT or VTT. Keep a JSON backup and all originals for further editing.
 
 To try the same edit using translated captions, import [before.mp4](../public/examples/before.mp4) with [before.zh.srt](../public/examples/before.zh.srt). The audio stays in English. Select [Sam’s first two cues](./images/select-transcript-zh.png) and press Backspace. With only [this cut](./images/cut-transcript-zh.png), the exported video runs about 25 seconds and the SRT contains 9 cues instead of 11.
+
+### Cut part of a sentence
+
+1. Import [before.mp4](../public/examples/before.mp4) with [before.zh.srt](../public/examples/before.zh.srt). Search for **面包店** (bakery) and press Backspace. The first hit shares a 3.074-second cue. Check the preview before cutting. The output can shrink more because gaps between words also affect the join. This translation follows English audio.
+2. Choose **Align words**. Listen to a unit or a pair. Drag a boundary or type seconds to three decimal places. **Snap all to dips** looks for nearby quiet points. A quiet point can fall inside speech. Apply timing, check the reselected words and listen before deleting them. The outer edges stay fixed.
+3. Double-click or select a phrase and press Enter to correct it. Enter saves and Escape cancels. The recording stays intact. If the number of units changes, align again. With text selected, arrows move by word and Shift extends the selection. Drag an existing selection to move its sound and picture.
+4. Try **Fine trim → Optimize cut** and loop the preview. For several cuts, choose **Review cuts → Play through**. You can request quieter edges, discard a suggestion, accept a cut or restore the original media. Decisions last for this dialog. **Apply review** commits changes together. Undo once to reverse them.
+
+Choose a continuous passage within one speaker and source, up to 180 seconds and 240 units, each at least 20 ms. Avoid locked speech and pause markers. Restore prior deletions first. If Rough Cut flags shared timing, aligning leaves its preview and clears uncommitted choices. Run it again after alignment.
 
 ### Tools at a glance
 

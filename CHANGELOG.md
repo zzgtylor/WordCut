@@ -2,6 +2,20 @@
 
 See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versioned downloads. Changes on `main` can precede a release.
 
+## v0.6.0 · 2026-12-20
+
+- Split a subtitle into Chinese characters or words. Listen to neighboring units, move a boundary to the millisecond or estimate boundaries from quieter points. Check the result by ear, especially on translations.
+- Search shows how much media a partial match would remove. Align the phrase to select the matched units again before cutting.
+- Double-click or press Enter to correct text in place. Drag selected words to move the recording. Undo restores the previous recording order, spelling and timing. A move that would change which original media is audible is blocked.
+- Play through cuts in sequence. Accept quieter joins or restore original audio and video. Apply the review together and undo it in one step.
+- Includes the v0.5.3 changes below and extra, opt-in checks for repeated Mandarin subjects and interrupted phrases. [See measured limits](./docs/evaluate-retakes.md#public-mandarin-conversations).
+
+Keep original media and a JSON backup before upgrading. Current Studio reads EDL v1–v5. New edits can carry optional spacing and original spelling data. Use matching v0.6.0 tools for these files. To return to an older build, open the backup you made with it. See [Studio](./docs/studio-preview.md) for both workflows.
+
+### 中文
+
+可以把整句字幕拆成汉字或单词，逐个试听和调整时间。搜索只命中句子的一部分时，先看实际会剪掉多久。双击或按回车可原位改字，拖动选区会移动对应音视频。剪完可以连播复核，逐处接受微调或恢复原片，再统一应用和撤销。此版也包括下方 v0.5.3 的三项改进。升级前请保留原片和旧版 JSON，返回旧版时使用旧备份。
+
 ## v0.5.3 · 2026-12-20 · Development milestone included in v0.6.0
 
 - On-device transcription looks for sustained quiet on every channel before mixing. A retry can split at a pause instead of inside a question. Existing transcripts and drafts keep their timings.
