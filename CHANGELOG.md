@@ -5,6 +5,8 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 ## v0.6.0 · 2026-12-20
 
 - Split a subtitle into Chinese characters or words. Listen to neighboring units, move a boundary to the millisecond or estimate boundaries from quieter points. Check the result by ear, especially on translations.
+- A timed word import identifies the first empty or invalid entry. A word starting at the end of the file or with zero length now stops the import so the text cannot silently disappear.
+- Search across both removed and retained speech requires selecting the intended words before cutting.
 - Search shows how much media a partial match would remove. Align the phrase to select the matched units again before cutting.
 - Double-click or press Enter to correct text in place. Drag selected words to move the recording. Undo restores the previous recording order, spelling and timing. A move that would change which original media is audible is blocked.
 - Play through cuts in sequence. Accept quieter joins or restore original audio and video. Apply the review together and undo it in one step.

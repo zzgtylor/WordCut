@@ -146,11 +146,27 @@ export function openDocument(
   assetDurations?: number[]
 } {
   if (Array.isArray(doc)) {
-    if (doc.some((w, i) => !w || w.start < (doc[i - 1]?.start || 0) || w.end > track.duration + 0.25))
+    // Recognizer post-processing can merge untimed fragments. Imported
+    // words must each survive clipping to the actual recording.
+    const bad = doc.findIndex(
+      (w, i) =>
+        typeof w?.text !== 'string' ||
+        !w.text.trim() ||
+        !Number.isFinite(w.start) ||
+        !Number.isFinite(w.end) ||
+        w.start < (doc[i - 1]?.start ?? 0) ||
+        w.end > track.duration + 0.25 ||
+        Math.min(track.duration, w.end) <= w.start,
+    )
+    if (bad !== -1)
       throw new Error(
         tr(
-          '逐词时间与录音不符，请检查词序和录音长度。',
-          'Word timestamps do not match the media. Check their order and duration.',
+          '逐词时间与录音不符。请检查第 ' +
+            (bad + 1) +
+            ' 项的文字、顺序和时长，每个词必须在录音内占用一段时间。',
+          'Word timestamps do not match the media. Check word ' +
+            (bad + 1) +
+            ' for text, order and a positive duration within the recording.',
         ),
       )
     return { title: track.title, tokens: tokenize(doc as Word[], track.duration) }

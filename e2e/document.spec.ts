@@ -143,6 +143,29 @@ test('drag selected words to reorder the media itself and undo, while a new drag
   ])
 })
 
+test('a search across existing cuts cannot delete retained speech or move the whole selection', async ({
+  page,
+}) => {
+  await openMovie(page, speech('hel', 'lo', 'there'))
+  const words = page.locator('.words .token')
+  await words.first().click()
+  await page.keyboard.press('Backspace')
+  await expect(page.locator('.token.deleted')).toHaveText(['hel'])
+  await button(page, 'Find text').click()
+  const field = page.getByPlaceholder('Search the transcript')
+  await field.fill('hello')
+  await button(page, 'Next match').click()
+  await expect(page.locator('.token.selected')).toHaveText(['hel', 'lo'])
+  await page.keyboard.press('Delete')
+  await expect(page.locator('.toast')).toContainText('includes a previous cut', { timeout: 2500 })
+  await expect(page.locator('.token.deleted')).toHaveText(['hel'])
+  await page.keyboard.press('ControlOrMeta+x')
+  await expect(words).toHaveText(['hel', 'lo', 'there'])
+  await field.fill('hel')
+  await button(page, 'Next match').click()
+  await page.keyboard.press('Backspace')
+  await expect(page.locator('.token.deleted')).toHaveCount(0)
+})
 test('search inside a translated subtitle discloses the whole cut and can align just the matched words', async ({
   page,
 }, info) => {

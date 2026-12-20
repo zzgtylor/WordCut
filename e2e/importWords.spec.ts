@@ -27,6 +27,14 @@ test('word JSON walkthrough checks seconds, reversible cuts and content-based re
     await button(page, 'Open project').click()
     await expect(page.getByText(/Word timestamps do not match/)).toBeVisible()
   }
+  await inputs.last().setInputFiles(
+    jsonFile([
+      { text: 'hello', start: 0, end: 0.5 },
+      { text: 'world', start: 1, end: 1 },
+    ]),
+  )
+  await button(page, 'Open project').click()
+  await expect(page.getByText(/Word timestamps do not match.*2/)).toBeVisible({ timeout: 3000 })
   await inputs.last().setInputFiles('src/demo-en.json')
   await button(page, 'Open project').click()
   const words = page.locator('.words .token:not(.silence)')

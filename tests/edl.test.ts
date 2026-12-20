@@ -57,6 +57,28 @@ test('all deletion masks partition source and map playback time reversibly', () 
     for (let t = 0; t < p.total; t += 0.01) assert.ok(Math.abs(editedAt(p, sourceAt(p, t)) - t) < 1e-7)
   }
 })
+test('reject an imported word that would silently disappear at zero duration or past EOF', () => {
+  const track = { name: 'test.wav', title: 'test', hash: 'abc', duration: 2 }
+  const a = { text: 'hello', start: 0, end: 0.5 }
+  for (const b of [
+    { text: 'world', start: 1, end: 1 },
+    { text: 'world', start: 2, end: 2.1 },
+    { text: 'world', start: 2.1, end: 2.2 },
+    { text: '  ', start: 1, end: 1.5 },
+    { text: 'word', start: null, end: 1.5 },
+    { text: 'word', start: 1, end: '1.5' },
+  ]) {
+    assert.throws(() => openDocument([a, b], track), /2/)
+  }
+  const ok = openDocument([a, { text: 'world', start: 1.95, end: 2.1 }], track)
+  assert.deepEqual(
+    ok.tokens.filter((t) => t.kind === 'word').map((t) => [t.text, t.end]),
+    [
+      ['hello', 0.5],
+      ['world', 2],
+    ],
+  )
+})
 test('EDL roundtrip, fingerprint mismatch and unsafe imports', () => {
   const track = { name: 'test.wav', duration: 4.2, title: 'test', hash: 'abc' } as Track
   const state = edit(initial(tokens), toggle(0, 2))

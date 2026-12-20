@@ -410,8 +410,16 @@ function Editor({
       )
   }
   const selectionIndices = () => span(a, b).filter((i) => show || !tokens[i].deleted)
+  const mixedSearch = () =>
+    notify(
+      tr(
+        '搜索结果同时包含已删和保留的片段。请直接选择要修改的文字。',
+        'This match includes a previous cut. Select just the words you want to change.',
+      ),
+    )
   const apply = () => {
     if (!sel) return
+    if (sel.mixed) return mixedSearch()
     const indices = selectionIndices()
     if (sel.partial) {
       const next = edit(history, { type: 'toggle', indices })
@@ -469,6 +477,7 @@ function Editor({
       }
       if (op === 'copy' || op === 'cut') {
         if (!sel) return
+        if (op === 'cut' && sel.mixed) return mixedSearch()
         const part = capture(doc, a, b)
         const next = op === 'cut' ? removeSelection(doc, a, b) : undefined
         if (next && sel.partial && !confirmed) {
@@ -839,7 +848,7 @@ function Editor({
               : undefined
           }
           moveClip={
-            locked || sel?.partial
+            locked || sel?.partial || sel?.mixed
               ? undefined
               : (first, last, at) => {
                   try {

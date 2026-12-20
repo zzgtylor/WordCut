@@ -31,6 +31,17 @@ test('rematching a repeated hit follows its original offset after timing changes
   assert.ok(findMatches(words('！！好！！'), '！', true).every((m) => m.partial))
   assert.deepEqual(findMatches(words('！！好！！'), '好', true), [{ anchor: 0, edge: 0 }])
 })
+test('mixed visible and hidden matches preserve the distinction between removed and retained words', () => {
+  const p = words('hel', 'lo', 'there')
+  p[0].deleted = true
+  assert.deepEqual(findMatches(p, 'hello', true), [{ anchor: 0, edge: 1, mixed: true }])
+  assert.equal(findMatches(p, 'ello', true)[0].mixed, true)
+  assert.equal(findMatches(p, 'hel', true)[0].mixed, undefined)
+  p[1].deleted = true
+  assert.equal(findMatches(p, 'hello', true)[0].mixed, undefined)
+  p[0].deleted = false
+  assert.equal(findMatches(p, 'helthere', false)[0].mixed, true)
+})
 test('a match spanning an unlabelled pause or a hidden edit also needs scope review', () => {
   const p = words('One', 'hidden', 'two')
   p[1].deleted = true

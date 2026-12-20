@@ -1,7 +1,7 @@
 import type { Token } from './edl'
 
 export type TextHit = { offset: number; length: number }
-export type Sel = { anchor: number; edge: number; partial?: TextHit }
+export type Sel = { anchor: number; edge: number; partial?: TextHit; mixed?: true }
 const normalized = (s: string) => s.toLowerCase().replace(/\s/gu, '')
 
 // A search result points into labels. A media operation consumes whole
@@ -12,9 +12,11 @@ function indexText(tokens: Token[], show: boolean) {
     starts: number[] = [],
     firstContent: number[] = [],
     lastContent: number[] = [],
-    skipped: number[] = []
+    skipped: number[] = [],
+    removed = [0]
   let gaps = 0
   tokens.forEach((t, i) => {
+    removed.push(removed[i] + Number(t.deleted))
     if (t.kind !== 'word' || (!show && t.deleted) || t.mediaOnly) {
       gaps++
       return
@@ -40,6 +42,8 @@ function indexText(tokens: Token[], show: boolean) {
     const anchor = mapping[pos],
       edge = mapping[pos + length - 1]
     const result: Sel = { anchor, edge }
+    const cuts = removed[edge + 1] - removed[anchor]
+    if (cuts > 0 && cuts < edge - anchor + 1) result.mixed = true
     if (
       skipped[anchor] !== skipped[edge] ||
       firstContent[anchor] < pos ||

@@ -388,7 +388,8 @@ export function Transcript({
     () => a >= 0 && tokens.slice(a, b + 1).every((t) => t.protected || t.deleted),
     [tokens, a, b],
   )
-  const focusSuggestion = sel && !sel.partial ? suggestions.find((s) => s.start <= a && s.end >= b) : null
+  const focusSuggestion =
+    sel && !sel.partial && !sel.mixed ? suggestions.find((s) => s.start <= a && s.end >= b) : null
   const activeEditor =
     inline && inline.tokens === tokens && inline.first === a && inline.last === b && onCorrect
   const movable = useMemo(
