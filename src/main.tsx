@@ -18,6 +18,8 @@ import { SpeakerDialog } from './SpeakerDialog'
 import { TermsDialog } from './TermsDialog'
 import { WaveDialog } from './WaveDialog'
 import { CutReviewDialog } from './CutReviewDialog'
+import { SelectionDialog, type Impact } from './SelectionDialog'
+import { rematch } from './matches'
 import { TimingDialog } from './TimingDialog'
 import { clipMove, replaceText, fineTiming, selectionIssue, wordUnits, type Part } from './textTiming'
 import { TrimDialog } from './TrimDialog'
@@ -25,7 +27,15 @@ import { RepairDialog } from './RepairDialog'
 import { ArrangeDialog } from './ArrangeDialog'
 import { AppendDialog } from './AppendDialog'
 import { EditBar, type ClipOperation } from './EditBar'
-import { capture, fromTrack, place, removeSelection, renderTrack, validateArrangement } from './sequence'
+import {
+  capture,
+  fromTrack,
+  place,
+  removeSelection,
+  renderTrack,
+  sequenceLength,
+  validateArrangement,
+} from './sequence'
 import { type Arrangement } from './edl'
 import { Transcript, bounds, span, type Sel } from './Transcript'
 import { selectedText, copySelection, copied, noCopy } from './cleanCopy'
@@ -230,6 +240,7 @@ function Editor({
     lastBefore(tokens, (t) => t.start <= p.source),
   )
   const [a, b] = sel ? bounds(sel) : [-1, -1]
+  const [impact, setImpact] = useState<Impact>()
   const [alignment, setAlignment] = useState<{ first: number; last: number; parts: Part[] }>()
   const canEditText = useMemo(() => !locked && a >= 0 && !selectionIssue(doc, a, b), [doc, a, b, locked])
   const canAlign = useMemo(
@@ -242,7 +253,7 @@ function Editor({
       const parts = fineTiming(doc, first, last)
       if (parts.length < 2) return tr('请再选相邻的字词。', 'Include another word to adjust timing.')
       setAlignment({ first, last, parts })
-      setSel({ anchor: first, edge: last })
+      if (first !== a || last !== b) setSel({ anchor: first, edge: last })
       open('timing')
       return ''
     } catch (e) {
@@ -398,8 +409,24 @@ function Editor({
         ),
       )
   }
+  const selectionIndices = () => span(a, b).filter((i) => show || !tokens[i].deleted)
   const apply = () => {
-    if (sel) change(span(a, b).filter((i) => show || !tokens[i].deleted))
+    if (!sel) return
+    const indices = selectionIndices()
+    if (sel.partial) {
+      const next = edit(history, { type: 'toggle', indices })
+      if (next !== history) {
+        const total = buildPlan(next.tokens, track.duration).total
+        setImpact({
+          delta: edited.total - total,
+          clip: false,
+          restore: indices.every((i) => tokens[i].deleted || tokens[i].protected),
+        })
+        open('selection')
+        return
+      }
+    }
+    change(indices)
   }
   const jumpAfter = useRef<number | null>(null)
   useLayoutEffect(() => {
@@ -432,7 +459,7 @@ function Editor({
     close()
     notify(notice || tr('已更新剪辑，可撤销', 'Edit applied. Undo at any time.'))
   }
-  function operate(op: ClipOperation) {
+  function operate(op: ClipOperation, confirmed = false) {
     try {
       if (locked) {
         if (op === 'copy' || op === 'cut') setClipboard(null)
@@ -444,6 +471,12 @@ function Editor({
         if (!sel) return
         const part = capture(doc, a, b)
         const next = op === 'cut' ? removeSelection(doc, a, b) : undefined
+        if (next && sel.partial && !confirmed) {
+          const total = buildPlan(next.tokens, sequenceLength(next.sequence)).total
+          setImpact({ clip: true, restore: false, delta: edited.total - total })
+          open('selection')
+          return
+        }
         setClipboard(part)
         const text = selectedText(tokens, a, b)
         if (next) compose(next, [], a)
@@ -806,7 +839,7 @@ function Editor({
               : undefined
           }
           moveClip={
-            locked
+            locked || sel?.partial
               ? undefined
               : (first, last, at) => {
                   try {
@@ -1036,6 +1069,22 @@ function Editor({
           apply={(d, i) => compose(d, [], i)}
         />
       )}
+      {modal === 'selection' && impact && sel && (
+        <SelectionDialog
+          tokens={tokens}
+          a={a}
+          b={b}
+          buffer={track.buffer}
+          impact={impact}
+          align={canAlign ? align : undefined}
+          close={close}
+          confirm={() => {
+            close()
+            if (impact.clip) operate('cut', true)
+            else change(selectionIndices())
+          }}
+        />
+      )}
       {modal === 'timing' && alignment && (
         <TimingDialog
           initial={alignment.parts}
@@ -1044,14 +1093,23 @@ function Editor({
           doc={doc}
           buffer={track.buffer}
           close={close}
-          apply={(d) =>
+          apply={(d) => {
+            const hit = sel?.partial
+              ? rematch(d.tokens, alignment.first, alignment.parts.length, sel.partial)
+              : null
             compose(
               d,
               [],
-              alignment.first,
-              tr('已更新字词时间，可单独选择剪辑。', 'Timing updated. Select individual units to cut.'),
+              hit?.anchor ?? alignment.first,
+              hit
+                ? tr(
+                    '已定位匹配的文字，请试听后决定是否剪掉。',
+                    'Matched text selected. Listen before cutting.',
+                  )
+                : tr('已更新字词时间，可单独选择剪辑。', 'Timing updated. Select individual units to cut.'),
             )
-          }
+            if (hit) setSel(hit)
+          }}
         />
       )}
       {modal === 'reviewCuts' && edited.cuts.length > 0 && (

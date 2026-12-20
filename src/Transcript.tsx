@@ -33,7 +33,8 @@ import {
   Keyboard,
 } from 'lucide-react'
 import { fmt, lastBefore, type Token, paragraphs, needsSpace, type Paragraph, type History } from './edl'
-export type Sel = { anchor: number; edge: number }
+import { findMatches, type Sel } from './matches'
+export type { Sel } from './matches'
 export function bounds(sel: Sel) {
   return [Math.min(sel.anchor, sel.edge), Math.max(sel.anchor, sel.edge)]
 }
@@ -258,27 +259,6 @@ const Line = memo(function Line({
   )
 })
 
-function findMatches(tokens: Token[], query: string, show: boolean) {
-  const result: Sel[] = []
-  const q = query.trim().toLowerCase().replace(/\s/g, '')
-  if (!q) return result
-  let text = ''
-  const mapping: number[] = []
-  tokens.forEach((t, i) => {
-    if (t.kind === 'word' && (!t.deleted || show)) {
-      const s = t.text.toLowerCase().replace(/\s/g, '')
-      text += s
-      for (let j = 0; j < s.length; j++) mapping.push(i)
-    }
-  })
-  let pos = text.indexOf(q)
-  while (pos !== -1) {
-    result.push({ anchor: mapping[pos], edge: mapping[pos + q.length - 1] })
-    pos = text.indexOf(q, pos + q.length)
-  }
-  return result
-}
-
 interface Props {
   editBar: import('react').ReactNode
   locale: Language
@@ -408,7 +388,7 @@ export function Transcript({
     () => a >= 0 && tokens.slice(a, b + 1).every((t) => t.protected || t.deleted),
     [tokens, a, b],
   )
-  const focusSuggestion = sel ? suggestions.find((s) => s.start <= a && s.end >= b) : null
+  const focusSuggestion = sel && !sel.partial ? suggestions.find((s) => s.start <= a && s.end >= b) : null
   const activeEditor =
     inline && inline.tokens === tokens && inline.first === a && inline.last === b && onCorrect
   const movable = useMemo(
