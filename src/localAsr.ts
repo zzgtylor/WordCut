@@ -1,4 +1,6 @@
 import { openCheckpoint, type PendingCheckpoints } from './localCheckpoint'
+import { alignPauses, quietZones, retryBoundary } from './speechGaps'
+import { isDownmixed } from './source'
 import { alignRestartCues } from './restartTiming'
 import { type LocalModel, modelStatus } from './localModel'
 import type { Word } from './edl'
@@ -69,7 +71,7 @@ export type AsrRequest =
       model?: LocalModel
       detectedLanguage?: string
     }
-  | { type: 'run'; pcm: Float32Array; rate: number }
+  | { type: 'run'; pcm: Float32Array; rate: number; pause?: number }
 export type AsrResponse =
   | { type: 'loading'; device: Device; bytes: number; total?: number; cached?: boolean; eta?: number }
   | { type: 'result'; chunks: Chunk[]; detectedLanguage?: string }
@@ -215,7 +217,12 @@ export async function transcribeLocal(source: AudioSource, options: LocalAsrOpti
     }
     for (const window of pending) {
       partNumber++
-      const pcm = await readMono(source, window, signal)
+      const peaks = isDownmixed(source)
+        ? undefined
+        : new Float32Array(Math.ceil((window.end - window.start) * 100) + 1)
+      const pcm = await readMono(source, window, signal, peaks)
+      const zones = peaks ? quietZones(peaks) : []
+      const pause = retryBoundary(zones, window.end - window.start)
       for (;;) {
         signal?.throwIfAborted()
         try {
@@ -229,7 +236,7 @@ export async function transcribeLocal(source: AudioSource, options: LocalAsrOpti
           const clock = setInterval(tick, 1000)
           let chunks: Chunk[]
           try {
-            chunks = await request(worker!, { type: 'run', pcm, rate: source.sampleRate })
+            chunks = await request(worker!, { type: 'run', pcm, rate: source.sampleRate, pause })
           } finally {
             clearInterval(clock)
           }
@@ -243,6 +250,7 @@ export async function transcribeLocal(source: AudioSource, options: LocalAsrOpti
             )
           }
           const part = alignedWords(chunks, window, speaker)
+          alignPauses(part, zones, window)
           mergeWindow(words, part, window.from)
           if (
             checkpoint &&

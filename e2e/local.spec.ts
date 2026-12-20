@@ -258,6 +258,17 @@ test('transcribes a video, checks the suggested edits and exports it without JSO
   await button(page, 'Review edits').click()
   await expect(dialog(page).getByRole('checkbox').first()).toBeVisible()
   await page.screenshot({ path: info.outputPath('local-video.png') })
+  // Same three internal silences as the word-JSON path. Check the actual media
+  // timing instead of treating a successful download as a successful edit.
+  await expect(
+    dialog(page).locator('.rough-categories button').filter({ hasText: 'Long gaps' }).locator('strong'),
+  ).toHaveText('3', { timeout: 2000 })
+  await expect(
+    page
+      .locator('.words')
+      .filter({ hasText: /croissant/i })
+      .first(),
+  ).toBeAttached()
   await dialog(page)
     .getByRole('button', { name: /^Apply (all|selected)$/ })
     .click()
