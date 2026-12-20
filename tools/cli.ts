@@ -13,11 +13,12 @@ const help =
   wordcut init WORDS.json|CAPTIONS.srt|CAPTIONS.vtt|PROJECT.wordcut.json --media FILE [--media FILE ...] [--out JOB.json]
   wordcut validate JOB.json
   wordcut plan JOB.json [--out PLAN.json]
-  wordcut export JOB.json --format txt|srt|vtt|edl|xml|fcpxml [--fps 25] [--out FILE]
+  wordcut export JOB.json --format ${formats.join('|')} [--fps 25] [--out FILE]
   wordcut render JOB.json --media FILE [--media FILE ...] --out FILE.wav|FILE.mp3|FILE.m4a|FILE.mp4 [--fps 25]
 
 Use - instead of JOB.json for standard input. No file is overwritten.
 init needs ffprobe. render needs ffprobe, ffmpeg and SHA-256 metadata.
+Use --fps only for XML/FCPXML export or MP4 rendering (maximum 240).
 Plans and EDL backups include deleted words. Keep them private.
 `
 

@@ -202,3 +202,10 @@ test('a linked v5 project retains the saved clock with shorter and longer decode
     )
   }
 })
+
+test('export frame rates are only accepted for timeline XML', () => {
+  for (const format of ['txt', 'srt', 'vtt', 'edl', 'plan'] as const)
+    assert.throws(() => exportEdit(request(), format, { fps: 25 }), /fps/i)
+  assert.throws(() => exportEdit(request(), 'xml', { fps: 241 }), /fps/i)
+  assert.match(exportEdit(request(), 'fcpxml', { fps: 25 }), /<fcpxml/)
+})

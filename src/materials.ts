@@ -3,7 +3,7 @@ import { fingerprint, openDocument, type Track } from './project'
 import { tr } from './i18n'
 import { inspectGaps, isCaptionFile, parseCaptions } from './intake'
 import { fromTrack } from './sequence'
-import { transcribeLocal, preferredDevice, type LocalLanguage } from './localAsr'
+import { transcribeLocal, preferredDevice, type DeviceChoice, type LocalLanguage } from './localAsr'
 import { recognitionText } from './recognitionText'
 import type { LocalModel } from './localModel'
 import type { PendingCheckpoints } from './localCheckpoint'
@@ -47,8 +47,14 @@ export async function readGroups(
   start: number,
   signal: AbortSignal,
   status: (s: string) => void,
-  asr?: { language: LocalLanguage; model: LocalModel; pendingCheckpoints?: PendingCheckpoints },
+  asr?: {
+    language: LocalLanguage
+    model: LocalModel
+    device?: DeviceChoice
+    pendingCheckpoints?: PendingCheckpoints
+  },
 ) {
+  const warnings = new Set<string>()
   const sources: Track[] = [],
     clips: Arrangement[] = []
   const { makeTrack } = await import('./media')
@@ -79,14 +85,17 @@ export async function readGroups(
           mediaHash: t.hash,
           signal,
           onProgress: show,
-          device: preferredDevice(),
+          device: asr.device ?? preferredDevice(),
         })
-        tokens = tokenize(await recognitionText(raw, asr.language), t.duration)
+        tokens = tokenize(
+          await recognitionText(raw, asr.language, (message) => warnings.add(message)),
+          t.duration,
+        )
       } else tokens = [marker(t)]
       clips.push(fromTrack(await inspectGaps(tokens, t.buffer, signal), t.duration, start + clips.length))
     }
     signal.throwIfAborted()
-    return { sources, clips }
+    return { sources, clips, warnings: [...warnings] }
   } catch (e) {
     sources.forEach((t) => t.buffer.dispose?.())
     throw e

@@ -4,7 +4,7 @@ import { Modal } from './Modal'
 import { ErrorNote, message } from './Dialogs'
 import { tr } from './i18n'
 import { fmt, paragraphs, needsSpace, type Arrangement } from './edl'
-import { reorderParagraphs } from './materials'
+import { hasProtectedPause, reorderParagraphs } from './sequence'
 
 type Drag = {
   pointer: number
@@ -27,6 +27,7 @@ export function ArrangeDialog({
   apply: (d: Arrangement) => void
   close: () => void
 }) {
+  const tailLocked = useMemo(() => hasProtectedPause(doc), [doc])
   const rows = useMemo(
     () =>
       paragraphs(doc.tokens).map((row, id) => {
@@ -42,10 +43,10 @@ export function ArrangeDialog({
           speaker: row.speaker,
           time: fmt(row.start, true),
           text: text || tr('保留的停顿或已删除的段落', 'Gap or removed paragraph'),
-          locked: part.some((t) => t.protected),
+          locked: tailLocked || part.some((t) => t.protected),
         }
       }),
-    [doc.tokens],
+    [doc.tokens, tailLocked],
   )
   const [order, setOrder] = useState(() => rows.map((r) => r.id))
   const [error, setError] = useState('')
@@ -185,10 +186,15 @@ export function ArrangeDialog({
   return (
     <Modal title={tr('重排段落', 'Arrange paragraphs')} close={close} className="arrange-dialog">
       <p className="studio-hint">
-        {tr(
-          '拖动手柄或使用上下箭头。应用后，音频、画面和字幕会一起移动。',
-          'Drag a handle or use the arrows. Audio, video and captions move together.',
-        )}
+        {tailLocked
+          ? tr(
+              '请先完成受保护尾段的转写，再重排段落。',
+              'Finish transcribing the protected tail before rearranging paragraphs.',
+            )
+          : tr(
+              '拖动手柄或使用上下箭头。应用后，音频、画面和字幕会一起移动。',
+              'Drag a handle or use the arrows. Audio, video and captions move together.',
+            )}
       </p>
       <div className="arrange-wrap">
         <ol className="arrange-list" ref={list}>

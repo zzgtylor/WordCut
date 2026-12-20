@@ -216,6 +216,10 @@ export function join(sections: Arrangement[], separate = true): Arrangement {
   return { tokens, sequence }
 }
 
+export function hasProtectedPause(doc: Arrangement) {
+  return doc.tokens.some((t) => t.protected && t.kind === 'pause')
+}
+
 export function reorderParagraphs(doc: Arrangement, order: number[]) {
   const rows = paragraphs(doc.tokens)
   if (
@@ -225,7 +229,7 @@ export function reorderParagraphs(doc: Arrangement, order: number[]) {
   )
     throw new Error(tr('段落顺序无效。', 'Invalid paragraph order.'))
   if (order.every((v, i) => v === i)) return doc
-  if (doc.tokens.some((t) => t.protected && t.kind === 'pause'))
+  if (hasProtectedPause(doc))
     throw new Error(tr('请先完成尾段转写。', 'Finish transcribing the protected tail first.'))
   const groups: Arrangement[] = []
   let first = order[0]

@@ -59,7 +59,7 @@ serveStdio(() => {
       inputSchema: z.strictObject({
         job: jobSchema,
         format: z.enum(formats),
-        fps: z.number().positive().optional(),
+        fps: z.number().positive().max(240).optional().describe('Frame rate for xml and fcpxml only'),
       }),
     },
     ({ job, format, fps }) => respond(() => exportEdit(job, format, { fps })),

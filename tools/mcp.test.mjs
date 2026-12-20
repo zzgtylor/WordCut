@@ -38,3 +38,20 @@ test(
     assert.equal((await call('wordcut_export', { job, format: 'txt' })).content[0].text, plan(job).text)
   },
 )
+
+test('MCP rejects an ignored subtitle fps like the CLI and supports XML fps', async (t) => {
+  const client = new Client({ name: 'wordcut-test', version: '1.0.0' })
+  t.after(() => client.close())
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [resolve('build/wordcut/mcp.js')],
+      stderr: 'pipe',
+    }),
+  )
+  const run = (format) => client.callTool({ name: 'wordcut_export', arguments: { job, format, fps: 25 } })
+  const bad = await run('srt')
+  assert.ok(bad.isError)
+  assert.match(bad.content[0].text, /fps/i)
+  assert.match((await run('fcpxml')).content[0].text, /<fcpxml/)
+})

@@ -500,3 +500,73 @@ test('an interrupted word stays in manual Mandarin review while deliberate doubl
   await button(page, 'Undo').click()
   await expect(removed).toHaveCount(0)
 })
+
+test('batch transcription keeps the selected device and warns once on dictionary failure', async ({
+  page,
+}) => {
+  await page.goto('./')
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'wordcut:engine') throw new DOMException('blocked', 'SecurityError')
+      set.call(this, key, value)
+    }
+  })
+  await page.route('**/t2cn-*.js', (route) => route.abort())
+  await page.route('**/localAsr.worker-*.js', (route) =>
+    route.fulfill({
+      contentType: 'text/javascript',
+      body: `let gpu = false
+      self.onmessage = ({ data }) => {
+        if (data.type === 'load') gpu = data.tryGpu
+        const chunks = data.type === 'run' ? [{text: gpu ? '語音' : '文字', timestamp:[0,1]}] : []
+        self.postMessage({type:'result', chunks})
+      }`,
+    }),
+  )
+  await button(page, 'Import').click()
+  const dialog = page.getByRole('dialog')
+  const media = [2, 3].map((s) => ({ name: s + '.wav', mimeType: 'audio/wav', buffer: silence(s) }))
+  await dialog.locator('input[type=file]').first().setInputFiles(media)
+  await page.getByLabel('Processing mode').selectOption('auto')
+  await dialog.getByRole('combobox', { name: 'Speech' }).selectOption('zh')
+  await dialog.getByRole('checkbox', { name: 'Preview rough cut after transcription' }).uncheck()
+  await button(page, 'Transcribe locally').click()
+  await expect(dialog).toHaveCount(0)
+  const warning = 'Simplified Chinese conversion unavailable. The original transcript was kept.'
+  await expect.soft(page.locator('.toast')).toHaveText(warning, { timeout: 2000 })
+  await expect(page.locator('.words .token:not(.silence)')).toHaveText(['語音', '語音'], { timeout: 2000 })
+  await button(page, 'Add media').click()
+  await dialog.locator('input[type=file]').first().setInputFiles(media[0])
+  await dialog.locator('select').selectOption('zh')
+  await button(page, 'Append clips').click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('.toast')).toContainText(warning)
+})
+
+test('protected tail explains why paragraph reordering is unavailable before a move', async ({ page }) => {
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const dialog = page.getByRole('dialog')
+  const inputs = dialog.locator('input[type=file]')
+  await inputs.first().setInputFiles({ name: 'tail.wav', mimeType: 'audio/wav', buffer: silence(140) })
+  await button(page, 'Project / JSON').click()
+  const words = ['Alice', 'Bob', 'Claire'].map((speaker, i) => ({
+    text: speaker,
+    speaker,
+    start: i,
+    end: i + 1,
+  }))
+  await inputs.last().setInputFiles({
+    name: 'tail.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(words)),
+  })
+  await button(page, 'Open project').click()
+  await button(page, 'Got it').click()
+  await button(page, 'Arrange paragraphs').click()
+  await expect(button(page, 'Move paragraph 1 down')).toBeDisabled({ timeout: 2000 })
+  await expect(button(page, 'Reorder paragraph 2')).toBeDisabled()
+  await expect(dialog).toContainText('protected tail')
+  await expect(button(page, 'Apply order')).toBeDisabled()
+})

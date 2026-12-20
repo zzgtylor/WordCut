@@ -386,7 +386,7 @@ function Editor({
     p.seek(tokens[idx].start)
     setJump({ idx })
   }, [tokens])
-  function compose(next: Arrangement, add: Track[] = [], at = 0) {
+  function compose(next: Arrangement, add: Track[] = [], at = 0, notice = '') {
     if (locked)
       throw new Error(tr('请先完成转写和原片校验。', 'Finish transcription and verification first.'))
     const library = [...assets, ...add]
@@ -407,7 +407,7 @@ function Editor({
     jumpAfter.current = at
     dispatch({ type: 'compose', document: next })
     close()
-    notify(tr('已更新剪辑，可撤销', 'Edit applied. Undo at any time.'))
+    notify(notice || tr('已更新剪辑，可撤销', 'Edit applied. Undo at any time.'))
   }
   function operate(op: ClipOperation) {
     try {
@@ -991,7 +991,7 @@ function Editor({
           close={close}
           count={assets.length}
           files={files}
-          apply={(d, newSources) => compose(d, newSources, tokens.length)}
+          apply={(d, newSources, notice) => compose(d, newSources, tokens.length, notice)}
         />
       )}
       {modal === 'guard' && switchTo && (

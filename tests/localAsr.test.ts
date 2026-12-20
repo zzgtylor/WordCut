@@ -719,3 +719,50 @@ test('widely separated fragments cannot be assigned to one cut', () => {
     ['Hello world', 'late again'],
   )
 })
+
+test('window seams retain missing punctuation only on the aligned occurrence', () => {
+  const word = (text: string, start = 19) => ({ text, start, end: start + 0.5, speaker: 'A' })
+  for (const [left, right, want] of [
+    ['end', 'end.', 'end.'],
+    ['End', 'end?!', 'End?!'],
+    ['结束', '结束。', '结束。'],
+    ['好了', '好了，', '好了，'],
+    ['end?', 'end.', 'end?'],
+    ['end.', 'end.', 'end.'],
+    ['its', "it's.", 'its'],
+    ['12', '1.2,', '12'],
+  ]) {
+    const prior = word(left)
+    const next = word('Next', 20.2)
+    const out = [prior]
+    mergeWindow(out, [word(right, 19.02), next], 20)
+    // The second observation extends 20 ms into the gap. Keep its review flag.
+    assert.deepEqual(out, [
+      { ...prior, text: want },
+      { ...next, reviewBefore: true },
+    ])
+    assert.equal(prior.text, left)
+  }
+  const out = [word('go', 18.6), word('go', 19.2)]
+  mergeWindow(out, [word('go!', 19.2)], 20)
+  assert.deepEqual(
+    out.map((w) => w.text),
+    ['go', 'go!'],
+  )
+})
+
+test('a slight overlap with a repeated word cannot transfer its punctuation', () => {
+  const first = { text: 'go', start: 19.4, end: 19.6, speaker: 'A' }
+  const second = { ...first, start: 19.6, end: 19.8 }
+  const out = [first, second]
+  mergeWindow(out, [{ ...first, text: 'go!', start: 19.42, end: 19.62 }], 20)
+  assert.deepEqual(out, [first, second])
+  for (const other of [
+    { ...first, text: 'go!', speaker: 'B' },
+    { ...first, text: 'go!', start: 19.6, end: 19.8 },
+  ]) {
+    const alone = [first]
+    mergeWindow(alone, [other], 20)
+    assert.deepEqual(alone, [first])
+  }
+})

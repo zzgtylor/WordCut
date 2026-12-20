@@ -325,3 +325,9 @@ test('sub-sample edits report empty audio and never append an empty render batch
   assert.equal(plan(mixed).clips.length, 13)
   assert.equal(JSON.parse(run(args, mixed)).duration, 0.6)
 })
+
+test('export help lists every format including plan and explains fps', () => {
+  assert.match(run(['--help']), /--format [^\n]*\bplan\b/)
+  assert.deepEqual(JSON.parse(run(['export', '-', '--format', 'plan'], example)), plan(example))
+  assert.match(run(['export', '-', '--format', 'srt', '--fps', '25'], example, false), /fps/)
+})

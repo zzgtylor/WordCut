@@ -120,7 +120,7 @@ Configure a stdio client with `node` as the command and the absolute path to `bu
 }
 ```
 
-`wordcut_plan` and `wordcut_suggest` accept `{job}`. `wordcut_export` accepts `{job, format, fps?}`. The server works on supplied JSON over stdio. It does not read local media, render files or listen on a network port. Your client may share inputs and outputs with its model provider. Only supply material you are allowed to share.
+`wordcut_plan` and `wordcut_suggest` accept `{job}`. `wordcut_export` accepts `{job, format, fps?}`. Only supply `fps` for `xml` and `fcpxml` exports (up to 240). Other formats reject this option across the SDK, MCP, Python and CLI. The server works on supplied JSON over stdio. It does not read local media, render files or listen on a network port. Your client may share inputs and outputs with its model provider. Only supply material you are allowed to share.
 
 ## Docker
 
