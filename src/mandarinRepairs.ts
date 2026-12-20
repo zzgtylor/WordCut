@@ -27,7 +27,7 @@ function editable(t: Token) {
 }
 
 const sentenceEnd = /[。．.…⋯！？!?；;]$/u
-function internalPoint(tokens: readonly Token[], i: number, at: number, includeNames = false) {
+function internalPoint(tokens: readonly Token[], i: number, at: number) {
   const text = tokens[i].text
   if (!/[.．]/u.test(text[at])) return false
   const left = text.slice(0, at).trimEnd() || tokens[i - 1]?.text.trimEnd() || ''
@@ -35,7 +35,7 @@ function internalPoint(tokens: readonly Token[], i: number, at: number, includeN
   if (/\p{N}$/u.test(left) && /^\p{N}/u.test(right)) return true
   // Preserve the tail of a filename, email or domain mentioned in a retake.
   return (
-    includeNames && /[\p{Script=Latin}\p{N}_-]$/u.test(left) && /^[\p{Script=Latin}\p{N}_-]/u.test(right)
+    /[\p{L}\p{N}_-]$/u.test(left) && /^(?:[\p{Script=Latin}_-]|\p{N}+[\p{Script=Latin}_-])/u.test(right)
   )
 }
 function endsSentence(tokens: readonly Token[], i: number) {
@@ -70,7 +70,7 @@ function replacementEnd(
     } else {
       let stop = false
       for (const m of here.text.matchAll(/[。．.…⋯！？!?；;]/gu)) {
-        if (!internalPoint(tokens, end, m.index!, true)) {
+        if (!internalPoint(tokens, end, m.index!)) {
           stop = true
           break
         }
@@ -110,7 +110,12 @@ function precedingTake(tokens: readonly Token[], first: number, cue: number, end
     .join('')
   // A period after a contact number, identifier or ordinal can introduce
   // the next sentence even when it also starts with a digit. Offer cue only.
-  if (/(?:第|拨打|撥打|电话|電話|热线|熱線|号码|號碼|编号|編號)\s*[\p{N} -]+[.．]\s*\p{N}/u.test(spoken))
+  const compact = spoken.replace(/[\s-]+/gu, '')
+  if (
+    /(?:\p{N}{4}|(?:第|拨打|撥打|电话|電話|热线|熱線|号码|號碼|编号|編號|短号|短號)[是为為]?\p{N}+)[.．]\p{N}/u.test(
+      compact,
+    )
+  )
     return
   const phrase = spoken.replace(/(\p{N})\s*[.．]\s*(?=\p{N})/gu, '$1').replace(/[。．.…⋯！？!?；;]+$/u, '')
   if (!/[\p{L}\p{N}].*[\p{L}\p{N}]/u.test(phrase) || /[。．.…⋯！？!?；;\n「」“”'＂"《》]/u.test(phrase))

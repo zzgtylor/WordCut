@@ -241,6 +241,9 @@ test('quoted punctuation, filenames and spaced decimals are not the end of the r
     ['听到', '“小心！”', '后'],
     ['听到', '“', '小心！', '”', '后'],
     ['请把', 'demo.mp4', '放到'],
+    ['请把', '录音.mp4', '放到'],
+    ['请把', '录音', '.', 'mp4', '放到'],
+    ['请访问', '例子.com', '查看'],
     ['请访问', 'wordcut.org', '查看'],
     ['请发至', 'a@wordcut.org', '然后'],
     ['请把', 'demo', '.', 'mp4', '放到'],
@@ -268,11 +271,44 @@ test('quoted punctuation, filenames and spaced decimals are not the end of the r
   }
   for (const parts of [
     ['咨询请拨打12345.', '4月我们增加了两项服务。'],
+    ['客服电话是400-123-4567.', '4月我们增加了两项服务。'],
+    ['服务热线为12345.', '4月我们增加了两项服务。'],
+    ['我的号码是', '１２３４５', '．', '４月我们增加了两项服务。'],
+    ['使用 12345', '.', '7月开通。'],
+    ['短号为112.', '3月上线。'],
     ['第1.', '3个苹果。'],
   ]) {
     const list = timed(['开场。', ...parts, '这段剪掉重来。', '继续。'])
     const row = proposals(list)[0]
     assert.ok(row && !row.alternate, parts.join('|'))
+  }
+})
+test('a file extension on a separate timestamp cannot leave a clipped name or lose the rest of a shared take', () => {
+  for (const name of ['demo', '录音', '素材-2']) {
+    for (const words of [
+      [name + '.', 'mp4'],
+      [name, '.', 'mp4'],
+    ]) {
+      const list = timed(['开场。', '请把', ...words, '放到桌面。', '这段剪掉重来。', '继续。'])
+      const row = proposals(list)[0]
+      assert.ok(row && (!row.alternate || row.alternate.start === 1), words.join('|'))
+      const t = timed([
+        '旧句。',
+        '这段剪掉重来。请把' + words[0],
+        ...words.slice(1),
+        '放到',
+        '呃',
+        '桌面。',
+        '后续。',
+      ])
+      assert.deepEqual(roughItems(t), [], words.join('|'))
+      const at = t.length - 2
+      assert.deepEqual(
+        filterModelRetakes(t, [{ start: at, end: at, reason: 'model' }]),
+        [],
+        words.join('|'),
+      )
+    }
   }
 })
 test('an explicit recording instruction includes the whole verb even when it is split', () => {
