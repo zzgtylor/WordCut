@@ -378,6 +378,11 @@ dialog {
   content-visibility: auto;
   contain-intrinsic-size: auto 135px;
 }
+/* Chromium on Linux can collapse a drag selection to the moving caret
+   inside an auto-skipped row. Keep just the row being corrected visible. */
+.line:has(.inline-correction) {
+  content-visibility: visible;
+}
 .speaker {
   gap: 10px;
   margin-bottom: 6px;
