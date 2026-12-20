@@ -2,6 +2,54 @@ import { test, expect } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { button, jsonFile, timed, silence } from './studioHelpers'
 
+test('clipboard guards keep the exported PCM identical after unsafe cut, copy and paste attempts', async ({
+  page,
+}) => {
+  const pcm = silence(4)
+  for (let i = 0; i < 32000; i++)
+    pcm.writeInt16LE(Math.round(6000 * Math.cos(i * (1 + Math.floor(i / 8000)) * 0.2)), 44 + 2 * i)
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const files = page.locator('.import-dialog input[type=file]')
+  await files.first().setInputFiles({ name: 'handles.wav', mimeType: 'audio/wav', buffer: pcm })
+  await button(page, 'Project / JSON').click()
+  await files
+    .last()
+    .setInputFiles(
+      jsonFile(['A', 'B', 'C', 'D'].map((text, i) => ({ text, start: i, end: i + 1, speaker: 'Test' }))),
+    )
+  await button(page, 'Open project').click()
+  const words = page.locator('.words .token')
+  await words.nth(1).click()
+  await page.keyboard.press('Delete')
+  await button(page, 'Fine trim').click()
+  const end = page.getByRole('slider', { name: 'Cut end' })
+  for (let i = 0; i < 20; i++) await button(page, 'End 10 ms later').click()
+  await expect(end).toHaveValue('200')
+  await button(page, 'Apply trim').click()
+  async function wav() {
+    await button(page, 'Export').click()
+    const file = page.waitForEvent('download')
+    await button(page, 'Export WAV').click()
+    return readFile(await (await file).path())
+  }
+  const before = await wav()
+  expect((before.length - 44) / before.readUInt32LE(28)).toBeCloseTo(2.8, 4)
+  await words.nth(2).click()
+  await page.keyboard.press('ControlOrMeta+x')
+  await expect(page.locator('.toast')).toContainText('different audio', { timeout: 1800 })
+  await expect(words).toHaveText(['A', 'B', 'C', 'D'])
+  await words.nth(2).click()
+  await button(page, 'Copy clip').click()
+  await expect(button(page, 'Paste before')).toBeDisabled()
+  await words.nth(3).click()
+  await button(page, 'Copy clip').click()
+  await words.nth(2).click()
+  await page.keyboard.press('ControlOrMeta+v')
+  await expect(page.locator('.toast')).toContainText('different audio', { timeout: 1800 })
+  await expect(words).toHaveCount(4)
+  expect((await wav()).equals(before)).toBeTruthy()
+})
 test('optimize both edges against real PCM without silently applying changes', async ({ page }) => {
   const pcm = silence(3)
   for (let i = 0; i < 24000; i++) {

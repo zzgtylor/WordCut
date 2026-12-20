@@ -199,6 +199,29 @@ test('inline corrections preserve outer clocks, word spacing and undo together w
     ['北', '京', '丙'],
   )
 })
+test('copy, cut and paste keep the same source samples when an adjacent cut has a manual handle', () => {
+  const doc = make('A', 'B', 'C', 'D')
+  doc.tokens[1].deleted = true
+  doc.tokens = tuneCut(doc.tokens, 4, 0, 0, 200)
+  assert.throws(() => capture(doc, 2, 2), /剪口|audio/)
+  assert.throws(() => removeSelection(doc, 2, 2))
+  const d = capture(doc, 3, 3)
+  assert.throws(() => place(doc, 2, d))
+  assert.throws(() => removeSelection(doc, 0, 1))
+  const together = capture(doc, 1, 2)
+  const rest = removeSelection(doc, 1, 2)
+  assert.deepEqual(
+    place(rest, 2, together).tokens.map((t) => t.text),
+    ['A', 'D', 'B', 'C'],
+  )
+  assert.deepEqual(
+    place(doc, 4, d).tokens.map((t) => t.text),
+    ['A', 'B', 'C', 'D', 'D'],
+  )
+  doc.tokens = tuneCut(doc.tokens, 4, 0, -200, 0)
+  assert.throws(() => capture(doc, 0, 0))
+  assert.throws(() => place(doc, 1, d))
+})
 test('a move cannot transfer a trim into different retained speech', () => {
   const doc = make('A', 'B', 'C', 'D')
   doc.tokens[1].deleted = true

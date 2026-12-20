@@ -183,11 +183,22 @@ export function section(doc: Arrangement, from: number, to: number): Arrangement
     sequence: pieces.map(({ asset, start, end }) => ({ asset, start, end })),
   }
 }
-export function capture(doc: Arrangement, a: number, b: number) {
+function selectable(doc: Arrangement, a: number, b: number) {
   const selection = section(doc, a, b + 1)
   if (!selection.tokens.some((t) => !t.deleted) || selection.tokens.some((t) => t.protected))
     throw new Error(tr('请选中未锁定且保留的片段。', 'Select retained, unlocked media.'))
   return selection
+}
+
+// A shortened, otherwise untouched pause can redistribute its room tone
+// when it becomes the first or last item. Protect word removals and trims.
+function hasHandles(d: Arrangement) {
+  return d.tokens.some((t) => t.deleted || t.trim)
+}
+export function capture(doc: Arrangement, a: number, b: number) {
+  const selected = selectable(doc, a, b)
+  if (hasHandles(doc)) checkAudio([doc], [selected], rangeOf(doc, a, b))
+  return selected
 }
 
 export function join(sections: Arrangement[], separate = true): Arrangement {
@@ -228,16 +239,34 @@ export function hasProtectedPause(doc: Arrangement) {
 // its neighbour can change what gets cut without changing total length.
 // Balance interval endpoints per asset, counting repeated source spans.
 function checkReorder(doc: Arrangement, next: Arrangement) {
-  if (!doc.tokens.some((t) => t.deleted || t.keep !== undefined)) return next
+  if (doc.tokens.some((t) => t.deleted || t.keep !== undefined)) checkAudio([doc], [next])
+  return next
+}
+
+function checkAudio(
+  before: Arrangement[],
+  after: Arrangement[],
+  selected?: { start: number; end: number },
+) {
   const points: { asset: number; at: number; delta: number }[] = []
   function add(d: Arrangement, delta: number) {
     const plan = buildPlan(d.tokens, sequenceLength(d.sequence))
+    if (selected && delta === 1) {
+      // Compare only the intersection of the original plan with the copied span.
+      plan.clips = plan.clips
+        .map((c) => ({
+          ...c,
+          start: Math.max(c.start, selected.start),
+          end: Math.min(c.end, selected.end),
+        }))
+        .filter((c) => c.end - c.start > eps)
+    }
     for (const { asset, start, end } of splitPlan(d.sequence, plan)) {
       points.push({ asset, at: start, delta }, { asset, at: end, delta: -delta })
     }
   }
-  add(doc, 1)
-  add(next, -1)
+  for (const d of before) add(d, 1)
+  for (const d of after) add(d, -1)
   points.sort((a, b) => a.asset - b.asset || a.at - b.at)
   for (let i = 0; i < points.length;) {
     const first = points[i++]
@@ -252,7 +281,6 @@ function checkReorder(doc: Arrangement, next: Arrangement) {
         ),
       )
   }
-  return next
 }
 
 export function reorderParagraphs(doc: Arrangement, order: number[]) {
@@ -287,22 +315,34 @@ export function reorderParagraphs(doc: Arrangement, order: number[]) {
   return checkReorder(doc, join(groups))
 }
 
-export function removeSelection(doc: Arrangement, a: number, b: number) {
-  capture(doc, a, b)
+function without(doc: Arrangement, a: number, b: number) {
   const rest = join([section(doc, 0, a), section(doc, b + 1, doc.tokens.length)], false)
   relinkOriginals(doc.tokens, rest.tokens, [{ first: a, last: b, count: 0 }])
   return rest
 }
-export function place(doc: Arrangement, at: number, clip: Arrangement) {
+export function removeSelection(doc: Arrangement, a: number, b: number) {
+  const part = capture(doc, a, b)
+  const rest = without(doc, a, b)
+  if (hasHandles(doc)) checkAudio([doc], [rest, part])
+  return rest
+}
+function insert(doc: Arrangement, at: number, clip: Arrangement) {
   boundary(doc, at)
   return join([section(doc, 0, at), clip, section(doc, at, doc.tokens.length)])
+}
+export function place(doc: Arrangement, at: number, clip: Arrangement) {
+  const next = insert(doc, at, clip)
+  if (hasHandles(doc) || hasHandles(clip)) checkAudio([doc, clip], [next])
+  return next
 }
 export function relocate(doc: Arrangement, a: number, b: number, at: number) {
   boundary(doc, at)
   if (at >= a && at <= b + 1) return doc
-  const part = capture(doc, a, b)
-  const rest = removeSelection(doc, a, b)
-  return checkReorder(doc, place(rest, at > b ? at - (b - a + 1) : at, part))
+  // Dragging is one atomic move. Its intermediate state never reaches
+  // playback or the clipboard and need not itself be a valid edit.
+  const part = selectable(doc, a, b)
+  const rest = without(doc, a, b)
+  return checkReorder(doc, insert(rest, at > b ? at - (b - a + 1) : at, part))
 }
 
 function audioView(sources: AudioSource[], sequence: Span[]): AudioSource {
