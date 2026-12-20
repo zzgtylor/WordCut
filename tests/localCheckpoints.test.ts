@@ -268,3 +268,31 @@ test('a stalled checkpoint transaction aborts instead of writing a late window',
   assert.equal(next.from, 0)
   assert.deepEqual(next.words, [])
 })
+
+test('a failed alignment keeps the last complete checkpoint including untimed fragments', async (t) => {
+  let run = 0
+  class Stub {
+    onmessage?: (event: { data: AsrResponse }) => void
+    postMessage(msg: AsrRequest) {
+      const send = (data: AsrResponse) => queueMicrotask(() => this.onmessage?.({ data }))
+      if (msg.type === 'load') return send({ type: 'result', chunks: [] })
+      send({
+        type: 'result',
+        chunks:
+          ++run === 1
+            ? [
+                { text: 'Hello', timestamp: [0.5, 1.2] },
+                { text: 'world', timestamp: [1.2, null] },
+              ]
+            : [{ text: 'Hi', timestamp: [3, 3] }],
+      })
+    }
+    terminate() {}
+  }
+  replace(t, 'document', { baseURI: 'https://example.org/WordCut/' })
+  replace(t, 'Worker', Stub)
+  await assert.rejects(transcribeLocal(audio, { mediaHash, device: 'cpu' }), /timing/)
+  const saved = await openCheckpoint(mediaHash, 'auto', 'tiny', 0, 60, 'A')
+  assert.equal(saved.from, 20)
+  assert.deepEqual(saved.words, [{ text: 'Hello world', start: 0.5, end: 1.2, speaker: 'A' }])
+})

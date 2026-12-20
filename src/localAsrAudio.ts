@@ -1,5 +1,6 @@
 import type { AudioSource } from './source'
-import type { Word } from './edl'
+import { MIN_PAUSE, TIME_EPSILON, type Word } from './edl'
+import { tr } from './i18n'
 import { converter, PAD } from './resample'
 
 export type AsrWindow = { start: number; end: number; from: number; to: number }
@@ -52,26 +53,55 @@ function joinText(a: string, b: string) {
 export function alignedWords(chunks: Chunk[], window: AsrWindow, speaker: string): Word[] {
   const words: Word[] = []
   let pending = ''
+  let pendingAt = 0,
+    pendingEnd = 0
+  const close = (a: number, b: number) => Math.abs(a - b) <= MIN_PAUSE + TIME_EPSILON
+  const owned = (at: number) => at >= window.from && at < window.to
+  function finishPending() {
+    const last = words.at(-1)
+    // An overlap word may be discarded by mergeWindow. It cannot anchor
+    // speech owned by this window, nor can a distant, unrelated word.
+    if (last && owned(mid(last)) && close(pendingAt, last.end) && close(pendingEnd, last.end)) {
+      last.text = joinText(last.text, pending)
+    } else if (/[\p{L}\p{N}]/u.test(pending)) {
+      throw new Error(
+        tr(
+          '本段语音缺少有效时间戳。请指定录音语言或换用其他模型重试。',
+          'Speech has no usable timing in this segment. Choose the recording language or retry with another model.',
+        ),
+      )
+    }
+    pending = ''
+  }
   for (const { text: raw, timestamp } of chunks) {
     const text = raw.trim()
     if (!text || !timestamp) continue
     const [begin, finish] = timestamp
     if (!Number.isFinite(begin) || begin < 0 || begin >= window.end - window.start) continue
     const prev = words.at(-1)
-    if (/^\p{P}+$/u.test(text) && prev) {
-      prev.text += text
+    if (/^\p{P}+$/u.test(text) && (prev || pending)) {
+      if (pending) pending += text
+      else if (prev) prev.text += text
       continue
     }
-    if (finish === null || !Number.isFinite(finish) || finish < begin) continue
-    const start = Math.max(prev?.end ?? window.start, window.start + begin)
-    const end = Math.min(window.end, window.start + finish)
-    pending = joinText(pending, text)
-    if (end > start) {
-      words.push({ text: pending, start, end, speaker })
-      pending = ''
+    if (finish !== null && (!Number.isFinite(finish) || finish < begin)) continue
+    const onset = window.start + begin
+    const start = Math.max(prev?.end ?? window.start, onset)
+    const end = finish === null ? onset : Math.min(window.end, window.start + finish)
+    if (end <= start) {
+      if (!owned(onset)) continue
+      if (pending && !close(onset, pendingAt)) finishPending()
+      if (!pending) pendingAt = onset
+      pendingEnd = onset
+      pending = joinText(pending, text)
+      continue
     }
+    if (pending && (!owned((start + end) / 2) || !close(start, pendingAt) || !close(start, pendingEnd)))
+      finishPending()
+    words.push({ text: joinText(pending, text), start, end, speaker })
+    pending = ''
   }
-  if (pending && words.length) words[words.length - 1].text = joinText(words.at(-1)!.text, pending)
+  if (pending) finishPending()
   return words
 }
 

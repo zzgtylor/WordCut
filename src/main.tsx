@@ -1083,7 +1083,14 @@ function Editor({
         />
       )}
       {modal === 'import' && (
-        <ImportDialog close={close} files={files} load={load} hasEdits={pending} current={track} />
+        <ImportDialog
+          close={close}
+          files={files}
+          load={load}
+          hasEdits={pending}
+          current={track}
+          currentPlan={edited}
+        />
       )}
       {modal === 'export' && (
         <ExportDialog

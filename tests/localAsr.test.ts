@@ -630,3 +630,92 @@ test('the 400 ms pause boundary stays consistent in an eight-hour timeline and r
     }
   }
 })
+
+test('missing end times keep text and punctuation on a real alignment, in order', () => {
+  const window = { start: 10, end: 15, from: 10, to: 15 }
+  const words = alignedWords(
+    [
+      { text: 'Hello', timestamp: [0.5, 1.2] },
+      { text: ' world', timestamp: [1.2, null] },
+      { text: '!', timestamp: [1.3, null] },
+    ],
+    window,
+    'A',
+  )
+  assert.deepEqual(words, [{ text: 'Hello world!', start: 10.5, end: 11.2, speaker: 'A' }])
+  const leading = alignedWords(
+    [
+      { text: '我', timestamp: [0, null] },
+      { text: '们', timestamp: [0, 0.4] },
+      { text: '不在范围内', timestamp: [5, null] },
+    ],
+    window,
+    'A',
+  )
+  assert.deepEqual(leading, [{ text: '我们', start: 10, end: 10.4, speaker: 'A' }])
+})
+
+test('speech without any time anchor is flagged before a window can be checkpointed', () => {
+  const window = { start: 0, end: 5, from: 0, to: 5 }
+  for (const end of [0.5, null]) {
+    assert.throws(
+      () => alignedWords([{ text: 'Hi', timestamp: [0.5, end] }], window, 'A'),
+      /timing|时间戳/i,
+    )
+  }
+  assert.deepEqual(alignedWords([{ text: '。', timestamp: [0, 0] }], window, 'A'), [])
+  assert.deepEqual(alignedWords([], window, 'A'), [])
+})
+
+test('untimed words in overlap context alone cannot stop a silent resumed segment', () => {
+  const window = { start: 18, from: 20, to: 40, end: 42 }
+  for (const at of [1.5, 22]) {
+    assert.deepEqual(alignedWords([{ text: 'context', timestamp: [at, null] }], window, 'A'), [])
+  }
+})
+
+test('overlap context cannot swallow an untimed word from the active window', () => {
+  const window = { start: 18, from: 20, to: 40, end: 42 }
+  for (const end of [3, null]) {
+    assert.throws(
+      () =>
+        alignedWords(
+          [
+            { text: 'old', timestamp: [0, 1] },
+            { text: 'new', timestamp: [3, end] },
+          ],
+          window,
+          'A',
+        ),
+      /timing|时间戳/i,
+    )
+  }
+  assert.throws(
+    () =>
+      alignedWords(
+        [
+          { text: 'ok', timestamp: [1, 1.2] },
+          { text: 'new', timestamp: [19.8, null] },
+          { text: 'next', timestamp: [20.1, 20.5] },
+        ],
+        { start: 0, from: 0, to: 20, end: 22 },
+        'A',
+      ),
+    /timing|时间戳/i,
+  )
+})
+
+test('widely separated fragments cannot be assigned to one cut', () => {
+  const window = { start: 0, from: 0, to: 20, end: 22 }
+  const chunks: Chunk[] = [
+    { text: 'Hello', timestamp: [0.5, 1] },
+    { text: 'world', timestamp: [1.1, null] },
+    { text: 'late', timestamp: [12, null] },
+  ]
+  assert.throws(() => alignedWords(chunks, window, 'A'), /timing|时间戳/i)
+  chunks.push({ text: 'again', timestamp: [12, 12.5] })
+  assert.deepEqual(
+    alignedWords(chunks, window, 'A').map((w) => w.text),
+    ['Hello world', 'late again'],
+  )
+})

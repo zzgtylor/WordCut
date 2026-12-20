@@ -18,9 +18,9 @@ import {
   LoaderCircle,
 } from 'lucide-react'
 import { groupImports, readGroups, resolveAssets, isScript } from './materials'
-import { join } from './sequence'
+import { join, renderTrack, splitPlan, validateArrangement } from './sequence'
 import { type Track, openDocument } from './project'
-import { initial, type Token, type History, tokenize } from './edl'
+import { initial, type Token, type History, type Plan, tokenize } from './edl'
 import { tr, language, type Language } from './i18n'
 import { type LocalModel, modelMB, isModelCached } from './localModel'
 import { recognitionText } from './recognitionText'
@@ -385,12 +385,14 @@ export function ImportDialog({
   load,
   hasEdits,
   current,
+  currentPlan,
 }: {
   close: () => void
   files: File[]
   load: (p: Project, notice?: string) => void
   hasEdits: boolean
   current?: Track
+  currentPlan?: Plan
 }) {
   const [recordings, setRecordings] = useState(() => files.filter((f) => !isScript(f)))
   const [scripts, setScripts] = useState(() => files.filter(isScript))
@@ -502,7 +504,24 @@ export function ImportDialog({
         const captions = isCaptionFile(data)
         const raw = await data.text()
         const doc = captions ? undefined : JSON.parse(raw)
-        if (doc?.format === 'wordcut-edl' && doc.version === 5) {
+        // A sidecar for the current arrangement uses the edited clock.
+        // Keep original buffers and source spans, not a nested virtual track.
+        const sidecar = captions || Array.isArray(doc)
+        let timeline: Track | undefined
+        if (!media && sidecar && current?.sequence && currentPlan) {
+          const spans = splitPlan(current.sequence, currentPlan).map(({ asset, start, end }) => ({
+            asset,
+            start,
+            end,
+          }))
+          if (!spans.length)
+            throw new Error(
+              tr('请先恢复要配字幕的片段。', 'Restore some media before importing a transcript.'),
+            )
+          track = existing[0]
+          extras = existing.slice(1)
+          timeline = renderTrack(existing, spans)
+        } else if (doc?.format === 'wordcut-edl' && doc.version === 5) {
           progress(tr('正在按内容匹配原片…', 'Matching original media…'))
           const linked = await resolveAssets(doc.assets, recordings, existing, signal)
           track = linked[0]
@@ -515,8 +534,7 @@ export function ImportDialog({
             ),
           )
         } else if (media) track = await makeTrack(media, false, signal, progress)
-        else if (current && (captions || doc?.audio?.sha256 === current.hash || Array.isArray(doc)))
-          track = existing[0]
+        else if (current && (sidecar || doc?.audio?.sha256 === current.hash)) track = existing[0]
         else if (['demo.mp3', 'demo-en.mp3'].includes(doc?.audio?.name))
           track = (await loadDemo(doc.audio.name === 'demo-en.mp3' ? 'en' : 'zh', signal)).track
         if (!track)
@@ -526,7 +544,16 @@ export function ImportDialog({
               'Choose the matching source audio or video along with this project.',
             ),
           )
-        const opened = openDocument(captions ? parseCaptions(raw, track.duration) : doc, track, extras)
+        const source = timeline ?? track
+        const opened = openDocument(captions ? parseCaptions(raw, source.duration) : doc, source, extras)
+        const tokens = sidecar ? await inspectGaps(opened.tokens, source.buffer, signal) : opened.tokens
+        if (timeline?.sequence) {
+          opened.sequence = timeline.sequence
+          validateArrangement(
+            { tokens, sequence: timeline.sequence },
+            existing.map((t) => t.duration),
+          )
+        }
         if (captions)
           warnings.push(
             tr(
@@ -547,13 +574,10 @@ export function ImportDialog({
                   ...source,
                   duration: opened.assetDurations?.[i + 1] ?? source.duration,
                 })),
-                history: { ...initial(opened.tokens), sequence: opened.sequence },
+                history: { ...initial(tokens), sequence: opened.sequence },
               }
             : {}),
-          tokens:
-            captions || Array.isArray(doc)
-              ? await inspectGaps(opened.tokens, track.buffer, signal)
-              : opened.tokens,
+          tokens,
           unsaved: true,
         })
       } else if (media && mode === 'device') {
@@ -811,6 +835,14 @@ export function ImportDialog({
                 'Everything stays local. Use original media or the current recording. SRT / VTT edits whole cues. Timed JSON uses text, start and end in seconds.',
               )}
             </p>
+            {!media && current?.sequence && (
+              <p className="privacy">
+                {tr(
+                  '只导入字幕或逐词 JSON 时，会按当前剪辑后的时间轴新建工程，保留剪辑顺序和原始素材。',
+                  'Importing only captions or timed words creates a project on the edited timeline, keeping the original media and clip order.',
+                )}
+              </p>
+            )}
           </>
         ) : (
           <>
