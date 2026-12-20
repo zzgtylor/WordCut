@@ -65,6 +65,73 @@ test('play through the actual cut contexts, stage decisions, cancel and undo the
   await button(page, 'Undo').click()
   await expect(page.locator('.token.deleted')).toHaveText(['um', 'oops'])
 })
+test('review across recordings keeps the right speech after restore, undo, reload and WAV export', async ({
+  page,
+}) => {
+  // Six distinct tones let the test check the actual source order in the
+  // exported PCM, independently of the transcript and its time labels.
+  const tracks = [
+    { name: 'first', hz: [300, 500, 700] },
+    { name: 'second', hz: [900, 1100, 1300] },
+  ]
+  const media = tracks.map(({ name, hz }) => {
+    const buffer = silence(3)
+    for (let i = 0; i < 24000; i++) {
+      const frequency = hz[Math.floor(i / 8000)]
+      buffer.writeInt16LE(Math.round(5000 * Math.sin((2 * Math.PI * i * frequency) / 8000)), 44 + i * 2)
+    }
+    return { name: name + '.wav', mimeType: 'audio/wav', buffer }
+  })
+  const labels = tracks.map(({ name, hz }) => ({
+    ...jsonFile(hz.map((n, i) => ({ text: 'Tone' + n, start: i, end: i + 1, speaker: 'Host' }))),
+    name: name + '.json',
+  }))
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const inputs = page.locator('.import-dialog input[type=file]')
+  await inputs.first().setInputFiles(media)
+  await button(page, 'Project / JSON').click()
+  await inputs.last().setInputFiles(labels.reverse())
+  await button(page, 'Open project').click()
+  const words = page.locator('.words .token')
+  await expect(words).toHaveText(tracks.flatMap((t) => t.hz.map((n) => 'Tone' + n)))
+  for (const i of [1, 4]) {
+    await words.nth(i).click()
+    await page.keyboard.press('Delete')
+  }
+  const removed = page.locator('.token.deleted')
+  await expect(removed).toHaveText(['Tone500', 'Tone1100'])
+  await button(page, 'Review cuts').click()
+  await expect(page.locator('.review-index')).toHaveText('1 / 2')
+  await button(page, 'Accept cut').click()
+  await expect(page.locator('.review-index')).toHaveText('2 / 2')
+  await button(page, 'Restore audio').click()
+  await button(page, 'Apply review').click()
+  await expect(removed).toHaveText(['Tone500'])
+  await expect(page.locator('.draft-btn.saved')).toBeVisible()
+  await page.reload()
+  await expect(removed).toHaveText(['Tone500'])
+  await button(page, 'Undo').click()
+  await expect(removed).toHaveText(['Tone500', 'Tone1100'])
+  await button(page, 'Redo').click()
+  await expect(removed).toHaveText(['Tone500'])
+  await button(page, 'Export').click()
+  const pending = page.waitForEvent('download')
+  await button(page, 'Export WAV').click()
+  const wav = await readFile(await (await pending).path())
+  const rate = wav.readUInt32LE(24),
+    stride = wav.readUInt16LE(32)
+  expect(wav.readUInt16LE(34)).toBe(16)
+  expect(wav.readUInt32LE(40) / (rate * stride)).toBeCloseTo(5, 4)
+  for (const [second, hz] of [300, 700, 900, 1100, 1300].entries()) {
+    let crossings = 0
+    for (let i = Math.floor(rate * (second + 0.25)); i < Math.floor(rate * (second + 0.75)); i++) {
+      const off = 44 + i * stride
+      if (wav.readInt16LE(off - stride) <= 0 && wav.readInt16LE(off) > 0) crossings++
+    }
+    expect(Math.abs(2 * crossings - hz), 'tone at second ' + second).toBeLessThanOrEqual(2)
+  }
+})
 test('only accepted waveform proposals reach the exported WAV', async ({ page }) => {
   await twoSeams(page)
   await button(page, 'Suggest quieter edges').click()
