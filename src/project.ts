@@ -1,5 +1,5 @@
 import { validateArrangement } from './sequence'
-import { initial, tokenize, type Word, type Token, type Span } from './edl'
+import { initial, tokenize, punctuationOnly, type Word, type Token, type Span } from './edl'
 import { tr } from './i18n'
 import { digestBlob } from './mediaHash'
 import type { AudioSource } from './source'
@@ -146,8 +146,8 @@ export function openDocument(
   assetDurations?: number[]
 } {
   if (Array.isArray(doc)) {
-    // Recognizer post-processing can merge untimed fragments. Imported
-    // words must each survive clipping to the actual recording.
+    // Only standalone punctuation can merge into an earlier timed word.
+    // Other entries must survive clipping to the actual recording.
     const bad = doc.findIndex(
       (w, i) =>
         typeof w?.text !== 'string' ||
@@ -156,7 +156,8 @@ export function openDocument(
         !Number.isFinite(w.end) ||
         w.start < (doc[i - 1]?.start ?? 0) ||
         w.end > track.duration + 0.25 ||
-        Math.min(track.duration, w.end) <= w.start,
+        (Math.min(track.duration, w.end) <= w.start &&
+          !(i > 0 && w.start === w.end && w.start <= track.duration && punctuationOnly(w.text.trim()))),
     )
     if (bad !== -1)
       throw new Error(

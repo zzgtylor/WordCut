@@ -56,6 +56,11 @@ export function gapStatus(t: Token, threshold: number, keep: number) {
   return needsGapReview(t) ? 'review' : 'ready'
 }
 
+// U+22EF is a math symbol in Unicode, but also a common Chinese ellipsis.
+export function punctuationOnly(text: string) {
+  return /^[\p{P}⋯]+$/u.test(text)
+}
+
 /** A single mixed track cannot cut overlapping voices independently. Preserve both labels and lock their shared audio. */
 export function tokenize(words: readonly Word[], duration: number): Token[] {
   if (!(duration > 0 && Number.isFinite(duration)))
@@ -81,8 +86,7 @@ export function tokenize(words: readonly Word[], duration: number): Token[] {
     const text = word.text.trim()
     if (!text) continue
     if (end <= start) {
-      // U+22EF is a math symbol in Unicode, but also a common Chinese ellipsis.
-      if (out.length && /^[\p{P}⋯]+$/u.test(text)) out[out.length - 1].text += text
+      if (out.length && punctuationOnly(text)) out[out.length - 1].text += text
       continue
     }
     const speaker =

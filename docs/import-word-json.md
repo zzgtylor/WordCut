@@ -73,7 +73,7 @@ An end time past the recording is also rejected. This entry is invalid for the 3
 [{ "text": "Wait.", "start": 0.1, "end": 31.0 }]
 ```
 
-Set the end to a real time in the source, for example `29.9`, or use the timestamps produced by your transcription tool. Each word needs nonempty text and a positive duration within the recording. Use nonnegative seconds, with `end` strictly after `start`. Keep the starts in order. A rejected import identifies the first invalid word, counting from one. WordCut allows a small 0.25 second tolerance when checking the end against the duration, but it does not convert milliseconds for you.
+Set the end to a real time in the source, for example `29.9`, or use the timestamps produced by your transcription tool. Each word needs nonempty text and a positive duration within the recording. Use nonnegative seconds, with `end` strictly after `start`. Keep the starts in order. Studio can attach a separate zero-duration punctuation mark to a preceding word when its timestamp is within the recording. For portable Job v1 files, include punctuation in the preceding word. A rejected import identifies the first invalid word, counting from one. WordCut allows a small 0.25 second tolerance when checking the end against the duration, but it does not convert milliseconds for you.
 
 If a file does not open, check that it is a UTF-8 JSON array or a saved WordCut project object as described above. Errors appear in the import dialog.
 
@@ -146,7 +146,7 @@ JSON 里要写小数秒，不要写 `7337.7` 这样的毫秒值。即使已经�
 
 ### 顺序与范围
 
-词必须按原始顺序排列，并且落在录音范围内。下面这个倒序数组会被拒绝：
+词必须按原始顺序排列，并且落在录音范围内。Studio 会把时间在录音内、时长为零的独立标点附到前一个词上。制作 Job v1 文件时，请直接将标点写在前一个词里。下面这个倒序数组会被拒绝：
 
 ```json
 [
