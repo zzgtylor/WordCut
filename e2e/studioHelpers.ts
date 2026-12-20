@@ -1,5 +1,24 @@
 import { type Page } from '@playwright/test'
 
+// Independent PCM fixture. Neither the import nor the browser test needs a model.
+export function silence(seconds: number) {
+  const rate = 8000
+  const bytes = Buffer.alloc(44 + seconds * rate * 2)
+  bytes.write('RIFF')
+  bytes.writeUInt32LE(bytes.length - 8, 4)
+  bytes.write('WAVEfmt ', 8)
+  bytes.writeUInt32LE(16, 16)
+  bytes.writeUInt16LE(1, 20)
+  bytes.writeUInt16LE(1, 22)
+  bytes.writeUInt32LE(rate, 24)
+  bytes.writeUInt32LE(rate * 2, 28)
+  bytes.writeUInt16LE(2, 32)
+  bytes.writeUInt16LE(16, 34)
+  bytes.write('data', 36)
+  bytes.writeUInt32LE(bytes.length - 44, 40)
+  return bytes
+}
+
 export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 export const jsonFile = (words: unknown) => ({
   name: 'timed.json',

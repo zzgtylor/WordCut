@@ -1,6 +1,41 @@
 import { test, expect } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
-import { button, jsonFile, timed } from './studioHelpers'
+import { button, jsonFile, timed, silence } from './studioHelpers'
+
+test('optimize both edges against real PCM without silently applying changes', async ({ page }) => {
+  const pcm = silence(3)
+  for (let i = 0; i < 24000; i++) {
+    const t = i / 8000
+    if ((t > 1.035 && t < 1.14) || (t > 1.84 && t < 1.95)) continue
+    pcm.writeInt16LE(Math.round(6000 * Math.cos(i * 0.41)), 44 + i * 2)
+  }
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const files = page.locator('.import-dialog input[type=file]')
+  await files.first().setInputFiles({ name: 'quiet.wav', mimeType: 'audio/wav', buffer: pcm })
+  await button(page, 'Project / JSON').click()
+  await files.last().setInputFiles(jsonFile(timed(1).map((w) => ({ ...w, speaker: 'A' }))))
+  await button(page, 'Open project').click()
+  await page.locator('.words .token').nth(1).click()
+  await page.keyboard.press('Delete')
+  await button(page, 'Fine trim').click()
+  const dialog = page.getByRole('dialog')
+  await button(page, 'Optimize cut').click()
+  await expect(dialog.locator('[role="status"]')).toContainText('adjusted')
+  expect(
+    Number(await dialog.getByRole('slider', { name: 'Cut start' }).inputValue()),
+  ).toBeGreaterThanOrEqual(55)
+  expect(Number(await dialog.getByRole('slider', { name: 'Cut end' }).inputValue())).toBeLessThanOrEqual(
+    -70,
+  )
+  await button(page, 'Cancel').click()
+  await button(page, 'Fine trim').click()
+  await expect(dialog.getByRole('slider', { name: 'Cut start' })).toHaveValue('0')
+  await button(page, 'Optimize cut').click()
+  await button(page, 'Apply trim').click()
+  await button(page, 'Fine trim').click()
+  expect(Number(await dialog.getByRole('slider', { name: 'Cut start' }).inputValue())).toBeGreaterThan(0)
+})
 
 test('fine trim auditions an actual loop and saves the millisecond edges for WAV and draft undo', async ({
   page,
@@ -32,6 +67,9 @@ test('fine trim auditions an actual loop and saves the millisecond edges for WAV
   await expect(button(page, 'Fine trim')).toBeEnabled({ timeout: 1800 })
   await button(page, 'Fine trim').click()
   const left = dialog.getByRole('slider', { name: 'Cut start' })
+  await button(page, 'Optimize cut').click()
+  await expect(dialog.locator('[role="status"]')).toContainText(/kept|adjusted/i)
+  await button(page, 'Reset').click()
   await left.press('ArrowRight')
   await expect(left).toHaveValue('1')
   await button(page, 'Start 10 ms later').click()
