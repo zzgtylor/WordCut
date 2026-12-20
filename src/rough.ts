@@ -566,9 +566,9 @@ function inspectRetakes(tokens: readonly Token[], quoted: Uint8Array, suggestion
   const covered = external.length ? new Uint8Array(tokens.length) : undefined
   for (const { start, end } of external) covered?.fill(1, start, end + 1)
   const whole = new Map<number, number>()
-  for (const { first, end, last } of pairs) {
+  for (const { first, end, last, onlyFirst } of pairs) {
     reserved.fill(1, first, last + 1)
-    if (!covered) continue
+    if (!covered || onlyFirst) continue
     const left = covered.subarray(first, end + 1).some(Boolean)
     const right = covered.subarray(end + 1, last + 1).some(Boolean)
     if (left === right) continue
@@ -691,20 +691,25 @@ export function roughItems(
     }
   })
   if (moreChinese) {
-    for (const { first, end, last } of pairs) {
+    for (const { first, end, last, onlyFirst } of pairs) {
       if (claimed.subarray(first, last + 1).some(Boolean)) continue
       const row = add(
         'repeat',
         first,
         end,
-        tr(
-          '两遍文字相同，可能是有意重复。请试听后决定是否剪掉其中一遍。',
-          'This repetition may be intentional. Listen before cutting either take.',
-        ),
+        onlyFirst
+          ? tr(
+              '可能是未说完的开头。请试听，保留后面完整的句子。',
+              'Possible false start. Listen before keeping the complete sentence.',
+            )
+          : tr(
+              '两遍文字相同，可能是有意重复。请试听后决定是否剪掉其中一遍。',
+              'This repetition may be intentional. Listen before cutting either take.',
+            ),
         true,
       )
       row.supplemental = true
-      row.alternate = { start: end + 1, end: last }
+      if (!onlyFirst) row.alternate = { start: end + 1, end: last }
     }
   }
   return items.sort((a, b) => a.start - b.start)

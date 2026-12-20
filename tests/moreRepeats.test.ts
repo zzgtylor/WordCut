@@ -496,6 +496,67 @@ test('model safeguards for both copies hold even when lexical review skips or pr
   }
 })
 
+test('recover clipped clause starts and multiple subject hesitations for optional review only', () => {
+  for (const [source, retained] of [
+    ['我|我|我|觉|得|可以。', '我觉得可以。'],
+    ['她|她|她|她|当时|在现场。', '她当时在现场。'],
+    ['我|我|我觉得还不错。', '我觉得还不错。'],
+    ['我們原本|我們原本計劃明天出發。', '我們原本計劃明天出發。'],
+    ['我本来，|我本来打算去北京。', '我本来打算去北京。'],
+    ['我们|打|算|我们打算拍一期节目。', '我们打算拍一期节目。'],
+    ['昨天，|他们准备，|他们准备上线。', '昨天，他们准备上线。'],
+    ['我|我|我|我|我|当时|很忙。', '我当时很忙。'],
+  ]) {
+    const list = timed(source.split('|'))
+    const rows = extra(list)
+    assert.equal(rows.length, 1, source)
+    assert.equal(rows[0].reviewFirst, true)
+    assert.equal(rows[0].alternate, undefined)
+    assert.equal(selectRows(new Set(), rows, true).size, 0)
+    assert.deepEqual(roughItems(list), [])
+    const result = edit(initial(list), roughAction(rows, 0.3, { confirmedRepeats: rows.map((r) => r.id) }))
+    assert.equal(
+      result.tokens
+        .filter((t) => !t.deleted)
+        .map((t) => t.text)
+        .join(''),
+      retained,
+      source,
+    )
+    const model = [{ start: rows[0].end + 1, end: rows[0].end + 1, reason: 'candidate' }]
+    assert.deepEqual(roughItems(list, model, options), rows)
+  }
+})
+test('extra clause hints protect deliberate repetition, quotes, negation and uncertain timings', () => {
+  for (const s of [
+    '我|我|我|走。',
+    '他|他|他|吗？',
+    '我|我|我|不能去。',
+    '他问，|我本来|我本来在哪？',
+    '请告诉|我|我|我|觉得可以。',
+    '他讲，|我本来|我本来打算走。',
+    '第|一|一|一|名。',
+    '我想去|我想去|我想去|南京。',
+    '我|我|我|我们|当时|没去。',
+    '现在，|“我们准备|我们准备开始。”',
+    '我们准备|我们准备取消吗？',
+    '我本来|我本来不准备买。',
+    '这次。|我要|我要！',
+  ])
+    assert.deepEqual(extra(timed(s.split('|'))), [], s)
+  for (const change of [
+    { speaker: 'B' },
+    { reviewBefore: true },
+    { breakBefore: true },
+    { deleted: true },
+    { protected: true },
+    { trim: { left: 0, right: 1, keep: 0 } },
+  ]) {
+    const list = timed(['我', '我', '我', '当时', '在场。'])
+    Object.assign(list[2], change)
+    assert.deepEqual(extra(list), [])
+  }
+})
 test('a familiar connective needs a short context and an untouched completion too', () => {
   for (const patch of [{ trim: { left: 0, right: 0, keep: 0 } }, { waveCut: true }, { keep: 0.2 }]) {
     const t = timed(['请先，', '所', '所', '有文件。'])
