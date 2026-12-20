@@ -249,9 +249,11 @@ function Editor({
       }
     }
   }
+  // Saving the first key while generating chapters does not invalidate the result.
+  const usingPresetNotes = !!preset
   useEffect(() => {
     setNotes(null)
-  }, [tokens, locale, hasKey])
+  }, [tokens, locale, usingPresetNotes])
   function presentSuggestions(list: Suggestion[], sample = false) {
     setSuggestions(list)
     if (list.length) {
