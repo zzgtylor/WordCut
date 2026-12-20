@@ -97,12 +97,29 @@ test('denied and delayed clipboard access selects only the device-free listening
   ).toBe(sent)
   await page.locator('#device').fill('Another private device')
   await expect(shared).toBeHidden()
+  // Wait on the real handler, not just the clipboard stub. The reset itself
+  // already satisfies the assertions below until the delayed rejection arrives.
+  await page.locator('#copy').evaluate((button: HTMLButtonElement) => {
+    const copy = button.onclick
+    if (!copy) throw new Error('Missing copy handler')
+    button.onclick = (event) => {
+      const task = copy.call(button, event)
+      Reflect.set(window, 'pendingCopy', task)
+      return task
+    }
+  })
   await page.locator('#copy').click()
   await page.waitForFunction(() => Reflect.has(window, 'finishDenied'))
   await page.locator('#again').click()
-  await page.evaluate(() => Reflect.get(window, 'finishDenied')())
+  await page.evaluate(async () => {
+    const pending = Reflect.get(window, 'pendingCopy')
+    if (!(pending instanceof Promise)) throw new Error('Copy did not start')
+    Reflect.get(window, 'finishDenied')()
+    await pending
+  })
   await expect(page.locator('#report')).toBeHidden()
   await expect(note).toHaveValue('')
+  await expect(shared).toBeHidden()
   await expect(shared).toHaveValue('')
   await expect(page.locator('#copy-state')).toHaveText('')
   await expect(page.locator('#a')).toBeFocused()
