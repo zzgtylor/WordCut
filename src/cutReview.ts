@@ -31,6 +31,7 @@ export function applyReview(
         if (t.protected || (!t.deleted && t.keep === undefined)) throw invalid()
         const kept = (tokens[i] = { ...t, deleted: false })
         delete kept.keep
+        delete kept.keepSide
         delete kept.trim
       }
       changed = true

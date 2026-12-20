@@ -31,6 +31,8 @@ export interface Token extends Word {
   audible?: boolean
   /** Seconds left in a shortened gap. Original timestamps are never rewritten. */
   keep?: number
+  /** Which part of a shortened pause stays audible across sequence edits. */
+  keepSide?: 'start' | 'end' | 'both'
   /** Locked media includes overlapping speech and untranscribed tails. */
   protected?: boolean
 }

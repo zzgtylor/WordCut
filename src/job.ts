@@ -84,6 +84,7 @@ export const edlSchema = z.strictObject({
         originalPart: index.max(239).optional(),
         spaceBefore: flag,
         keep: duration.optional(),
+        keepSide: z.enum(['start', 'end', 'both']).optional(),
         reviewBefore: flag,
         breakBefore: flag,
         mediaOnly: flag,

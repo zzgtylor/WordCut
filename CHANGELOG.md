@@ -10,7 +10,7 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 - Play through cuts in sequence. Accept quieter joins or restore original audio and video. Apply the review together and undo it in one step.
 - Includes the v0.5.3 changes below and extra, opt-in checks for repeated Mandarin subjects and interrupted phrases. [See measured limits](./docs/evaluate-retakes.md#public-mandarin-conversations).
 
-Keep original media and a JSON backup before upgrading. Current Studio reads EDL v1–v5. New edits can carry optional spacing and original spelling data. Use matching v0.6.0 tools for these files. To return to an older build, open the backup you made with it. See [Studio](./docs/studio-preview.md) for both workflows.
+Keep original media and a JSON backup before upgrading. Current Studio reads EDL v1–v5. New edits can carry optional spacing, original spelling and retained pause positions. Use matching v0.6.0 tools for these files. To return to an older build, open the backup you made with it. See [Studio](./docs/studio-preview.md) for both workflows.
 
 ### 中文
 

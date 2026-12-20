@@ -493,6 +493,79 @@ test('rearranging a safe suffix preserves two locked paragraphs as a single unin
   )
 })
 
+test('a reviewed gap keeps both audible ends when clipped, pasted or saved at a document edge', async () => {
+  const base = material(0, 8)
+  base.buffer.read = async (a, b) => [
+    Float32Array.from({ length: b - a }, (_, i) => {
+      const t = (a + i) / 8000
+      return t >= 6.74 && t < 6.82 ? 0.6 * Math.sin(2 * Math.PI * 440 * t) : 0
+    }),
+  ]
+  const words = tokenize(
+    [
+      { text: 'A', speaker: 'A', start: 0, end: 1 },
+      { text: 'B', speaker: 'A', start: 7, end: 8 },
+    ],
+    8,
+  )
+  words[1] = { ...words[1], audible: true, reviewBefore: true }
+  const h = edit(initial(words), { type: 'rough', indices: [], gaps: [1], confirmedGaps: [1], keep: 0.3 })
+  const doc = fromTrack(h.tokens, 8)
+  const ranges = (d: typeof doc) =>
+    splitPlan(d.sequence, buildPlan(d.tokens, sequenceLength(d.sequence))).map((s) => [
+      Math.round(s.start * 1000),
+      Math.round(s.end * 1000),
+    ])
+  assert.deepEqual(ranges(doc), [
+    [0, 1150],
+    [6850, 8000],
+  ])
+  const leading = removeSelection(doc, 0, 0)
+  const trailing = removeSelection(doc, 2, 2)
+  assert.deepEqual(ranges(leading), [
+    [1000, 1150],
+    [6850, 8000],
+  ])
+  assert.deepEqual(ranges(trailing), [
+    [0, 1150],
+    [6850, 7000],
+  ])
+  const part = capture(doc, 1, 1)
+  assert.deepEqual(ranges(part), [
+    [1000, 1150],
+    [6850, 7000],
+  ])
+  assert.deepEqual(ranges(place(leading, 0, part)).slice(0, 2), ranges(part))
+  const rendered = renderTrack([base], leading.sequence)
+  const wav = await encodeWav(rendered.buffer, buildPlan(leading.tokens, 7).clips)
+  assert.ok(new Int16Array(await wav.arrayBuffer(), 44).every((v) => Math.abs(v) < 2))
+  const saved = JSON.parse(projectData(rendered, leading.tokens))
+  const opened = openDocument(saved, base)
+  assert.deepEqual(ranges({ tokens: opened.tokens, sequence: opened.sequence! }), ranges(leading))
+  const state = edit(h, { type: 'compose', document: leading })
+  await saveDraft('anchored', 0, rendered, state)
+  const restored = await loadDraft('anchored', undefined, undefined, async () => base)
+  assert.deepEqual(restored.history.tokens, leading.tokens)
+  const reset = edit(restored.history, { type: 'shorten', indices: [0], keep: 0 })
+  assert.equal(buildPlan(reset.tokens, 7).total, 7)
+  assert.deepEqual(edit(reset, { type: 'undo' }).tokens, leading.tokens)
+  await deleteDraft('anchored', 1)
+})
+test('joining independently shortened head and tail gaps never redistributes retained sound', () => {
+  const a = fromTrack(tokenize([{ text: 'A', speaker: 'A', start: 0, end: 1 }], 4), 4)
+  const b = fromTrack(tokenize([{ text: 'B', speaker: 'B', start: 3, end: 4 }], 4), 4, 1)
+  a.tokens[1].keep = 0.4
+  b.tokens[0].keep = 0.4
+  const joined = join([a, b])
+  const clips = splitPlan(joined.sequence, buildPlan(joined.tokens, 8))
+  assert.deepEqual(
+    clips.map((s) => [s.asset, Math.round(s.start * 1000), Math.round(s.end * 1000)]),
+    [
+      [0, 0, 1400],
+      [1, 2600, 4000],
+    ],
+  )
+})
 test('an internal reviewed pause that becomes the last entry is not the original protected tail', async () => {
   const base = material(0, 152)
   const doc = fromTrack(

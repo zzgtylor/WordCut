@@ -227,7 +227,7 @@ export function extractHighlights(doc: Arrangement, selected: Bounds[]): Arrange
         const start = Math.max(0, editedAt(plan, t.start) - from),
           end = Math.min(view.total, editedAt(plan, t.end) - from)
         if (end - start <= 1e-7) continue
-        const { keep, trim, leadIn, ...rest } = t
+        const { keep, keepSide, trim, leadIn, ...rest } = t
         tokens.push({ ...rest, start, end })
       }
       if (!tokens.length || !sequence.length) throw bad()

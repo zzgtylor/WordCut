@@ -148,6 +148,14 @@
             "type": "number",
             "exclusiveMinimum": 0
           },
+          "keepSide": {
+            "type": "string",
+            "enum": [
+              "start",
+              "end",
+              "both"
+            ]
+          },
           "reviewBefore": {
             "type": "boolean"
           },

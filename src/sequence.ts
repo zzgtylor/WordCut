@@ -8,7 +8,7 @@ import {
   type Span,
   type Arrangement,
 } from './edl'
-import { mediaStart, validTrim } from './cutRanges'
+import { anchorGap, mediaStart, validTrim } from './cutRanges'
 import { relinkOriginals } from './originals'
 import { tr } from './i18n'
 import type { Track } from './project'
@@ -78,6 +78,8 @@ export function validateArrangement(doc: Arrangement, durations: number[]) {
       (t.kind !== 'word' && t.kind !== 'pause') ||
       typeof t.text !== 'string' ||
       (t.kind === 'word' ? !t.text.trim() : t.text !== '') ||
+      (t.keepSide !== undefined &&
+        (t.kind !== 'pause' || t.protected || !['start', 'end', 'both'].includes(t.keepSide))) ||
       (t.keep !== undefined &&
         (t.kind !== 'pause' || !Number.isFinite(t.keep) || t.keep <= 0 || t.keep >= t.end - t.start)) ||
       (t.leadIn !== undefined &&
@@ -179,7 +181,7 @@ export function section(doc: Arrangement, from: number, to: number): Arrangement
     cuts: [],
   })
   return {
-    tokens: doc.tokens.slice(from, to).map((t) => shift(t, -start)),
+    tokens: doc.tokens.slice(from, to).map((_, i) => shift(anchorGap(doc.tokens, from + i), -start)),
     sequence: pieces.map(({ asset, start, end }) => ({ asset, start, end })),
   }
 }
@@ -190,10 +192,8 @@ function selectable(doc: Arrangement, a: number, b: number) {
   return selection
 }
 
-// A shortened, otherwise untouched pause can redistribute its room tone
-// when it becomes the first or last item. Protect word removals and trims.
 function hasHandles(d: Arrangement) {
-  return d.tokens.some((t) => t.deleted || t.trim)
+  return d.tokens.some((t) => t.deleted || t.keep !== undefined)
 }
 export function capture(doc: Arrangement, a: number, b: number) {
   const selected = selectable(doc, a, b)
@@ -209,7 +209,7 @@ export function join(sections: Arrangement[], separate = true): Arrangement {
     if (!section.tokens.length) continue
     const mark = separate && tokens.length > 0
     section.tokens.forEach((t, i) => {
-      const next = shift(t, offset)
+      const next = shift(anchorGap(section.tokens, i), offset)
       // The unlabelled 0–400 ms at the head belongs to this source. A
       // copy, reorder or deletion of the previous block must leave it here.
       if (!i && (mark || t.start > eps))
@@ -239,7 +239,7 @@ export function hasProtectedPause(doc: Arrangement) {
 // its neighbour can change what gets cut without changing total length.
 // Balance interval endpoints per asset, counting repeated source spans.
 function checkReorder(doc: Arrangement, next: Arrangement) {
-  if (doc.tokens.some((t) => t.deleted || t.keep !== undefined)) checkAudio([doc], [next])
+  if (hasHandles(doc)) checkAudio([doc], [next])
   return next
 }
 
