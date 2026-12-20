@@ -17,6 +17,7 @@ import { HighlightsDialog } from './HighlightsDialog'
 import { SpeakerDialog } from './SpeakerDialog'
 import { TermsDialog } from './TermsDialog'
 import { WaveDialog } from './WaveDialog'
+import { CutReviewDialog } from './CutReviewDialog'
 import { TimingDialog } from './TimingDialog'
 import { clipMove, replaceText, fineTiming, selectionIssue, wordUnits, type Part } from './textTiming'
 import { TrimDialog } from './TrimDialog'
@@ -1049,6 +1050,21 @@ function Editor({
               [],
               alignment.first,
               tr('已更新字词时间，可单独选择剪辑。', 'Timing updated. Select individual units to cut.'),
+            )
+          }
+        />
+      )}
+      {modal === 'reviewCuts' && edited.cuts.length > 0 && (
+        <CutReviewDialog
+          doc={doc}
+          track={track}
+          close={close}
+          apply={(next, i) =>
+            compose(
+              next,
+              [],
+              i,
+              tr('已应用复核结果，可一次撤销。', 'Review applied. Undo to revert the batch.'),
             )
           }
         />

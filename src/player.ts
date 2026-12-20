@@ -45,7 +45,7 @@ export function usePlayer(buffer: AudioSource, plan: Plan, notify: (s: string) =
   useEffect(() => {
     if (session.current) session.current.out.gain.value = volume
   }, [volume])
-  function play(from = source, speed = rate, next = plan, repeat = false) {
+  function play(from = source, speed = rate, next = plan, repeat = false, ended?: () => void) {
     halt()
     if (!next.total) {
       setPlaying(false)
@@ -115,6 +115,7 @@ export function usePlayer(buffer: AudioSource, plan: Plan, notify: (s: string) =
       setSource(next.clips.at(-1)!.end)
       halt()
       setPlaying(false)
+      ended?.()
     }
     function failed() {
       if (signal.aborted) return
