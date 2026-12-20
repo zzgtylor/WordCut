@@ -940,6 +940,14 @@ function Editor({
           }}
         />
       </div>
+      {toast && (
+        <div className="toast" role="status">
+          <span>{toast}</span>
+          <button aria-label={tr('关闭提示', 'Dismiss notification')} onClick={() => setToast('')}>
+            <X size={15} />
+          </button>
+        </div>
+      )}
       <Timeline
         suspendPeaks={modal === 'export'}
         waveCut={locked ? undefined : () => open('wave')}
@@ -953,14 +961,6 @@ function Editor({
         }}
         selection={sel ? { start: tokens[a].start, end: tokens[b].end } : undefined}
       />
-      {toast && (
-        <div className="toast" role="status">
-          {toast}
-          <button aria-label={tr('关闭提示', 'Dismiss notification')} onClick={() => setToast('')}>
-            <X size={15} />
-          </button>
-        </div>
-      )}
       {drop && (
         <div className="drag-mask">
           <Upload size={42} />

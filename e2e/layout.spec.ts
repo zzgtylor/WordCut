@@ -42,6 +42,52 @@ for (const locale of ['zh-CN', 'en-US']) {
   })
 }
 
+test('correction notices leave undo, redo, text and playback controls accessible immediately', async ({
+  page,
+}, info) => {
+  await openMovie(page)
+  const word = page.locator('.words .token').first()
+  await expect(word).toHaveText('Hello from Taipei!')
+  await word.dblclick()
+  const field = page.getByRole('textbox', { name: 'Correct transcript' })
+  await field.fill('Taipei')
+  await field.press('Enter')
+  const notice = page.locator('.toast')
+  await expect(notice).toContainText('Audio unchanged')
+  for (const [width, height] of [
+    [1366, 768],
+    [320, 645],
+    [390, 844],
+    [1024, 700],
+  ]) {
+    await page.setViewportSize({ width, height })
+    const blocked = await notice.evaluate((el) => {
+      const a = el.getBoundingClientRect()
+      const areas = document.querySelectorAll('header,.doc-top,.edit-bar,.page,.deck,.video-preview')
+      return Array.from(areas)
+        .filter((target) => {
+          const b = target.getBoundingClientRect()
+          return (
+            Math.min(a.right, b.right) > Math.max(a.left, b.left) + 1 &&
+            Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) + 1
+          )
+        })
+        .map((target) => target.className || target.tagName)
+    })
+    expect(blocked, 'notice at width ' + width).toEqual([])
+    await expect(button(page, 'Dismiss notification')).toBeInViewport()
+    if (width === 390 || width === 1366)
+      await page.screenshot({ path: info.outputPath('notice-' + width + '.png') })
+  }
+  await button(page, 'Undo').click({ timeout: 1500 })
+  await expect(word).toHaveText('Hello from Taipei!')
+  await expect(notice).toContainText('Undone')
+  await button(page, 'Redo').click({ timeout: 1500 })
+  await expect(word).toHaveText('Taipei')
+  await button(page, 'Dismiss notification').click()
+  await expect(notice).toHaveCount(0)
+})
+
 test('keyboard users can open a named dialog from the toolbar with Space and return with Escape', async ({
   page,
 }) => {
