@@ -194,6 +194,48 @@ test('subtitle and on-device punctuation both preserve the full price and replac
     assert.deepEqual(filterModelRetakes(list, [{ start: at, end: at, reason: 'model' }]), [])
   }
 })
+test('a literal restart can end in a separate punctuation label and keeps quotations inside the new sentence', () => {
+  for (const punctuation of ['。', '!', '！', ',', '，', '……', '…', '.', '．', '、']) {
+    for (const replacement of [
+      ['欢迎', '大家。'],
+      ['请联系', '“小王”', '确认。'],
+      ['请联系', '「', '小张', '」', '确认。'],
+    ]) {
+      const list = timed(['开场。', '旧句。', '这段剪掉重来', punctuation, ...replacement, '后续。'])
+      const label = list.map((t) => t.text).join('|')
+      const rows = proposals(list)
+      assert.deepEqual(
+        rows.map((r) => [r.start, r.end]),
+        [[2, 3]],
+        label,
+      )
+      const take = otherTake(rows[0])!
+      const result = edit(initial(list), roughAction([take], 0.3, { confirmedRepeats: [take.id] }))
+      assert.deepEqual(
+        result.tokens.filter((t) => !t.deleted).map((t) => t.text),
+        ['开场。', ...replacement, '后续。'],
+        label,
+      )
+      for (let at = 2; at < list.length - 1; at++) {
+        assert.deepEqual(filterModelRetakes(list, [{ start: at, end: at, reason: 'model' }]), [], label)
+      }
+      const at = list.length - 1
+      assert.equal(filterModelRetakes(list, [{ start: at, end: at, reason: 'model' }]).length, 1, label)
+    }
+  }
+  for (const text of ['？', '?', '“引语”。']) {
+    assert.deepEqual(proposals(timed(['旧句。', '这段剪掉重来', text, '今天。'])), [])
+  }
+})
+test('an exclamation in a shared cue cannot hide the surviving words from protection', () => {
+  for (const mark of ['！', '!', '！。', '，', '。', '：']) {
+    const list = timed(['开场。', '旧句。', '这段剪掉重来' + mark + '欢迎', '呃', '大家。', '下句。'])
+    assert.deepEqual(alignmentHints(list), [2], mark)
+    assert.deepEqual(roughItems(list), [], mark)
+    for (const at of [2, 3, 4])
+      assert.deepEqual(filterModelRetakes(list, [{ start: at, end: at, reason: 'model' }]), [], mark)
+  }
+})
 test('an explicit recording instruction includes the whole verb even when it is split', () => {
   for (const parts of [
     ['这段剪掉，', '重新录', '制'],

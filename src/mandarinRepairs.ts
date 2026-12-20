@@ -47,13 +47,7 @@ function turnBreak(prev: Token | undefined, t: Token) {
 }
 // A recognition window may stop at a comma, a colon or just before an
 // exclamation mark. The protected sentence includes its final timed word.
-function replacementEnd(
-  tokens: readonly Token[],
-  quoted: Uint8Array,
-  start: number,
-  limit: number,
-  shared = false,
-) {
+function replacementEnd(tokens: readonly Token[], start: number, limit: number, shared = false) {
   let end = start
   while (end < limit) {
     const here = tokens[end],
@@ -65,7 +59,9 @@ function replacementEnd(
       Array.from(here.text.matchAll(/[。．.…⋯！？!?；;]/gu)).some((m) => !decimalAt(tokens, end, m.index!))
     )
       break
-    if (!editable(next) || quoted[end + 1] || turnBreak(here, next)) break
+    // Quoted labels cannot start a new command. They still belong to the
+    // protected sentence, as do words following a quoted name.
+    if (!editable(next) || turnBreak(here, next)) break
     end++
   }
   return end
@@ -110,7 +106,7 @@ function sharedLabels(tokens: readonly Token[], quoted: Uint8Array) {
   const sharedRestarts = new Set<number>()
   for (const [i, t] of tokens.entries()) {
     if (quoted?.[i] || !editable(t) || !/\p{Script=Han}/u.test(t.text)) continue
-    const s = t.text.replace(/[\s,，。．.…⋯、]/gu, '')
+    const s = t.text.replace(/[\s,，。．.…⋯、!！:：]/gu, '')
     if (/[“”「」？?]/u.test(s)) continue
     // First consume the complete command, including optional endings like
     // 录制 or 一遍. Only following speech makes the timestamp ambiguous.
@@ -158,7 +154,8 @@ export function inspectMandarin(tokens: readonly Token[], quoted: Uint8Array) {
     )
       return
     const start = owner[a],
-      end = owner[b - 1],
+      // A subtitle can give the final punctuation its own timestamp.
+      end = discard ? Math.max(owner[b - 1], owner[b] - 1) : owner[b - 1],
       last = owner[c - 1]
     if (
       last === undefined ||
@@ -240,14 +237,23 @@ export function inspectMandarin(tokens: readonly Token[], quoted: Uint8Array) {
   }
   for (const [i, t] of tokens.entries()) {
     const prev = tokens[i - 1]
-    const content = t.text.replace(/[!！]+$/u, '')
-    if (!editable(t) || quoted[i] || /[“”「」:：!?！？]/u.test(content)) {
+    if (!editable(t) || quoted[i] || /[“”「」?？]/u.test(t.text)) {
       flush()
       continue
     }
     if (turnBreak(prev, t)) flush()
+    const content = t.text.replace(/[!！]+$/u, '')
+    const mark = content.search(/[!！:：]/u)
+    if (
+      mark >= 0 &&
+      !endsWithCommand.test(text.slice(-48) + content.slice(0, mark).replace(/[\s，,。．.…⋯、]/gu, ''))
+    ) {
+      flush()
+      continue
+    }
     if (/^[.．]$/u.test(t.text) && decimalAt(tokens, i, 0)) continue
-    const s = content.replace(/[\s，,。．.…⋯、]/gu, '')
+    const s = content.replace(/[\s，,。．.…⋯、!！:：]/gu, '')
+    if (!s && endsWithCommand.test(text.slice(-48))) continue
     if (!s || s.length > 160) {
       flush()
       continue
@@ -270,12 +276,12 @@ export function inspectMandarin(tokens: readonly Token[], quoted: Uint8Array) {
   for (const [i, r] of review.entries()) {
     if (!restarts.has(r.start)) continue
     const limit = (review[i + 1]?.start ?? tokens.length) - 1
-    r.preserve[1] = replacementEnd(tokens, quoted, r.preserve[0], limit)
+    r.preserve[1] = replacementEnd(tokens, r.preserve[0], limit)
   }
   let protectedThrough = -1
   for (const start of [...sharedRestarts].sort((a, b) => a - b)) {
     if (start <= protectedThrough) continue
-    protectedThrough = replacementEnd(tokens, quoted, start, tokens.length - 1, true)
+    protectedThrough = replacementEnd(tokens, start, tokens.length - 1, true)
     blockedLabels.fill(1, start, protectedThrough + 1)
   }
   return { review, hints: [...new Set(hints)].sort((a, b) => a - b), blockedLabels }
