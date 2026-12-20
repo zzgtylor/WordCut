@@ -19,7 +19,8 @@ export type RoughItem = Suggestion & {
   kind: 'repeat' | 'filler' | 'gap'
   /** Show separately from the ordinary rough cut. */
   supplemental?: true
-  /** Another complete take at its own timestamps. Requires a fresh selection. */
+  /** Another take or a wider discard range. Requires a fresh selection. */
+  restartScope?: true
   alternate?: { start: number; end: number }
 }
 export function otherTake(row: RoughItem): RoughItem | undefined {
@@ -454,6 +455,15 @@ function classifyRetakes(tokens: readonly Token[], quoted: Uint8Array) {
     )
       alternatives.set(r.start, r.preserve)
   }
+  const discardStarts = new Map<number, number>()
+  for (const r of review) {
+    const first = 'takeStart' in r ? r.takeStart : undefined
+    if (typeof first !== 'number' || reserved.subarray(first, r.start).some(Boolean)) continue
+    // An independent suggestion cannot act on a partially reviewed take.
+    reserved.fill(1, first, r.start)
+    paired.fill(1, first, r.start)
+    discardStarts.set(r.start, first)
+  }
   const repeats = repeatedPhrases(tokens, quoted, reserved).filter(
     (r) => !(r.reviewFirst ? paired : reserved).subarray(r.start, r.end + 1).some(Boolean),
   )
@@ -477,7 +487,7 @@ function classifyRetakes(tokens: readonly Token[], quoted: Uint8Array) {
         reserved[i] = 1
     }
   }
-  return { review, repeats, reserved, alternatives }
+  return { review, repeats, reserved, alternatives, discardStarts }
 }
 
 export function quickEditGuards(tokens: readonly Token[]): CleanupGuards {
@@ -615,7 +625,7 @@ export function roughItems(
     return items[items.length - 1]
   }
 
-  const { review, repeats, reserved, alternatives, pairs, safe } = inspectRetakes(
+  const { review, repeats, reserved, alternatives, discardStarts, pairs, safe } = inspectRetakes(
     tokens,
     quoted,
     suggestions,
@@ -658,7 +668,15 @@ export function roughItems(
       continue
     const row = add('repeat', start, end, reason, reviewFirst)
     const alt = alternatives.get(start)
-    if (alt && reviewFirst) {
+    const prior = discardStarts.get(start)
+    if (prior !== undefined && reviewFirst && !claimed.subarray(prior, start).some(Boolean)) {
+      row.alternate = { start: prior, end }
+      row.restartScope = true
+      row.reason = tr(
+        '试听后选择只剪重录指令，或连同上一句一起剪。',
+        'Listen and choose whether to include the preceding take.',
+      )
+    } else if (alt && reviewFirst) {
       row.alternate = { start: alt[0], end: alt[1] }
       row.reason = tr(
         '两遍文字相同。请试听并选择要剪的一遍。',

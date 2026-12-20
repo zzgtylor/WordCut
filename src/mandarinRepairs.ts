@@ -2,9 +2,9 @@ import type { Token } from './edl'
 import type { Suggestion } from './ai'
 import { tr } from './i18n'
 
-type Repair = Suggestion & { preserve: [number, number] }
+type Repair = Suggestion & { preserve: [number, number]; takeStart?: number }
 const command =
-  /(?:算了|停一下|稍等)?(?:[刚剛][才刚剛])?[这這那]一?[段句](?:不要了?|[删刪剪掐]掉)(?:我|我[们們])?(?:[从從][头頭][来來说說录錄讲講]|重(?:新)?[来來录錄说說讲講])(?:一遍|一次)?/gu
+  /(?:算了|停一下|稍等)?(?:[刚剛][才刚剛])?[这這那]一?[段句](?:不要了?|[删刪剪掐]掉)(?:我|我[们們])?(?:[从從][头頭]|重(?:新)?)(?:[录錄][制製]?|[来來说說讲講])(?:一遍|一次)?/gu
 const correction = /(?:我?[说說][错錯]了|不[对對])(?:[应應][该該])?是/gu
 const quantity =
   /[零〇一二三四五六七八九十百千万萬亿億两兩\d]+(?:元|块钱?|塊錢?|人|个|個|天|年|月|日|号|號|点|點|分|秒|美元)?/gu
@@ -23,6 +23,42 @@ function editable(t: Token) {
     t.keep === undefined &&
     t.end > t.start
   )
+}
+
+const sentenceEnd = /[。．.…⋯！？!?；;]$/u
+function endsSentence(tokens: readonly Token[], i: number) {
+  const text = tokens[i].text
+  return sentenceEnd.test(text) && !(/\p{N}[.．]$/u.test(text) && /^\p{N}/u.test(tokens[i + 1]?.text ?? ''))
+}
+
+// Only a literal discard command can offer the preceding take. Stay within
+// the same uninterrupted, editable turn and require a real opening boundary.
+function precedingTake(tokens: readonly Token[], first: number, cue: number, end: number) {
+  let start = cue - 1
+  if (start < first) return
+  while (start > first && !endsSentence(tokens, start - 1)) {
+    if (end - start >= 120 || tokens[end].end - tokens[start].start > 10) return
+    start--
+  }
+  const prior = tokens[start - 1]
+  if (
+    prior &&
+    !tokens[start].breakBefore &&
+    prior.speaker === tokens[start].speaker &&
+    prior.kind !== 'pause' &&
+    !endsSentence(tokens, start - 1)
+  )
+    return
+  if (end - start > 120 || tokens[end].end - tokens[start].start > 10) return
+  const phrase = tokens
+    .slice(start, cue)
+    .map((t) => t.text)
+    .join('')
+    .replace(/(\p{N})[.．](?=\p{N})/gu, '$1')
+    .replace(/[。．.…⋯！？!?；;]+$/u, '')
+  if (!/[\p{L}\p{N}].*[\p{L}\p{N}]/u.test(phrase) || /[。．.…⋯！？!?；;\n「」“”'＂"《》]/u.test(phrase))
+    return
+  return start
 }
 
 // A shared timestamp is a request to refine the alignment, not a deletion.
@@ -61,7 +97,8 @@ export function inspectMandarin(tokens: readonly Token[], quoted: Uint8Array) {
     return { review: out, hints, blockedLabels }
   let text = ''
   const owner: number[] = []
-  function propose(a: number, b: number, c: number, reason: string) {
+  const replacementLimits = new Map<number, number>()
+  function propose(a: number, b: number, c: number, reason: string, discard = false) {
     if (
       a <= 0 ||
       b >= text.length ||
@@ -86,7 +123,16 @@ export function inspectMandarin(tokens: readonly Token[], quoted: Uint8Array) {
       blockedLabels.fill(1, start, last + 1)
       return
     }
-    out.push({ start, end, reviewFirst: true, preserve: [owner[b], last], reason })
+    if (discard) replacementLimits.set(start, owner[owner.length - 1])
+    const takeStart = discard ? precedingTake(tokens, owner[0], start, end) : undefined
+    out.push({
+      start,
+      end,
+      reviewFirst: true,
+      preserve: [owner[b], last],
+      reason,
+      ...(takeStart === undefined ? {} : { takeStart }),
+    })
   }
   function flush() {
     if (!text) return
@@ -102,6 +148,7 @@ export function inspectMandarin(tokens: readonly Token[], quoted: Uint8Array) {
           '只标记重录指令，请试听并决定上一句是否保留。',
           'Only the restart instruction is marked. Review the preceding take separately.',
         ),
+        true,
       )
     }
     for (const m of text.matchAll(correction)) {
@@ -169,5 +216,13 @@ export function inspectMandarin(tokens: readonly Token[], quoted: Uint8Array) {
       through = r.preserve[1]
       return true
     })
+  // Don't let a model or filler pass remove the surviving take. Stop at
+  // the next sentence or independent correction in the same editable turn.
+  for (const [i, r] of review.entries()) {
+    const until = replacementLimits.get(r.start)
+    if (until === undefined) continue
+    const limit = Math.min(until, (review[i + 1]?.start ?? tokens.length) - 1)
+    while (r.preserve[1] < limit && !endsSentence(tokens, r.preserve[1])) r.preserve[1]++
+  }
   return { review, hints: [...new Set(hints)].sort((a, b) => a - b), blockedLabels }
 }

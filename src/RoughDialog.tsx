@@ -528,19 +528,34 @@ export function RoughDialog({
                     </span>
                   </label>
                   <div className="rough-list-controls">
-                    {r.alternate && (
+                    {r.restartScope && r.alternate ? (
                       <select
                         disabled={busy}
                         aria-label={
-                          tr('选择要剪的一遍 ', 'Which take to cut at ') +
-                          fmt(tokens[Math.min(r.start, r.alternate.start)].start, true)
+                          tr('重录剪辑范围 ', 'Restart cut scope at ') +
+                          fmt(tokens[Math.max(r.start, r.alternate.start)].start, true)
                         }
-                        value={r.start < r.alternate.start ? 'first' : 'second'}
+                        value={r.start < r.alternate.start ? 'take' : 'cue'}
                         onChange={() => switchTake(r)}
                       >
-                        <option value="first">{tr('剪前一遍', 'Cut first')}</option>
-                        <option value="second">{tr('剪后一遍', 'Cut second')}</option>
+                        <option value="cue">{tr('只剪指令', 'Cue only')}</option>
+                        <option value="take">{tr('连同上一句', 'Include take')}</option>
                       </select>
+                    ) : (
+                      r.alternate && (
+                        <select
+                          disabled={busy}
+                          aria-label={
+                            tr('选择要剪的一遍 ', 'Which take to cut at ') +
+                            fmt(tokens[Math.min(r.start, r.alternate.start)].start, true)
+                          }
+                          value={r.start < r.alternate.start ? 'first' : 'second'}
+                          onChange={() => switchTake(r)}
+                        >
+                          <option value="first">{tr('剪前一遍', 'Cut first')}</option>
+                          <option value="second">{tr('剪后一遍', 'Cut second')}</option>
+                        </select>
+                      )
                     )}
                     <button
                       disabled={busy}

@@ -301,10 +301,55 @@ async function shortTakes(page: Page, parts: string[]) {
   })
   await button(page, 'Open project').click()
   await expect(dialog).toHaveCount(0)
+  if (await button(page, 'Quick edits').isVisible()) await button(page, 'Quick edits').click()
   await button(page, 'AI Rough Cut').click()
   return dialog
 }
 
+test('discarding an earlier Mandarin take needs fresh consent and keeps the new take', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 800 })
+  const words = ['先看这里。', '价格是', '三百元。', '这段', '剪掉，', '重来。', '价格是三十元。']
+  const dialog = await shortTakes(page, words)
+  await button(page, 'Check suggestions').click()
+  const scope = dialog.getByRole('combobox', { name: /Restart cut scope/ })
+  const checkbox = dialog.getByRole('checkbox', { name: /Review retake at/ })
+  await expect(scope).toHaveValue('cue', { timeout: 2800 })
+  await expect(checkbox).not.toBeChecked()
+  await expect(dialog.locator('.rough-mark')).toHaveText('这段剪掉，重来。')
+  await checkbox.check()
+  await scope.selectOption('take')
+  await expect(checkbox).not.toBeChecked()
+  await expect(button(page, 'Apply selected')).toBeDisabled()
+  await expect(dialog.locator('.rough-mark')).toHaveText('价格是三百元。这段剪掉，重来。')
+  await expect(scope).toBeInViewport()
+  await dialog.screenshot({ path: info.outputPath('discard-scope.png') })
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  expect(
+    await dialog
+      .locator('.rough-list, .rough-list > div, .rough-list-controls')
+      .evaluateAll((nodes) => nodes.every((el) => el.scrollWidth <= el.clientWidth)),
+  ).toBe(true)
+  await dialog.getByRole('button', { name: /Play here/ }).click()
+  await expect(button(page, 'Before')).toHaveAttribute('aria-pressed', 'true')
+  const slider = dialog.getByRole('slider')
+  await expect.poll(async () => Number(await slider.inputValue())).toBeGreaterThan(0)
+  expect(Number(await slider.getAttribute('max'))).toBeCloseTo(2.45, 3)
+  await checkbox.check()
+  await expect(button(page, 'After')).toHaveAttribute('aria-pressed', 'true')
+  expect(Number(await slider.getAttribute('max'))).toBeCloseTo(0.73, 3)
+  await button(page, 'Apply all').click()
+  await expect(page.locator('.words .token.deleted')).toHaveText(words.slice(1, -1))
+  await expect(page.locator('.words .token:not(.deleted)')).toHaveText([words[0], words.at(-1)!])
+  await expect(page.locator('.draft-btn.saved')).toBeVisible()
+  await page.reload()
+  await expect(page.locator('.words .token.deleted')).toHaveCount(5)
+  await button(page, 'Undo').click()
+  await expect(page.locator('.words .token:not(.deleted)')).toHaveText(words)
+  await button(page, 'Redo').click()
+  await expect(page.locator('.words .token.deleted')).toHaveText(words.slice(1, -1))
+})
 test('short repeat review is isolated from selected fillers, supports switching takes and undo', async ({
   page,
 }) => {

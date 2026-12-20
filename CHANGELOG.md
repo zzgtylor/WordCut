@@ -14,13 +14,14 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 - A failed GPU alignment can no longer force its detected language on a CPU retry. Completed windows still keep their language.
 - Browsers that reject media in IndexedDB can keep up to 16 MiB of draft media as bytes. For larger sources, check for **Edits saved** and keep the originals to reconnect. Always back up JSON before closing a temporary session.
 - MP4 and XML share rounding at near-integer and NTSC frame rates. CLI renders drop source tags and chapters in every batch. The published schemas reject labels made entirely of whitespace.
+- Preview explicit Mandarin discard cues alone or together with the previous short take. Changing the range requires fresh confirmation.
 - Includes the v0.5.3 changes below and extra, opt-in checks for repeated Mandarin subjects and interrupted phrases. [See measured limits](./docs/evaluate-retakes.md#public-mandarin-conversations).
 
 Keep original media and a JSON backup before upgrading. Current Studio reads EDL v1–v5. New edits can carry optional spacing, original spelling and retained pause positions. Use matching v0.6.0 tools for these files. To return to an older build, open the backup you made with it. See [Studio](./docs/studio-preview.md) for both workflows.
 
 ### 中文
 
-可以把整句字幕拆成汉字或单词，逐个试听和调整时间。搜索只命中句子的一部分时，先看实际会剪掉多久。双击或按回车可原位改字，拖动选区会移动对应音视频。剪完可以连播复核，逐处接受微调或恢复原片，再统一应用和撤销。此版也包括下方 v0.5.3 的三项改进。转写重试会忽略失败片段的语言判断。部分浏览器不支持保存媒体文件时，小项目可改存字节，看到「剪辑已保存」请保留原片。命令行导出会移除原片标签和章节。升级前请保留原片和旧版 JSON，返回旧版时使用旧备份。
+可以把整句字幕拆成汉字或单词，逐个试听和调整时间。搜索只命中句子的一部分时，先看实际会剪掉多久。双击或按回车可原位改字，拖动选区会移动对应音视频。剪完可以连播复核，逐处接受微调或恢复原片，再统一应用和撤销。明确要求重录时，可试听并选择只剪指令或连同上一句剪掉。切换范围后需重新确认。此版也包括下方 v0.5.3 的三项改进。转写重试会忽略失败片段的语言判断。部分浏览器不支持保存媒体文件时，小项目可改存字节，看到「剪辑已保存」请保留原片。命令行导出会移除原片标签和章节。升级前请保留原片和旧版 JSON，返回旧版时使用旧备份。
 
 ## v0.5.3 · 2026-12-20 · Development milestone included in v0.6.0
 

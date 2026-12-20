@@ -37,6 +37,8 @@
 
 请选同一人、同一来源的连续文字。每次最多 180 秒、240 项。先恢复选区内的删减，避开锁定发言和已标出的停顿。每项至少需 20 毫秒。粗剪提示共用时间戳时，可跳到对齐窗口，离开前未应用的选择会清除。对齐后再运行粗剪。
 
+遇到「这段剪掉重来」这类明确指令时，如果能分清同一人刚录的短句，粗剪会提供「只剪指令」和「连同上一句」。先试听，再勾选。切换范围会清除这条的确认，下一遍保留。
+
 ### 十二个工具
 
 | 入口 | 操作和边界 |
@@ -92,6 +94,8 @@ To try the same edit using translated captions, import [before.mp4](../public/ex
 2. Choose **Align words**. Listen to a unit or a pair. Drag a boundary or type seconds to three decimal places. **Snap all to dips** looks for nearby quiet points. A quiet point can fall inside speech. Apply timing, check the reselected words and listen before deleting them. The outer edges stay fixed.
 3. Double-click or select a phrase and press Enter to correct it. Enter saves and Escape cancels. The recording stays intact. If the number of units changes, align again. With text selected, arrows move by word and Shift extends the selection. Drag an existing selection to move its sound and picture.
 4. Try **Fine trim → Optimize cut** and loop the preview. For several cuts, choose **Review cuts → Play through**. You can request quieter edges, discard a suggestion, accept a cut or restore the original media. Decisions last for this dialog. **Apply review** commits changes together. Undo once to reverse them.
+
+For explicit Mandarin discard cues such as “这段剪掉重来”, Rough Cut offers **Cue only** or **Include take** when it can isolate the same speaker’s previous short phrase. Preview before selecting the cut. Changing its scope clears your selection and keeps the replacement take.
 
 Choose a continuous passage within one speaker and source, up to 180 seconds and 240 units, each at least 20 ms. Avoid locked speech and pause markers. Restore prior deletions first. If Rough Cut flags shared timing, aligning leaves its preview and clears uncommitted choices. Run it again after alignment.
 
