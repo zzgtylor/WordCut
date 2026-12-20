@@ -69,6 +69,7 @@
 - 视频按时间线中首个视频的画幅与帧率设置导出，其他画面等比适配，纯音频段使用黑底。精剪到毫秒的声音会保留，画面剪点按帧对齐。混合帧率、手机变帧率和有独立时码的素材，建议先导出短片核对首尾。
 - FCPXML 和 FCP 7 XML 可逐份指定原片路径。留空时在剪辑软件里回链。时间线交换保留剪点，音频淡化和烧录字幕请使用直接导出的成片。把 WAV 从零点对齐并静音原轨，可以复用混音。
 - 本地推荐使用 TextRank 和规则。只有主动点击「发送候选文稿并复选」才会将候选文稿及编号发给 Google，可能产生费用。Gemini 转写会单独请求确认上传音轨。默认本地流程不需要这些权限。
+- 某些浏览器允许存文字，却无法直接缓存音视频文件。这时 WordCut 最多为每个草稿缓存 16 MiB 的原片字节，超出范围或读取超时的素材需要重连。普通媒体缓存不受这个上限影响。
 - 如果状态为「剪辑已保存」，请保留全部原片，刷新后根据提示在草稿箱中重新选择。文件大小和内容必须匹配。超时或即将关闭临时会话时，先下载 JSON 备份。
 - 大音频导出遇到空间限制时，选择「WAV → 导出范围」逐段下载。手机上从文稿右上方打开快捷剪辑。用手机拍摄的 HEVC 视频需要兼容的解码器。若要保留 HDR，导出 XML 并重连原片。
 
@@ -126,5 +127,6 @@ Seek near an unwanted sound and choose **Waveform cut** in the player. Select th
 - The first video sets the output frame shape and rate, subject to resolution and frame-rate limits. Other pictures fit without stretching. Audio-only spans have a black picture. Video cuts snap to frames. Check both ends of a short export when using mixed frame rates or phone footage.
 - FCPXML and FCP 7 XML accept optional paths for each original. Blank paths require relinking. XML carries cut points. Use the rendered movie for burned captions, or line the WAV up at zero and mute the linked audio to keep the mix.
 - Local highlights use TextRank and phrase cues. Only **Send quotes for review** sends candidate text and IDs to Google for reranking. Charges may apply. Gemini transcription separately asks for permission to upload audio.
+- If the browser rejects media files in local storage, WordCut tries a byte copy up to 16 MiB per draft. Larger files or stalled reads need relinking. This limit applies only to the fallback.
 - **Edits saved** means you need the originals again. Keep all source files and reconnect them in Drafts after reload. Size and content must match. If a save times out or you plan to close a temporary session, download a JSON backup first.
 - When large audio exports run out of space, select one section at a time under **WAV → Export range**. On mobile use the sliders icon in the transcript header to reach quick edits. HEVC needs a compatible decoder. Use XML and relink the originals for HDR grading.
