@@ -1,4 +1,5 @@
 import { DECODER_DRIFT } from '../src/mp3Recovery'
+import { frameAt, recordingRate, type Rate } from '../src/frameRate'
 import { createReadStream } from 'node:fs'
 import { lstat, link, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
@@ -124,7 +125,7 @@ export async function initialize(script: string, paths: string[]): Promise<Job> 
 const seconds = (time: number) => time.toFixed(9)
 const even = (n: number) => Math.ceil(n / 2) * 2
 type Clip = CutPlan['clips'][number] & { frames: number; samples: number }
-type Picture = { width: number; height: number; fps: number; rec709: boolean }
+type Picture = { width: number; height: number; fps: number; rate: Rate; rec709: boolean }
 const hdr = (s?: Stream) => s?.color_transfer === 'arib-std-b67' || s?.color_transfer === 'smpte2084'
 // Convert HLG/PQ in linear light. Relabelling BT.2020 pixels as SDR would
 // change their appearance without actually converting the transfer function.
@@ -174,7 +175,7 @@ async function batch(
         const delay = seconds(Math.max(0, picture.start - clip.start))
         // Compensate for the rounding of this clip’s output offset. Leave
         // the final picture in place until its actual presentation end.
-        const phase = seconds(clip.offset - Math.round(clip.offset * fps) / fps)
+        const phase = seconds(clip.offset - frameAt(clip.offset, video.rate) / fps)
         const pts = `if(eq(N,0),${delay}/TB,max(${delay}/TB,PTS+${phase}/TB))`
         const tone = hdr(file.picture) ? toSDR : ''
         const color = video.rec709 ? ':out_color_matrix=bt709:out_range=tv' : ''
@@ -289,17 +290,20 @@ export async function render(job: Job, paths: string[], out: string, fps?: numbe
         (p) => p?.color_transfer === 'bt709' && p.color_primaries === 'bt709' && p.color_space === 'bt709',
       ))
   if (ext === '.mp4' && !picture) throw new Error('MP4 needs a video source')
+  const requested = fps ?? picture?.fps ?? 30
+  if (ext === '.mp4' && !(requested >= 1 && requested <= 240))
+    throw new Error('Choose a frame rate between 1 and 240')
+  const rate = recordingRate(requested)
   const video =
     ext === '.mp4' && picture
       ? {
           rec709,
           width: even(picture.width),
           height: even(picture.height),
-          fps: fps ?? Math.round(picture.fps * 1000) / 1000,
+          rate,
+          fps: rate.numerator / rate.denominator,
         }
       : undefined
-  if (video && !(video.fps >= 1 && video.fps <= 240))
-    throw new Error('Choose a frame rate between 1 and 240')
   const dir = await mkdtemp(join(dirname(target), '.wordcut-'))
   try {
     const output = join(dir, 'result' + ext)
@@ -307,8 +311,8 @@ export async function render(job: Job, paths: string[], out: string, fps?: numbe
     // each clip's duration separately, even across intermediate files.
     const clips = result.clips.map((clip, i) => {
       const end = result.clips[i + 1]?.offset ?? result.duration
-      const count = (rate: number) => Math.round(end * rate) - Math.round(clip.offset * rate)
-      return { ...clip, frames: video ? count(video.fps) : 0, samples: count(48000) }
+      const samples = Math.round(end * 48000) - Math.round(clip.offset * 48000)
+      return { ...clip, frames: video ? frameAt(end, rate) - frameAt(clip.offset, rate) : 0, samples }
     })
     if (!clips.some((c) => c.samples)) throw new Error('Keep at least one audio sample at 48 kHz')
     if (video && !clips.some((c) => c.frames)) throw new Error('Keep at least one video frame')

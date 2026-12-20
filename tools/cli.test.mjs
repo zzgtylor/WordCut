@@ -175,6 +175,40 @@ test('standalone and batched audio renders remove source tags and chapters in ev
   }
 })
 
+test('CLI MP4 and timeline XML round the same side of a near-integer half-frame', async (t) => {
+  const path = await temporary(t)
+  const media = 'public/examples/before.mp4'
+  const job = JSON.parse(run(['init', 'src/demo-en.json', '--media', media]))
+  job.sources[0].words = [
+    { text: 'keep', start: 0, end: 1.0166 },
+    { text: 'cut', start: 1.0166, end: 30 },
+  ]
+  job.edits = [{ op: 'cut', indices: [1] }]
+  const target = path('rounding.mp4')
+  const fps = ['--fps', '30.003']
+  run(['render', '-', '--media', media, '--out', target, ...fps], job)
+  const xml = run(['export', '-', '--format', 'xml', ...fps], job)
+  const probe = spawnSync(
+    'ffprobe',
+    [
+      '-v',
+      'error',
+      '-select_streams',
+      'v:0',
+      '-count_frames',
+      '-show_entries',
+      'stream=nb_read_frames,avg_frame_rate',
+      '-of',
+      'json',
+      target,
+    ],
+    { encoding: 'utf8' },
+  )
+  assert.equal(probe.status, 0, probe.stderr)
+  const info = JSON.parse(probe.stdout).streams[0]
+  assert.equal(Number(info.nb_read_frames), Number(xml.match(/<duration>(\d+)<\/duration>/)?.[1]))
+  assert.equal(info.avg_frame_rate, '30/1')
+})
 test('fractional edits stay on the speech clock across multiple batches and preserve decoded picture', async (t) => {
   const path = await temporary(t)
   const media = 'public/examples/before.mp4'

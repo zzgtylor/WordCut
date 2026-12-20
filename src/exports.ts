@@ -2,6 +2,7 @@ import { captionColumns, wrapSubtitle } from './captionWrap'
 import { splitPlan } from './sequence'
 import { editedAt, needsSpace, type Plan, type Token } from './edl'
 import { tr } from './i18n'
+import { frameAt, recordingRate, type Rate } from './frameRate'
 import type { Track } from './project'
 
 // XML needs source metadata, never audio samples or an open File.
@@ -105,14 +106,12 @@ export function captions(tokens: Token[], plan: Plan, format: Subtitle): string 
 
 // https://developer.apple.com/library/archive/documentation/AppleApplications/Reference/FinalCutPro_XML/FrameRate/FrameRate.html
 export const timelineRates = [23.976, 24, 25, 29.97, 30, 47.952, 48, 50, 59.94, 60, 100, 119.88, 120]
-type Rate = { base: number; numerator: number; denominator: number }
 function rateFor(value: number): Rate {
-  const base = Math.round(value)
-  const ntsc = [24, 30, 48, 60, 120].includes(base) && Math.abs(value - (base * 1000) / 1001) < 0.006
-  if (!Number.isFinite(value) || base < 1 || base > 240 || (!ntsc && Math.abs(value - base) > 0.005)) {
+  const rate = recordingRate(value)
+  if (!Number.isInteger(rate.numerator) || rate.base < 1 || rate.base > 240) {
     throw new Error(tr('请选择与原片匹配的固定帧率。', 'Select a constant frame rate matching the source.'))
   }
-  return { base, numerator: ntsc ? base * 1000 : base, denominator: ntsc ? 1001 : 1 }
+  return rate
 }
 
 // Browsers supply File.name but omit the actual filesystem path. With no path
@@ -153,7 +152,7 @@ function mediaUrl(fileName: string, path?: string) {
 
 type Segment = { offset: number; source: number; length: number }
 export function frameEdits(plan: Plan, duration: number, rate: Rate) {
-  const frame = (seconds: number) => Math.round((seconds * rate.numerator) / rate.denominator)
+  const frame = (seconds: number) => frameAt(seconds, rate)
   const sourceLength = frame(duration)
   const length = frame(plan.total)
   if (!plan.clips.length || length < 1 || length > sourceLength)
@@ -193,7 +192,7 @@ export function sourceFrames(track: TimelineSource, plan: Plan, settings: { rate
     const { segments, length } = frameEdits(plan, track.duration, rate)
     return { length, runs: segments.map((s) => ({ ...s, asset: 0 })) }
   }
-  const frame = (s: number) => Math.round((s * rate.numerator) / rate.denominator)
+  const frame = (s: number) => frameAt(s, rate)
   const length = frame(plan.total)
   const parts = splitPlan(track.sequence, plan)
   if (!length || !parts.length) throw new Error(tr('请至少保留一帧。', 'Keep at least one frame.'))
@@ -222,7 +221,6 @@ export function sourceFrames(track: TimelineSource, plan: Plan, settings: { rate
 
 function describe(track: TimelineSource, plan: Plan, options: Options) {
   const rate = rateFor(options.fps ?? track.video?.fps ?? 30)
-  const fps = rate.numerator / rate.denominator
   const { runs: segments, length } = sourceFrames(track, plan, { rate })
   const assets = (track.assets ?? [track]).map((source, i) => {
     const sound = source.audio ?? source.buffer
@@ -233,7 +231,7 @@ function describe(track: TimelineSource, plan: Plan, options: Options) {
       url: xml(mediaUrl(source.name, options.paths?.[i] ?? (i === 0 ? options.path : undefined))),
       channels: sound.numberOfChannels,
       hz: sound.sampleRate,
-      sourceLength: Math.max(1, Math.round(source.duration * fps)),
+      sourceLength: Math.max(1, frameAt(source.duration, rate)),
       video: source.video,
       picture: source.picture,
     }
@@ -244,8 +242,7 @@ function describe(track: TimelineSource, plan: Plan, options: Options) {
     const range = source.picture
     if (
       s.source + s.length > source.sourceLength ||
-      (range &&
-        (s.source < Math.round(range.start * fps) || s.source + s.length > Math.round(range.end * fps)))
+      (range && (s.source < frameAt(range.start, rate) || s.source + s.length > frameAt(range.end, rate)))
     )
       throw new Error(
         tr(

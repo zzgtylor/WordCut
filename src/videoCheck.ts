@@ -4,6 +4,7 @@ import { readOptions } from './source'
 import type { Plan } from './edl'
 import type { Track } from './project'
 import { tr } from './i18n'
+import { frameAt } from './frameRate'
 import {
   AUDIO_BITRATE,
   DOWNLOAD_LIMIT_MB,
@@ -81,7 +82,7 @@ export function exportVideoFiles(track: Track, plan: Plan): File[] | undefined {
   if (!track.video || !plan.total) return
   if (!track.sequence || !track.assets) return [track.file]
   const settings = videoSettings(track.video)
-  if (!Math.round(plan.total * settings.fps)) return []
+  if (!frameAt(plan.total, settings.rate)) return []
   const { runs } = sourceFrames(track, plan, settings)
   const files = new Set<File>()
   for (const { asset } of runs) {

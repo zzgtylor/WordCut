@@ -1,6 +1,7 @@
 import type { Track } from './project'
 import type { Plan } from './edl'
 import { frameEdits } from './exports'
+import { recordingRate } from './frameRate'
 
 export type Resolution = 360 | 480 | 720 | 1080 | 'source'
 type Metadata = NonNullable<Track['video']>
@@ -17,13 +18,10 @@ export function videoSettings(video: Metadata, resolution: Resolution = 1080) {
   const height = even(video.height)
   const raw = video.fps > 0 && Number.isFinite(video.fps) ? Math.min(60, video.fps) : 30
   // VFR inputs are resampled on the output clock. Keep exact NTSC rates for long edits.
-  const base = Math.round(raw)
-  const ntsc = [24, 30, 48, 60].includes(base) && Math.abs(raw - (base * 1000) / 1001) < 0.006
-  const numerator = ntsc ? base * 1000 : Math.max(1, raw)
-  const denominator = ntsc ? 1001 : 1
-  const fps = numerator / denominator
+  const rate = recordingRate(Math.max(1, raw))
+  const fps = rate.numerator / rate.denominator
   const bitrate = Math.max(350000, Math.min(50000000, Math.round(width * height * 0.13 * fps)))
-  return { width, height, fps, bitrate, rate: { base, numerator, denominator } }
+  return { width, height, fps, bitrate, rate }
 }
 
 /** Sample the center of each retained frame. The offsets and frame indices
