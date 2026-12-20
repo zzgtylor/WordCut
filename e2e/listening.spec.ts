@@ -1,11 +1,10 @@
 import { test, expect } from '@playwright/test'
+import { recordUnexpectedRequests } from './browserRequests'
 test('blind listening requires both complete plays, keeps notes local and resets when switching encoders', async ({
   page,
 }) => {
   const external: string[] = []
-  page.on('request', (r) => {
-    if (/^https?:/.test(r.url()) && new URL(r.url()).hostname !== '127.0.0.1') external.push(r.url())
-  })
+  page.on('request', recordUnexpectedRequests(test.info().project.use.baseURL, external))
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', {
       value: {

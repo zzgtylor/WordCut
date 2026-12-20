@@ -1,17 +1,12 @@
 import { test, expect } from '@playwright/test'
+import { recordUnexpectedRequests } from './browserRequests'
 import { readFile } from 'node:fs/promises'
 import { button, openMovie, exportMovie, pixels } from './studioHelpers'
 test('local highlights play and render a real excerpt, reuse it in the timeline and undo with no upload', async ({
   page,
 }, info) => {
   const external: string[] = []
-  page.on('request', (r) => {
-    if (
-      r.method() !== 'GET' ||
-      (r.url().startsWith('http') && !r.url().startsWith('http://127.0.0.1:4198/'))
-    )
-      external.push(r.url())
-  })
+  page.on('request', recordUnexpectedRequests(test.info().project.use.baseURL, external))
   const words = [
     'Welcome.',
     'What if we could save an hour?',

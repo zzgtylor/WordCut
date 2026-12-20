@@ -1,4 +1,5 @@
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test'
+import { recordUnexpectedRequests } from './browserRequests'
 import { readFile } from 'node:fs/promises'
 import { Input, BlobSource, MP4 } from 'mediabunny'
 
@@ -21,10 +22,10 @@ async function waitForRecognition(page: Page, ready: Locator, windows = 1) {
 async function enter(page: Page) {
   const unexpected: string[] = []
   const models: string[] = []
+  page.context().on('request', recordUnexpectedRequests(test.info().project.use.baseURL, unexpected))
   page.context().on('request', (request) => {
     const url = new URL(request.url())
     if (!['http:', 'https:'].includes(url.protocol)) return
-    if (url.origin !== 'http://127.0.0.1:4198' || request.method() !== 'GET') unexpected.push(request.url())
     if (url.pathname.includes('/models/')) models.push(url.pathname)
   })
   page.on('requestfailed', (r) =>

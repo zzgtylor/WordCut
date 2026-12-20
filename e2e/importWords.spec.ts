@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { recordUnexpectedRequests } from './browserRequests'
 import { readFile } from 'node:fs/promises'
 import { button, jsonFile } from './studioHelpers'
 
@@ -6,9 +7,7 @@ test('word JSON walkthrough checks seconds, reversible cuts and content-based re
   page,
 }) => {
   const external: string[] = []
-  page.on('request', (req) => {
-    if (/^https?:/.test(req.url()) && new URL(req.url()).hostname !== '127.0.0.1') external.push(req.url())
-  })
+  page.on('request', recordUnexpectedRequests(test.info().project.use.baseURL, external))
   await page.goto('./')
   const inputs = page.locator('.import-dialog input[type=file]')
   const open = async () => {

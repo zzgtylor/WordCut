@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { recordUnexpectedRequests } from './browserRequests'
 import { readFile } from 'node:fs/promises'
 import { button, jsonFile } from './studioHelpers'
 test('applying unchanged speakers preserves redo and the playback position', async ({ page }) => {
@@ -36,13 +37,7 @@ test('two local synthetic voices are separated without using the existing labels
   page,
 }, info) => {
   const outside: string[] = []
-  page.on('request', (r) => {
-    if (
-      r.method() !== 'GET' ||
-      (r.url().startsWith('http') && !r.url().startsWith('http://127.0.0.1:4198/'))
-    )
-      outside.push(r.url())
-  })
+  page.on('request', recordUnexpectedRequests(test.info().project.use.baseURL, outside))
   const original = JSON.parse(await readFile('src/demo.json', 'utf8')) as {
     text: string
     speaker: string
