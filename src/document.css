@@ -198,3 +198,84 @@
     display: block;
   }
 }
+
+/* On short screens, let the controls determine the space they need.
+   Size containment keeps the full transcript and the video's intrinsic
+   dimensions out of that calculation. Only the document scrolls normally.
+   The outer scroll is a fallback for stacked search, notices and actions. */
+@media (max-height: 680px) {
+  .studio {
+    overflow-y: auto;
+  }
+  .studio .workspace {
+    flex: 1 0 auto;
+  }
+  .workspace > .video-preview,
+  .document .page {
+    contain: size;
+  }
+  .document .page {
+    min-height: 104px;
+    overscroll-behavior-y: auto;
+  }
+  .document .search-bar {
+    flex: none;
+  }
+  .document .lines {
+    padding-top: 9px;
+  }
+  .studio .workspace:has(> .video-preview) {
+    grid-template-rows: minmax(min-content, 1fr);
+  }
+}
+@media (max-height: 680px) and (max-width: 760px) {
+  .studio .workspace:has(> .video-preview) {
+    grid-template-rows: min(19dvh, 118px) minmax(min-content, 1fr);
+  }
+  .studio .workspace:has(> .video-preview.collapsed) {
+    grid-template-rows: 34px minmax(min-content, 1fr);
+  }
+}
+@media (max-height: 480px) and (min-width: 561px) and (max-width: 760px) {
+  .studio .workspace:has(> .video-preview) {
+    grid-template: minmax(min-content, 1fr) / minmax(0, 1fr) minmax(375px, 65%);
+  }
+  .studio .workspace:has(> .video-preview.collapsed) {
+    grid-template-columns: 38px minmax(0, 1fr);
+  }
+  .workspace .vp-title .lucide-chevron-up {
+    display: none;
+  }
+  .workspace .vp-title .lucide-chevron-left {
+    display: block;
+  }
+}
+@media (max-height: 480px) {
+  .studio header,
+  .document .doc-top {
+    height: 42px;
+  }
+  .document .edit-bar {
+    padding-block: 3px;
+  }
+  .studio .wave {
+    height: 42px;
+  }
+  .studio .deck {
+    padding-bottom: max(4px, env(safe-area-inset-bottom));
+  }
+  .studio .toast {
+    padding-block: 1px;
+  }
+}
+@container (width < 310px) {
+  .edit-bar {
+    gap: 1px;
+  }
+  .edit-bar i {
+    display: none;
+  }
+  .edit-bar button {
+    padding-inline: 4px;
+  }
+}

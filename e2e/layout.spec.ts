@@ -88,6 +88,66 @@ test('correction notices leave undo, redo, text and playback controls accessible
   await expect(notice).toHaveCount(0)
 })
 
+test('short windows keep a scrollable transcript, its selection and the playback controls usable', async ({
+  page,
+}, info) => {
+  await openMovie(page)
+  const first = page.locator('.words .token').first()
+  await expect(first).toHaveText('Hello from Taipei!')
+  for (const [width, height] of [
+    [667, 375],
+    [568, 320],
+    [320, 480],
+    [812, 375],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await first.dblclick({ timeout: 2500 })
+    const field = page.getByRole('textbox', { name: 'Correct transcript' })
+    await field.fill('Opening')
+    await field.press('Enter')
+    await expect(page.locator('.toast')).toContainText('Audio unchanged')
+    const fits = async (stage: string) => {
+      const box = await page.locator('.page').evaluate((el) => {
+        const app = el.closest('.studio')!
+        return {
+          room: el.clientHeight,
+          overflow: app.scrollWidth - app.clientWidth,
+          canScroll:
+            app.scrollHeight <= app.clientHeight + 1 ||
+            ['auto', 'scroll'].includes(getComputedStyle(app).overflowY),
+        }
+      })
+      const context = width + '×' + height + ' ' + stage
+      expect(box.room, context).toBeGreaterThanOrEqual(80)
+      expect(box.overflow, context).toBeLessThanOrEqual(1)
+      expect(box.canScroll, context).toBe(true)
+    }
+    await fits('after correction')
+    await first.scrollIntoViewIfNeeded()
+    await expect(first).toBeInViewport({ ratio: 0.95, timeout: 1500 })
+    await first.click({ timeout: 1500 })
+    await expect(page.locator('.selection')).toBeVisible()
+    await fits('with selection')
+    await page.keyboard.press('ControlOrMeta+f')
+    await expect(page.getByPlaceholder('Search the transcript')).toBeFocused()
+    await fits('with search')
+    await button(page, 'Close search').click({ timeout: 1800 })
+    await button(page, 'Undo').click({ timeout: 1800 })
+    await expect(first).toHaveText('Hello from Taipei!')
+    await button(page, 'Dismiss notification').click({ timeout: 1800 })
+    const clock = async () => Number(await page.locator('.wave').getAttribute('aria-valuenow'))
+    const before = await clock()
+    await button(page, 'Play').click({ timeout: 2000 })
+    await expect
+      .poll(clock, {
+        timeout: 3500,
+      })
+      .toBeGreaterThan(before + 0.1)
+    await button(page, 'Pause').click()
+    if (width === 667) await page.screenshot({ path: info.outputPath('short-window.png') })
+  }
+})
+
 test('keyboard users can open a named dialog from the toolbar with Space and return with Escape', async ({
   page,
 }) => {
