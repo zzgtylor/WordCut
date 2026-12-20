@@ -2,6 +2,7 @@ import { buildPlan, needsSpace, type Arrangement, type Token } from './edl'
 import { hasProtectedPause, relocate, sequenceLength } from './sequence'
 import { oneSpan } from './acoustics'
 import { tr } from './i18n'
+import { relinkOriginals } from './originals'
 import { textOf } from './terms'
 
 // Preserve grapheme clusters and apostrophes, decimal points and hyphens
@@ -124,8 +125,16 @@ export function selectionIssue(doc: Arrangement, a: number, b: number) {
   return ''
 }
 
-function replaceRange(doc: Arrangement, a: number, b: number, parts: Token[]) {
+function replaceRange(
+  doc: Arrangement,
+  a: number,
+  b: number,
+  parts: Token[],
+  splits?: { first: number; last: number; count: number }[],
+) {
   const tokens = doc.tokens.slice(0, a).concat(parts, doc.tokens.slice(b + 1))
+  if (parts.length !== b - a + 1)
+    relinkOriginals(doc.tokens, tokens, splits ?? [{ first: a, last: b, count: parts.length }])
   const duration = sequenceLength(doc.sequence)
   const old = buildPlan(doc.tokens, duration).cuts,
     next = buildPlan(tokens, duration).cuts
@@ -193,15 +202,21 @@ const badTiming = () =>
     ),
   )
 export function fineTiming(doc: Arrangement, a: number, b: number) {
+  return prepareTiming(doc, a, b).parts
+}
+function prepareTiming(doc: Arrangement, a: number, b: number) {
   const issue = selectionIssue(doc, a, b)
   if (issue) throw new Error(issue)
   const parts: Part[] = []
-  for (const t of doc.tokens.slice(a, b + 1)) {
+  const splits = []
+  for (let i = a; i <= b; i++) {
+    const t = doc.tokens[i]
     if (t.text.length > 1200) throw badTiming()
     const label = t.text.trim().replace(/\s+/gu, ' ')
     const units = wordUnits(label)
     if ((t.originalText?.length ?? 0) > 1200 && units.length > 1) throw badTiming()
     if (!units.length || parts.length + units.length > 240) throw badTiming()
+    if (units.length > 1) splits.push({ first: i, last: i, count: units.length })
     // A long Latin word usually needs more speech than one character.
     const weights = units.map((u) =>
       Math.min(4, Math.max(1, (u.match(/[\p{Script=Latin}\p{N}]/gu)?.length ?? 0) / 3)),
@@ -249,7 +264,7 @@ export function fineTiming(doc: Arrangement, a: number, b: number) {
       }
     }
   }
-  return parts
+  return { parts, splits }
 }
 
 export function limits(p: Part[], i: number) {
@@ -304,7 +319,7 @@ export function refine(parts: Part[], peaks?: Float32Array) {
 }
 
 export function applyTiming(doc: Arrangement, a: number, b: number, parts: Part[]) {
-  const initial = fineTiming(doc, a, b)
+  const { parts: initial, splits } = prepareTiming(doc, a, b)
   if (
     parts.length !== initial.length ||
     parts[0].start !== initial[0].start ||
@@ -338,7 +353,7 @@ export function applyTiming(doc: Arrangement, a: number, b: number, parts: Part[
       ...(!i && first.leadIn ? { leadIn: first.leadIn } : {}),
     }
   })
-  return replaceRange(doc, a, b, next)
+  return replaceRange(doc, a, b, next, splits)
 }
 
 export function clipMove(doc: Arrangement, a: number, b: number, at: number) {

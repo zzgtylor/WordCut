@@ -2,7 +2,8 @@ import test from 'node:test'
 import { cues } from '../src/exports'
 import { projectData, openDocument } from '../src/project'
 import { edlSchema } from '../src/job'
-import { textOf } from '../src/terms'
+import { applyTerms, textOf, suggestTerms } from '../src/terms'
+import { removeSelection, capture, place } from '../src/sequence'
 
 test('mixed-script timing retains spaces, exact punctuation and spelling on captions and reopened projects', () => {
   for (const label of [
@@ -227,6 +228,69 @@ test('raw spelling survives a split even with incompatible unit counts or punctu
     assert.equal(textOf(next.tokens, 0, next.tokens.length - 1), value)
     assert.equal(textOf(next.tokens, 0, next.tokens.length - 1, true), raw)
   }
+})
+const shared = () => {
+  const t = replaceText(make('text'), 0, 0, '中文说明')
+  return applyTiming(t, 0, 0, fineTiming(t, 0, 0))
+}
+test('partial corrections and glossary merges keep one copy of a shared spelling', () => {
+  const doc = shared()
+  const changes = suggestTerms(doc.tokens, [{ from: '文说', to: '短' }])
+  assert.equal(changes.length, 1)
+  for (const result of [replaceText(doc, 1, 2, '短').tokens, applyTerms(doc.tokens, changes)]) {
+    assert.equal(textOf(result, 0, 2), '中短明')
+    assert.equal(textOf(result, 0, 2, true), 'text')
+    assert.deepEqual(
+      result.map((t) => t.originalPart),
+      [0, 1, 2],
+    )
+    assert.equal(result[0], doc.tokens[0])
+  }
+  assert.deepEqual(
+    doc.tokens.map((t) => t.originalPart),
+    [0, 1, 2, 3],
+  )
+})
+test('retime any part twice, without changing its neighbors or joining repeated originals', () => {
+  const base = shared()
+  for (const i of [0, 1, 3]) {
+    const changed = replaceText(base, i, i, '再说')
+    const next = applyTiming(changed, i, i, fineTiming(changed, i, i))
+    assert.equal(textOf(next.tokens, 0, 4, true), 'text')
+    assert.deepEqual(
+      next.tokens.map((t) => t.originalPart),
+      [0, 1, 2, 3, 4],
+    )
+    validateArrangement(next, [1])
+    const copy = place(next, 5, capture(next, 0, 4))
+    assert.equal(textOf(copy.tokens, 0, 9, true), 'text text')
+  }
+  const reduced = removeSelection(base, 1, 2)
+  assert.equal(textOf(reduced.tokens, 0, 1, true), 'text')
+  const moved = clipMove(base, 1, 2, 4).doc
+  assert.equal(textOf(moved.tokens, 0, 3, true), 'text text')
+  assert.deepEqual(
+    base.tokens.map((t) => t.originalPart),
+    [0, 1, 2, 3],
+  )
+})
+test('preserve separate spelling groups or reject an ambiguous merge and oversized expansion', () => {
+  let t = replaceText(make('text', 'text'), 0, 0, '甲乙')
+  t = replaceText(t, 1, 1, '丙丁')
+  const both = applyTiming(t, 0, 1, fineTiming(t, 0, 1))
+  assert.equal(textOf(both.tokens, 0, 3, true), 'text text')
+  assert.throws(() => replaceText(both, 1, 2, '一'))
+  const enlarged = replaceText(replaceText(both, 1, 1, '乙乙'), 2, 2, '丙丙')
+  const split = applyTiming(enlarged, 1, 2, fineTiming(enlarged, 1, 2))
+  assert.equal(textOf(split.tokens, 0, 5, true), 'text text')
+  assert.deepEqual(
+    split.tokens.map((t) => t.originalPart),
+    [0, 1, 2, 0, 1, 2],
+  )
+  const long = make(...Array(240).fill('中'))
+  long.tokens = long.tokens.map((t, i) => ({ ...t, originalText: 'text', originalPart: i }))
+  const edited = replaceText(long, 2, 2, '长长')
+  assert.throws(() => applyTiming(edited, 2, 2, fineTiming(edited, 2, 2)))
 })
 test('a missing native grapheme splitter never creates invisible joiner cuts', () => {
   const original = Object.getOwnPropertyDescriptor(Intl, 'Segmenter')

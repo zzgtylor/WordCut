@@ -1,4 +1,5 @@
 import { needsSpace, type Token } from './edl'
+import { continuesOriginal, relinkOriginals } from './originals'
 import { tr } from './i18n'
 const key = 'wordcut:glossary:1'
 export type Term = { from: string; to: string }
@@ -62,15 +63,7 @@ export function textOf(tokens: Token[], a: number, b: number, raw = false) {
   let text = ''
   for (let i = a; i <= b; i++) {
     const w = tokens[i]
-    if (raw && i > a && w.originalPart !== undefined && !w.breakBefore) {
-      const prev = tokens[i - 1]
-      if (
-        prev.originalPart !== undefined &&
-        prev.originalPart + 1 === w.originalPart &&
-        w.originalText === prev.originalText
-      )
-        continue
-    }
+    if (raw && i > a && continuesOriginal(tokens, i)) continue
     const part = raw ? (w.originalText ?? w.text) : w.text
     text += (needsSpace(text, part, w.spaceBefore) ? ' ' : '') + part
   }
@@ -191,5 +184,11 @@ export function applyTerms(tokens: Token[], changes: Correction[]): Token[] {
     result.push(t)
     cursor = last + 1
   }
-  return result.concat(tokens.slice(cursor))
+  const updated = result.concat(tokens.slice(cursor))
+  relinkOriginals(
+    tokens,
+    updated,
+    changes.filter((c) => c.first !== c.last).map(({ first, last }) => ({ first, last, count: 1 })),
+  )
+  return updated
 }

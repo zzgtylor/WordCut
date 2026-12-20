@@ -9,6 +9,7 @@ import {
   type Arrangement,
 } from './edl'
 import { mediaStart, validTrim } from './cutRanges'
+import { relinkOriginals } from './originals'
 import { tr } from './i18n'
 import type { Track } from './project'
 import { isDownmixed, type AudioSource } from './source'
@@ -288,7 +289,9 @@ export function reorderParagraphs(doc: Arrangement, order: number[]) {
 
 export function removeSelection(doc: Arrangement, a: number, b: number) {
   capture(doc, a, b)
-  return join([section(doc, 0, a), section(doc, b + 1, doc.tokens.length)], false)
+  const rest = join([section(doc, 0, a), section(doc, b + 1, doc.tokens.length)], false)
+  relinkOriginals(doc.tokens, rest.tokens, [{ first: a, last: b, count: 0 }])
+  return rest
 }
 export function place(doc: Arrangement, at: number, clip: Arrangement) {
   boundary(doc, at)
