@@ -122,6 +122,27 @@ test('even a fully removed video can be auditioned and restored on a phone', asy
     .toBeGreaterThan(0.2)
   expect(await dialog.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
   await page.screenshot({ path: info.outputPath('review-phone.png') })
+  for (const width of [929, 930, 1024, 1366, 375]) {
+    await page.setViewportSize({ width, height: 720 })
+    const obscured = await dialog.evaluate((el) => {
+      const video = el.querySelector('.video-preview')!.getBoundingClientRect()
+      const controls = el.querySelectorAll(
+        '.studio-hint,.review-top,.review-card,.review-progress,.review-line,.actions',
+      )
+      return Array.from(controls)
+        .filter((control) => {
+          const r = control.getBoundingClientRect()
+          return (
+            Math.min(r.bottom, video.bottom) > Math.max(r.top, video.top) + 1 &&
+            Math.min(r.right, video.right) > Math.max(r.left, video.left) + 1
+          )
+        })
+        .map((c) => c.className)
+    })
+    expect(obscured, 'video at width ' + width).toEqual([])
+    expect(await dialog.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
+    if (width === 1366) await dialog.screenshot({ path: info.outputPath('review-desktop.png') })
+  }
   await button(page, 'Restore audio').click()
   await button(page, 'Apply review').click()
   await expect(page.locator('.token.deleted')).toHaveCount(0)

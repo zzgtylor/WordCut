@@ -17,6 +17,13 @@ test('the text caret navigates words and edits the selected passage inline witho
   await page.keyboard.press('Enter')
   const field = page.getByRole('textbox', { name: 'Correct transcript' })
   await expect(field).toHaveValue('word cat')
+  await field.click({ position: { x: 26, y: 12 } })
+  await expect(field).toBeFocused()
+  await expect(field).toHaveValue('word cat')
+  await field.dblclick({ position: { x: 26, y: 12 } })
+  expect(
+    await field.evaluate((el: HTMLInputElement) => el.selectionEnd! - el.selectionStart!),
+  ).toBeGreaterThan(0)
   await field.fill('')
   await field.press('Enter')
   await expect(field).toBeVisible()
