@@ -88,24 +88,26 @@ test('correction notices leave undo, redo, text and playback controls accessible
   await expect(notice).toHaveCount(0)
 })
 
-test('short windows keep a scrollable transcript, its selection and the playback controls usable', async ({
-  page,
-}, info) => {
-  await openMovie(page)
-  const first = page.locator('.words .token').first()
-  await expect(first).toHaveText('Hello from Taipei!')
-  for (const [width, height] of [
-    [667, 375],
-    [568, 320],
-    [320, 480],
-    [812, 375],
-  ]) {
+// Each size gets its own Playwright page and audio context, including on failure.
+for (const [width, height] of [
+  [667, 375],
+  [568, 320],
+  [320, 480],
+  [812, 375],
+]) {
+  test(`short windows keep editing and playback reachable at ${width} × ${height}`, async ({
+    page,
+  }, info) => {
+    await openMovie(page)
+    const first = page.locator('.words .token').first()
+    await expect(first).toHaveText('Hello from Taipei!')
     await page.setViewportSize({ width, height })
     await first.dblclick({ timeout: 2500 })
     const field = page.getByRole('textbox', { name: 'Correct transcript' })
     await field.fill('Opening')
     await field.press('Enter')
-    await expect(page.locator('.toast')).toContainText('Audio unchanged')
+    const notice = page.locator('.toast')
+    await expect(notice).toContainText('Audio unchanged')
     const fits = async (stage: string) => {
       const box = await page.locator('.page').evaluate((el) => {
         const app = el.closest('.studio')!
@@ -123,6 +125,10 @@ test('short windows keep a scrollable transcript, its selection and the playback
       expect(box.canScroll, context).toBe(true)
     }
     await fits('after correction')
+    // Dismiss the known correction notice here. The brief Undo notice can
+    // expire on its own without changing the playback check.
+    await notice.getByRole('button', { name: 'Dismiss notification' }).click({ timeout: 1800 })
+    await expect(notice).toBeHidden()
     await first.scrollIntoViewIfNeeded()
     await expect(first).toBeInViewport({ ratio: 0.95, timeout: 1500 })
     await first.click({ timeout: 1500 })
@@ -134,7 +140,6 @@ test('short windows keep a scrollable transcript, its selection and the playback
     await button(page, 'Close search').click({ timeout: 1800 })
     await button(page, 'Undo').click({ timeout: 1800 })
     await expect(first).toHaveText('Hello from Taipei!')
-    await button(page, 'Dismiss notification').click({ timeout: 1800 })
     const clock = async () => Number(await page.locator('.wave').getAttribute('aria-valuenow'))
     const before = await clock()
     await button(page, 'Play').click({ timeout: 2000 })
@@ -145,8 +150,8 @@ test('short windows keep a scrollable transcript, its selection and the playback
       .toBeGreaterThan(before + 0.1)
     await button(page, 'Pause').click()
     if (width === 667) await page.screenshot({ path: info.outputPath('short-window.png') })
-  }
-})
+  })
+}
 
 test('keyboard users can open a named dialog from the toolbar with Space and return with Escape', async ({
   page,
