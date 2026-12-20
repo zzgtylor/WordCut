@@ -8,7 +8,10 @@ import {
   selectRows,
   otherTake,
   quickEditGuards,
+  selectedFiller,
 } from '../src/rough'
+import { parseCaptions } from '../src/intake'
+import { alignedWords } from '../src/localAsrAudio'
 import { alignmentHints } from '../src/mandarinRepairs'
 
 const timed = (parts: string[]) =>
@@ -43,7 +46,13 @@ test('an explicit instruction to discard a take has an independent, unselected s
 test('a restart respects sentence marks and treats a split decimal as a single price', () => {
   for (const mark of ['。', '.', '．', '…', '⋯', '……', ';', '；']) {
     const first = '开场' + mark
-    for (const price of [['价格是3.14元。'], ['价格是3.', '14元。'], ['价格是', '３．', '１４元。']]) {
+    for (const price of [
+      ['价格是3.14元。'],
+      ['价格是3.', '14元。'],
+      ['价格是', '３．', '１４元。'],
+      ['价格是', '3', '.', '14元。'],
+      ['价格是', '３', '．', '１４元。'],
+    ]) {
       const list = timed([first, ...price, '这段剪掉重来。', '正确价格是5元。'])
       const [row] = proposals(list)
       assert.equal(row?.alternate?.start, 1, list.map((t) => t.text).join('|'))
@@ -63,6 +72,127 @@ test('the entire replacement sentence stays out of automatic and model cuts', ()
     false,
   )
   assert.equal(filterModelRetakes(list, [suggestion(6)]).length, 1)
+})
+test('a restart protects whole new sentences, including shared timing, punctuation and internal restarts', () => {
+  for (const words of [
+    ['这段剪掉重来。', '欢迎', '大家！'],
+    ['这段剪掉重来。', '欢迎大家！'],
+    ['这段剪掉重来。', '欢迎', '大家。）'],
+    ['这段剪掉重来。', '欢迎', '大家。接着说'],
+    ['这段剪掉重来。', '欢迎', '各位：', '呃', '晚上好。'],
+    ['这段剪掉重来。', '大家', '好', '，', '呃', '欢迎收听。'],
+    ['这段剪掉重来。', '价格是3', '.', '14元。'],
+    ['这段剪掉重来。', '欢迎', '大家?'],
+    ['这段剪掉重来。价格是', '呃', '五元。'],
+    ['这段剪掉重来。', '价格是', '3', '.', '14', '呃', '元。'],
+    ['这段剪掉重来。', '价格是', '３', '．', '１４', '呃', '元。'],
+    ['这段剪掉重来。', '因为', '因为有空。'],
+    ['这段剪掉重来。', '我', '我', '准备出发。'],
+  ]) {
+    const list = timed(['开场。', '旧句。', ...words, '后续。'])
+    const why = words.join('|')
+    for (let at = 2; at < list.length - 1; at++) {
+      assert.deepEqual(
+        filterModelRetakes(list, [{ start: at, end: at, reason: 'model' }]),
+        [],
+        why + ' at ' + at,
+      )
+    }
+    const n = list.length - 1
+    assert.equal(filterModelRetakes(list, [{ start: n, end: n, reason: 'model' }]).length, 1, why)
+    const rows = roughItems(list, [], { moreChinese: true })
+    if (words[0].includes('价格')) {
+      assert.deepEqual(alignmentHints(list), [2], why)
+      assert.deepEqual(rows, [], why)
+    } else {
+      assert.deepEqual(
+        rows.map((r) => [r.start, r.end]),
+        [[2, 2]],
+        why,
+      )
+    }
+  }
+})
+test('quick cleanup cannot remove a filler with long punctuation inside the surviving take', () => {
+  const list = timed([
+    '开场。',
+    '错误。',
+    '这段剪掉重来。',
+    '欢迎',
+    '呃' + '，'.repeat(16),
+    '大家。',
+    '下一句。',
+  ])
+  assert.equal(selectedFiller(list, 4, new Set(['呃'])), false)
+  assert.equal(quickEditGuards(list).reserved[4], 1)
+  assert.deepEqual(proposals(timed(['旧句。', '这段剪掉重来？', '欢迎'])), [])
+})
+test('a shared initial command stays protected even with the extended recording verb', () => {
+  for (const verb of ['重来', '重新录制', '重新錄製', '我从头说']) {
+    const list = timed(['这段剪掉' + verb + '。欢迎', '呃', '各位！', '后续。'])
+    assert.deepEqual(alignmentHints(list), [0], verb)
+    assert.deepEqual(proposals(list), [], verb)
+    assert.deepEqual(roughItems(list), [], verb)
+    for (let at = 0; at < 3; at++)
+      assert.deepEqual(filterModelRetakes(list, [{ start: at, end: at, reason: 'model' }]), [], verb)
+    assert.equal(filterModelRetakes(list, [{ start: 3, end: 3, reason: 'model' }]).length, 1, verb)
+  }
+})
+test('a replacement guard stops at a speaker change, source splice, edit or long gap', () => {
+  for (const change of [{ speaker: 'B' }, { breakBefore: true }, { start: 2, end: 2.3 }]) {
+    const t = timed(['旧句。', '这段剪掉重来。', '请继续', '后续。'])
+    Object.assign(t[3], change)
+    assert.equal(
+      filterModelRetakes(t, [{ start: 3, end: 3, reason: 'model' }]).length,
+      1,
+      JSON.stringify(change),
+    )
+  }
+  const t = timed(['旧句。', '这段剪掉重来。', '请继续', '旧词', '后续。'])
+  t[3].deleted = true
+  assert.equal(filterModelRetakes(t, [{ start: 4, end: 4, reason: 'model' }]).length, 1)
+})
+test('the whole explicit instruction stays selectable with optional endings on one timestamp', () => {
+  for (const verb of ['重新录制。', '重来一次。', '重新錄製一遍。', '重来！', '从头说。']) {
+    const list = timed(['旧句。', '这段剪掉' + verb, '新句。'])
+    assert.deepEqual(alignmentHints(list), [], verb)
+    const rows = proposals(list)
+    assert.deepEqual(
+      rows.map((r) => [r.start, r.end]),
+      [[1, 1]],
+      verb,
+    )
+    assert.equal(rows[0].alternate?.start, 0, verb)
+  }
+})
+test('subtitle and on-device punctuation both preserve the full price and replacement', () => {
+  const text = ['开场。', '价格是3', '.', '14元。', '这段剪掉重新录制。', '欢迎', '大家', '！', '结束。']
+  const stamp = (ms: number) => '00:00:0' + Math.floor(ms / 1000) + ',' + String(ms % 1000).padStart(3, '0')
+  const srt = text
+    .map((t, i) => [i + 1, stamp(i * 300) + ' --> ' + stamp(i * 300 + 250), t].join('\n'))
+    .join('\n\n')
+  const duration = text.length * 0.3
+  const chunks = text.map((t, i) => ({ text: t, timestamp: [i * 0.3, i * 0.3 + 0.25] as [number, number] }))
+  const sources = [
+    parseCaptions(srt, duration),
+    alignedWords(chunks, { from: 0, to: duration, start: 0, end: duration }, 'A'),
+  ]
+  for (const source of sources) {
+    const list = tokenize(source, duration)
+    const row = proposals(list)[0]
+    assert.equal(row?.alternate?.start, 1, list.map((t) => t.text).join('|'))
+    const take = otherTake(row)!
+    const result = edit(initial(list), roughAction([take], 0.3, { confirmedRepeats: [take.id] }))
+    assert.equal(
+      result.tokens
+        .filter((t) => !t.deleted)
+        .map((t) => t.text)
+        .join(''),
+      '开场。欢迎大家！结束。',
+    )
+    const at = list.findIndex((t) => t.text.includes('大家'))
+    assert.deepEqual(filterModelRetakes(list, [{ start: at, end: at, reason: 'model' }]), [])
+  }
 })
 test('an explicit recording instruction includes the whole verb even when it is split', () => {
   for (const parts of [

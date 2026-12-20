@@ -433,9 +433,16 @@ function classifyRetakes(tokens: readonly Token[], quoted: Uint8Array) {
   const chinese = inspectMandarin(tokens, quoted)
   const reserved = chinese.blockedLabels
   const paired = reserved.slice()
-  const review = [...reviewRetakes(tokens, quoted), ...chinese.review].filter(
-    (r) => !reserved.subarray(r.start, r.end + 1).some(Boolean),
+  const explicit = chinese.review.filter((r) => !reserved.subarray(r.start, r.end + 1).some(Boolean))
+  for (const r of explicit) paired.fill(1, r.start, r.preserve[1] + 1)
+  // A second retake row can otherwise target a word in the replacement,
+  // directly or by switching between two equal copies of a phrase.
+  const generic = reviewRetakes(tokens, quoted).filter(
+    (r) =>
+      !paired.subarray(r.start, r.end + 1).some(Boolean) &&
+      (!r.preserve || !paired.subarray(r.preserve[0], r.preserve[1] + 1).some(Boolean)),
   )
+  const review = [...generic, ...explicit]
   const alternatives = new Map<number, [number, number]>()
   const text = (a: number, b: number) =>
     tokens
@@ -498,9 +505,7 @@ export function quickEditGuards(tokens: readonly Token[]): CleanupGuards {
     (t) =>
       !t.deleted &&
       !t.mediaOnly &&
-      (t.kind === 'pause'
-        ? t.end - t.start <= 2
-        : t.text.length <= 16 && fillerWords.includes(fillerKey(t))),
+      (t.kind === 'pause' ? t.end - t.start <= 2 : fillerWords.includes(fillerKey(t))),
   )
   return {
     quoted,
