@@ -546,7 +546,16 @@ function protectRepeatedSyllables(tokens: readonly Token[], candidates: readonly
       safe.push({ ...item, reviewFirst: true })
     else safe.push(item)
   }
-  return safe
+  // A wider proposal can hide a previously reviewed one, for example
+  // when a second pass turns the numeric word 一 into the phrase 一起.
+  // Resolve the overlap before sorting or displaying either proposal.
+  const manual = new Uint8Array(tokens.length)
+  for (const r of safe) if (r.reviewFirst) manual.fill(1, r.start, r.end + 1)
+  return safe.map((r) =>
+    !r.reviewFirst && manual.subarray(r.start, r.end + 1).some(Boolean)
+      ? { ...r, reviewFirst: true as const }
+      : r,
+  )
 }
 
 // A single suggestion or several independent ones can reach into both
@@ -762,7 +771,13 @@ export function refreshSelection(
   updated: readonly RoughItem[],
 ) {
   const excluded = new Set<number>()
-  for (const r of rows) if (!selected.has(r.id)) for (let i = r.start; i <= r.end; i++) excluded.add(i)
+  const manual = new Set<number>()
+  for (const r of rows) {
+    if (!selected.has(r.id)) for (let i = r.start; i <= r.end; i++) excluded.add(i)
+    if (!r.reviewFirst) continue
+    for (let i = r.start; i <= r.end; i++) manual.add(i)
+    if (r.alternate) for (let i = r.alternate.start; i <= r.alternate.end; i++) manual.add(i)
+  }
   const confirmed = new Map(
     rows.filter((r) => r.reviewFirst && selected.has(r.id)).map((r) => [r.id, r.supplemental]),
   )
@@ -770,7 +785,8 @@ export function refreshSelection(
   for (const r of updated) {
     if (r.reviewFirst && (!confirmed.has(r.id) || confirmed.get(r.id) !== r.supplemental)) continue
     let skipped = false
-    for (let i = r.start; i <= r.end; i++) if (excluded.has(i)) skipped = true
+    for (let i = r.start; i <= r.end; i++)
+      if (excluded.has(i) || (!r.reviewFirst && manual.has(i))) skipped = true
     if (!skipped) next.add(r.id)
   }
   return next
@@ -785,7 +801,8 @@ export function roughAction(
     gaps: number[] = []
   const confirmed = new Set(options.confirmedRepeats)
   for (const { kind, start, end, reviewFirst, id } of items) {
-    if (kind === 'repeat' && reviewFirst && !confirmed.has(id)) continue
+    if (kind === 'repeat' && reviewFirst && (!confirmed.has(id) || id !== `repeat-${start}-${end}`))
+      continue
     if (
       !Number.isSafeInteger(start) ||
       !Number.isSafeInteger(end) ||

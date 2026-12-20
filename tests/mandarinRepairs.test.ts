@@ -236,6 +236,45 @@ test('an exclamation in a shared cue cannot hide the surviving words from protec
       assert.deepEqual(filterModelRetakes(list, [{ start: at, end: at, reason: 'model' }]), [], mark)
   }
 })
+test('quoted punctuation, filenames and spaced decimals are not the end of the replacement', () => {
+  for (const parts of [
+    ['听到', '“小心！”', '后'],
+    ['听到', '“', '小心！', '”', '后'],
+    ['请把', 'demo.mp4', '放到'],
+    ['请访问', 'wordcut.org', '查看'],
+    ['请发至', 'a@wordcut.org', '然后'],
+    ['请把', 'demo', '.', 'mp4', '放到'],
+    ['价格是3. 14'],
+    ['价格是3 .', '14'],
+    ['价格是3', '. 14'],
+  ]) {
+    const t = timed(['旧句。', '这段剪掉重来。', ...parts, '呃', '继续。', '后续。'])
+    assert.deepEqual(
+      roughItems(t).map((r) => [r.start, r.end]),
+      [[1, 1]],
+      parts.join('|'),
+    )
+    const at = t.length - 2
+    assert.deepEqual(filterModelRetakes(t, [{ start: at, end: at, reason: 'model' }]), [], parts.join('|'))
+    assert.equal(
+      filterModelRetakes(t, [{ start: at + 1, end: at + 1, reason: 'model' }]).length,
+      1,
+      parts.join('|'),
+    )
+  }
+  for (const parts of [['价格是3 .', '14元。'], ['价格是', '3', '.', '14元。'], ['价格是3. 14元。']]) {
+    const list = timed(['开场。', ...parts, '这段剪掉重来。', '继续。'])
+    assert.equal(proposals(list)[0]?.alternate?.start, 1, parts.join('|'))
+  }
+  for (const parts of [
+    ['咨询请拨打12345.', '4月我们增加了两项服务。'],
+    ['第1.', '3个苹果。'],
+  ]) {
+    const list = timed(['开场。', ...parts, '这段剪掉重来。', '继续。'])
+    const row = proposals(list)[0]
+    assert.ok(row && !row.alternate, parts.join('|'))
+  }
+})
 test('an explicit recording instruction includes the whole verb even when it is split', () => {
   for (const parts of [
     ['这段剪掉，', '重新录', '制'],

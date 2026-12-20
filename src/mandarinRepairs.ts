@@ -27,17 +27,20 @@ function editable(t: Token) {
 }
 
 const sentenceEnd = /[。．.…⋯！？!?；;]$/u
-function decimalAt(tokens: readonly Token[], i: number, at: number) {
+function internalPoint(tokens: readonly Token[], i: number, at: number, includeNames = false) {
   const text = tokens[i].text
+  if (!/[.．]/u.test(text[at])) return false
+  const left = text.slice(0, at).trimEnd() || tokens[i - 1]?.text.trimEnd() || ''
+  const right = text.slice(at + 1).trimStart() || tokens[i + 1]?.text.trimStart() || ''
+  if (/\p{N}$/u.test(left) && /^\p{N}/u.test(right)) return true
+  // Preserve the tail of a filename, email or domain mentioned in a retake.
   return (
-    /[.．]/u.test(text[at]) &&
-    /\p{N}$/u.test(at ? text[at - 1] : (tokens[i - 1]?.text ?? '')) &&
-    /^\p{N}/u.test(text[at + 1] ?? tokens[i + 1]?.text ?? '')
+    includeNames && /[\p{Script=Latin}\p{N}_-]$/u.test(left) && /^[\p{Script=Latin}\p{N}_-]/u.test(right)
   )
 }
 function endsSentence(tokens: readonly Token[], i: number) {
   const text = tokens[i].text
-  return sentenceEnd.test(text) && !decimalAt(tokens, i, text.length - 1)
+  return sentenceEnd.test(text) && !internalPoint(tokens, i, text.length - 1)
 }
 function turnBreak(prev: Token | undefined, t: Token) {
   return (
@@ -47,7 +50,13 @@ function turnBreak(prev: Token | undefined, t: Token) {
 }
 // A recognition window may stop at a comma, a colon or just before an
 // exclamation mark. The protected sentence includes its final timed word.
-function replacementEnd(tokens: readonly Token[], start: number, limit: number, shared = false) {
+function replacementEnd(
+  tokens: readonly Token[],
+  quoted: Uint8Array,
+  start: number,
+  limit: number,
+  shared = false,
+) {
   let end = start
   while (end < limit) {
     const here = tokens[end],
@@ -55,10 +64,19 @@ function replacementEnd(tokens: readonly Token[], start: number, limit: number, 
     if (shared && end === start) {
       // The first stop in this label can belong to the command itself.
       if (endsSentence(tokens, end)) break
-    } else if (
-      Array.from(here.text.matchAll(/[。．.…⋯！？!?；;]/gu)).some((m) => !decimalAt(tokens, end, m.index!))
-    )
-      break
+    } else if (quoted[end]) {
+      // A stop inside the quoted material belongs to the quote.
+      if (/[”’」』»"＂＇'][^“‘「『«"＂＇']*[。．.…⋯！？!?；;]$/u.test(here.text)) break
+    } else {
+      let stop = false
+      for (const m of here.text.matchAll(/[。．.…⋯！？!?；;]/gu)) {
+        if (!internalPoint(tokens, end, m.index!, true)) {
+          stop = true
+          break
+        }
+      }
+      if (stop) break
+    }
     // Quoted labels cannot start a new command. They still belong to the
     // protected sentence, as do words following a quoted name.
     if (!editable(next) || turnBreak(here, next)) break
@@ -86,12 +104,15 @@ function precedingTake(tokens: readonly Token[], first: number, cue: number, end
   )
     return
   if (end - start > 120 || tokens[end].end - tokens[start].start > 10) return
-  const phrase = tokens
+  const spoken = tokens
     .slice(start, cue)
     .map((t) => t.text)
     .join('')
-    .replace(/(\p{N})[.．](?=\p{N})/gu, '$1')
-    .replace(/[。．.…⋯！？!?；;]+$/u, '')
+  // A period after a contact number, identifier or ordinal can introduce
+  // the next sentence even when it also starts with a digit. Offer cue only.
+  if (/(?:第|拨打|撥打|电话|電話|热线|熱線|号码|號碼|编号|編號)\s*[\p{N} -]+[.．]\s*\p{N}/u.test(spoken))
+    return
+  const phrase = spoken.replace(/(\p{N})\s*[.．]\s*(?=\p{N})/gu, '$1').replace(/[。．.…⋯！？!?；;]+$/u, '')
   if (!/[\p{L}\p{N}].*[\p{L}\p{N}]/u.test(phrase) || /[。．.…⋯！？!?；;\n「」“”'＂"《》]/u.test(phrase))
     return
   return start
@@ -251,7 +272,7 @@ export function inspectMandarin(tokens: readonly Token[], quoted: Uint8Array) {
       flush()
       continue
     }
-    if (/^[.．]$/u.test(t.text) && decimalAt(tokens, i, 0)) continue
+    if (/^[.．]$/u.test(t.text) && internalPoint(tokens, i, 0)) continue
     const s = content.replace(/[\s，,。．.…⋯、!！:：]/gu, '')
     if (!s && endsWithCommand.test(text.slice(-48))) continue
     if (!s || s.length > 160) {
@@ -276,12 +297,12 @@ export function inspectMandarin(tokens: readonly Token[], quoted: Uint8Array) {
   for (const [i, r] of review.entries()) {
     if (!restarts.has(r.start)) continue
     const limit = (review[i + 1]?.start ?? tokens.length) - 1
-    r.preserve[1] = replacementEnd(tokens, r.preserve[0], limit)
+    r.preserve[1] = replacementEnd(tokens, quoted, r.preserve[0], limit)
   }
   let protectedThrough = -1
   for (const start of [...sharedRestarts].sort((a, b) => a - b)) {
     if (start <= protectedThrough) continue
-    protectedThrough = replacementEnd(tokens, start, tokens.length - 1, true)
+    protectedThrough = replacementEnd(tokens, quoted, start, tokens.length - 1, true)
     blockedLabels.fill(1, start, protectedThrough + 1)
   }
   return { review, hints: [...new Set(hints)].sort((a, b) => a - b), blockedLabels }
