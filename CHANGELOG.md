@@ -9,6 +9,7 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 - Search across both removed and retained speech requires selecting the intended words before cutting.
 - Search shows how much media a partial match would remove. Align the phrase to select the matched units again before cutting.
 - Double-click or press Enter to correct text in place. Drag selected words to move the recording. Undo restores the previous recording order, spelling and timing. A move that would change which original media is audible is blocked.
+- Undo and redo return to the structural edit after a draft reload. Applying unchanged speaker labels leaves redo available.
 - Play through cuts in sequence. Accept quieter joins or restore original audio and video. Apply the review together and undo it in one step.
 - Includes the v0.5.3 changes below and extra, opt-in checks for repeated Mandarin subjects and interrupted phrases. [See measured limits](./docs/evaluate-retakes.md#public-mandarin-conversations).
 

@@ -4,6 +4,22 @@ import { button, openMovie, timed } from './studioHelpers'
 
 const speech = (...labels: string[]) => timed().map((r, i) => ({ ...r, speaker: 'Host', text: labels[i] }))
 
+test('undo and redo of a late structural edit return to the edit after a reload', async ({ page }) => {
+  await openMovie(page, speech('Start', 'Middle', 'Finish'))
+  const words = page.locator('.words .token')
+  const wave = page.locator('.wave')
+  await words.last().click()
+  await page.keyboard.press('ControlOrMeta+x')
+  await expect(words).toHaveCount(2)
+  await expect(page.locator('.draft-btn.saved')).toBeVisible()
+  await page.reload()
+  await button(page, 'Undo').click()
+  await expect(words).toHaveText(['Start', 'Middle', 'Finish'])
+  await expect(wave).toHaveAttribute('aria-valuenow', '20', { timeout: 2000 })
+  await button(page, 'Redo').click()
+  await expect(words).toHaveCount(2)
+  await expect(wave).toHaveAttribute('aria-valuenow', '10', { timeout: 2000 })
+})
 test('the text caret navigates words and edits the selected passage inline without changing audio', async ({
   page,
 }, info) => {

@@ -447,6 +447,18 @@ function Editor({
   function compose(next: Arrangement, add: Track[] = [], at = 0, notice = '') {
     if (locked)
       throw new Error(tr('请先完成转写和原片校验。', 'Finish transcription and verification first.'))
+    // An unchanged operation on a single recording must not promote its
+    // implicit sequence to a new history entry and discard the redo stack.
+    if (
+      !add.length &&
+      next.sequence === doc.sequence &&
+      next.tokens.length === tokens.length &&
+      next.tokens.every((t, i) => t === tokens[i])
+    ) {
+      close()
+      notify(tr('内容没有变化，已保留原剪辑。', 'No changes. Your edit was kept.'))
+      return
+    }
     const library = [...assets, ...add]
     validateArrangement(
       next,
@@ -463,7 +475,7 @@ function Editor({
     setSuggestions([])
     setSel(null)
     jumpAfter.current = at
-    dispatch({ type: 'compose', document: next })
+    dispatch({ type: 'compose', document: next, focus: at })
     close()
     notify(notice || tr('已更新剪辑，可撤销', 'Edit applied. Undo at any time.'))
   }
@@ -509,8 +521,10 @@ function Editor({
     }
   }
   function travel(type: 'undo' | 'redo') {
-    if (!history[type].length) return
-    if (history[type].at(-1)?.type === 'splice') jumpAfter.current = 0
+    const patch = history[type].at(-1)
+    if (!patch) return
+    if (patch.type === 'splice')
+      jumpAfter.current = Number.isSafeInteger(patch.focus) && patch.focus! >= 0 ? patch.focus! : patch.at
     p.pause()
     setHighlights(null)
     setSel(null)

@@ -255,6 +255,8 @@ export type SplicePatch = {
   type: 'splice'
   indices: []
   at: number
+  /** The edit the user acted on can be later than the first changed metadata. */
+  focus?: number
   before: Token[]
   after: Token[]
   previous?: Span[]
@@ -270,7 +272,7 @@ export type Patch =
 export type History = { tokens: Token[]; undo: Patch[]; redo: Patch[]; sequence?: Span[] }
 export type Edit =
   | (RoughCut & { threshold?: number; confirmedGaps?: number[] })
-  | { type: 'compose'; document: Arrangement }
+  | { type: 'compose'; document: Arrangement; focus?: number }
   | { type: 'reset'; tokens: Token[] }
   | { type: 'complete'; history: History }
   | { type: 'toggle'; indices: number[] }
@@ -353,7 +355,7 @@ function patchFor(
 }
 
 // Keep only the changed run, never PCM or files, in a history entry.
-function spliceFor(h: History, next: Arrangement): SplicePatch | null {
+function spliceFor(h: History, next: Arrangement, focus?: number): SplicePatch | null {
   const a = h.tokens,
     b = next.tokens
   if (!b.length || !next.sequence.length) return null
@@ -367,6 +369,12 @@ function spliceFor(h: History, next: Arrangement): SplicePatch | null {
     type: 'splice',
     indices: [],
     at,
+    ...(focus !== undefined &&
+    Number.isSafeInteger(focus) &&
+    focus >= 0 &&
+    focus < Math.max(a.length, b.length)
+      ? { focus }
+      : {}),
     before: a.slice(at, a.length - tail),
     after: b.slice(at, b.length - tail),
     previous: h.sequence,
@@ -396,7 +404,8 @@ export function edit(h: History, action: Edit): History {
     redo = redo.slice(0, -1)
     undo = [...undo, patch]
   } else {
-    const next = action.type === 'compose' ? spliceFor(h, action.document) : patchFor(h.tokens, action)
+    const next =
+      action.type === 'compose' ? spliceFor(h, action.document, action.focus) : patchFor(h.tokens, action)
     if (!next) return h
     patch = next
     undo = [...undo.slice(-99), patch]

@@ -493,6 +493,20 @@ test('rearranging a safe suffix preserves two locked paragraphs as a single unin
   )
 })
 
+test('structural edits can remember a later focus than the first changed token across both stacks', () => {
+  const d = doc()
+  const later = removeSelection(d, 2, 2)
+  later.tokens[0] = { ...later.tokens[0] }
+  const next = edit(initial(d.tokens), { type: 'compose', document: later, focus: 2 })
+  const patch = next.undo.at(-1)
+  assert.ok(patch?.type === 'splice')
+  assert.equal(patch.at, 0)
+  assert.equal(patch.focus, 2)
+  assert.deepEqual(edit(next, { type: 'undo' }).redo.at(-1), patch)
+  const other = edit(initial(d.tokens), { type: 'compose', document: later, focus: -1 }).undo.at(-1)
+  assert.ok(other?.type === 'splice')
+  assert.equal(other.focus, undefined)
+})
 test('a reviewed gap keeps both audible ends when clipped, pasted or saved at a document edge', async () => {
   const base = material(0, 8)
   base.buffer.read = async (a, b) => [
