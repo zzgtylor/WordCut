@@ -2,6 +2,16 @@
 
 See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versioned downloads. Changes on `main` can precede a release.
 
+## v0.5.3 · 2026-12-20 · Development milestone included in v0.6.0
+
+- On-device transcription looks for sustained quiet on every channel before mixing. A retry can split at a pause instead of inside a question. Existing transcripts and drafts keep their timings.
+- Explicit Mandarin retake directions and compatible amount or weekday corrections require individual review. Shared timestamps are protected from wholesale model deletion.
+- Fine trim can move a cut slightly inward to a quiet region. Listen before applying. It leaves existing adjustments, speaker changes and source boundaries alone.
+
+### 中文
+
+此开发里程碑合入 v0.6.0，不单独发布安装包。新本地转写会按声道补查静音，必要时在停顿处分段重试。中文录制指令、金额与星期更正需逐条确认。「剪口微调」可自动寻找低音量位置，试听确认才修改工程。保留原片和 JSON 备份。
+
 ## v0.5.2 · 2026-12-20
 
 ### Transcription and editing
