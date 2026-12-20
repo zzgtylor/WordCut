@@ -41,7 +41,7 @@ function numbered(tokens: Token[], groupSentences: boolean) {
       !/[。！？.!?…]["'”’）)]?$/u.test(previous.text) &&
       word.start - previous.end < 1.2
     ) {
-      row[1] += (needsSpace(previous.text, word.text) ? ' ' : '') + word.text
+      row[1] += (needsSpace(previous.text, word.text, word.spaceBefore) ? ' ' : '') + word.text
     } else rows.push([i, word.text])
     previous = word
   }

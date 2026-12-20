@@ -197,7 +197,7 @@ const Line = memo(function Line({
           </>
         ) : (
           <>
-            {needsSpace(prev, t.text) ? ' ' : ''}
+            {needsSpace(prev, t.text, t.spaceBefore) ? ' ' : ''}
             {overlap && <LockKeyhole size={12} aria-hidden="true" />}
             {t.text}
           </>

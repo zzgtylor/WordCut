@@ -81,6 +81,7 @@ export const edlSchema = z.strictObject({
         deleted: z.boolean(),
         protected: flag,
         originalText: z.string().optional(),
+        spaceBefore: flag,
         keep: duration.optional(),
         reviewBefore: flag,
         breakBefore: flag,

@@ -82,6 +82,7 @@ export function validateArrangement(doc: Arrangement, durations: number[]) {
         (!Number.isFinite(t.leadIn) || t.leadIn < 0 || t.start - t.leadIn < (furthest?.end ?? 0) - eps)) ||
       (t.trim !== undefined && (t.protected || !validTrim(t.trim))) ||
       (t.protected && (t.deleted || t.keep !== undefined)) ||
+      (t.spaceBefore !== undefined && (t.kind !== 'word' || typeof t.spaceBefore !== 'boolean')) ||
       (t.originalText !== undefined &&
         (t.kind !== 'word' || typeof t.originalText !== 'string' || !t.originalText.trim())) ||
       (t.waveCut !== undefined &&

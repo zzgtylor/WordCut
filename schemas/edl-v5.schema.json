@@ -136,6 +136,9 @@
           "originalText": {
             "type": "string"
           },
+          "spaceBefore": {
+            "type": "boolean"
+          },
           "keep": {
             "type": "number",
             "exclusiveMinimum": 0

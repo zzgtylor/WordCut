@@ -66,7 +66,12 @@ function context(tokens: Token[], index: number, direction: -1 | 1) {
     const t = tokens[index + n * direction]
     if (!t || t.deleted || t.protected || t.kind !== 'word' || t.speaker !== tokens[index].speaker) break
     const [left, right] = direction < 0 ? [t.text, body] : [body, t.text]
-    body = left + (needsSpace(left, right) ? ' ' : '') + right
+    body =
+      left +
+      (needsSpace(left, right, direction < 0 ? tokens[index - n + 1].spaceBefore : t.spaceBefore)
+        ? ' '
+        : '') +
+      right
     if (body.length > 25) break
   }
   if (body.length <= 25) return body
@@ -80,7 +85,7 @@ function excerpt(row: RoughItem, tokens: Token[], keep: number) {
   return tokens
     .slice(row.start, row.end + 1)
     .filter((w) => w.kind === 'word')
-    .reduce((s, w) => s + (needsSpace(s, w.text) ? ' ' : '') + w.text, '')
+    .reduce((s, w) => s + (needsSpace(s, w.text, w.spaceBefore) ? ' ' : '') + w.text, '')
 }
 export function RoughDialog({
   options,

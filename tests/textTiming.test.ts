@@ -1,4 +1,46 @@
 import test from 'node:test'
+import { cues } from '../src/exports'
+import { projectData, openDocument } from '../src/project'
+import { edlSchema } from '../src/job'
+import { textOf } from '../src/terms'
+
+test('mixed-script timing retains spaces, exact punctuation and spelling on captions and reopened projects', () => {
+  for (const label of [
+    '文件 A320，第3期。',
+    '打开 WordCut 试一试。',
+    'Hello,world!',
+    'A new "draft" now.',
+    '这是 USD 3.14。',
+    'Привет мир',
+    'مرحبا بك',
+  ]) {
+    const original = make(label)
+    const split = applyTiming(original, 0, 0, fineTiming(original, 0, 0))
+    const asset = { duration: 1, hash: 'a'.repeat(64), name: 'test.wav', title: 'Test' }
+    const data = JSON.parse(
+      projectData({ ...asset, assets: [asset], sequence: split.sequence }, split.tokens),
+    )
+    edlSchema.parse(data)
+    const { tokens } = openDocument(data, asset)
+    assert.equal(textOf(tokens, 0, tokens.length - 1), label)
+    assert.equal(transcript(tokens), transcript(original.tokens))
+    assert.equal(
+      cues(tokens, buildPlan(tokens, 1))
+        .map((c) => c.text)
+        .join(' '),
+      label,
+    )
+  }
+})
+test('retiming neighbouring words preserves their earlier spelling and original word clocks', () => {
+  const doc = replaceText(make('Speak', 'word', 'cat'), 1, 2, 'Word Cut')
+  const next = applyTiming(doc, 0, 2, movePoint(fineTiming(doc, 0, 2), 0, 0.93))
+  assert.equal(textOf(next.tokens, 0, 2, true), 'Speak word cat')
+  assert.equal(textOf(next.tokens, 0, 2), 'Speak Word Cut')
+  assert.equal(next.tokens[2].start, 2)
+  assert.equal(next.tokens[2].originalText, 'cat')
+})
+
 import assert from 'node:assert/strict'
 import { fromTrack, validateArrangement, join } from '../src/sequence'
 import { initial, edit, buildPlan, tokenize, transcript, type Token } from '../src/edl'

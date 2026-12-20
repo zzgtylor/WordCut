@@ -1,4 +1,4 @@
-import { buildPlan, type Arrangement, type Token } from './edl'
+import { buildPlan, needsSpace, type Arrangement, type Token } from './edl'
 import { hasProtectedPause, relocate, sequenceLength } from './sequence'
 import { oneSpan } from './acoustics'
 import { tr } from './i18n'
@@ -15,7 +15,8 @@ export function wordUnits(text: string) {
         )
       : Array.from(text)
   const result: string[] = []
-  const latin = (c: string) => /^[\p{Script=Latin}\p{N}_]/u.test(c)
+  const runs = (c: string) =>
+    /^[\p{L}\p{N}_]/u.test(c) && !/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(c)
   let prefix = '',
     join = false
   for (let i = 0; i < chars.length; i++) {
@@ -25,14 +26,17 @@ export function wordUnits(text: string) {
       join = false
       continue
     }
-    if (/^[“‘「『《（(【[]/u.test(c)) {
+    if (
+      /^[“‘「『《（(【[]/u.test(c) ||
+      (/^['"]$/u.test(c) && (!i || /^\s+$/u.test(chars[i - 1])) && next)
+    ) {
       prefix += c
       join = false
       continue
     }
     if (
       join &&
-      latin(next) &&
+      runs(next) &&
       (/^['’\-]$/u.test(c) || (/^[.,]$/u.test(c) && /\d/u.test(chars[i - 1]) && /\d/u.test(next)))
     ) {
       result[result.length - 1] += c
@@ -43,10 +47,10 @@ export function wordUnits(text: string) {
       else prefix += c
       join = false
     } else {
-      if (join && latin(c)) result[result.length - 1] += c
+      if (join && runs(c)) result[result.length - 1] += c
       else result.push(prefix + c)
       prefix = ''
-      join = latin(c)
+      join = runs(c)
     }
   }
   if (prefix && result.length) result[result.length - 1] += prefix
@@ -142,7 +146,13 @@ export function replaceText(doc: Arrangement, a: number, b: number, value: strin
   return replaceRange(doc, a, b, replacements)
 }
 
-export type Part = { text: string; start: number; end: number }
+export type Part = {
+  text: string
+  start: number
+  end: number
+  spaceBefore?: boolean
+  originalText?: string
+}
 const badTiming = () =>
   new Error(
     tr(
@@ -163,13 +173,31 @@ export function fineTiming(doc: Arrangement, a: number, b: number) {
       Math.min(4, Math.max(1, (u.match(/[\p{Script=Latin}\p{N}]/gu)?.length ?? 0) / 3)),
     )
     const total = weights.reduce((n, w) => n + w, 0)
+    const original =
+      t.originalText && t.originalText.length <= 1200
+        ? units.length === 1
+          ? [t.originalText]
+          : wordUnits(t.originalText)
+        : []
     let start = t.start,
+      cursor = 0,
       sum = 0
     for (const [j, text] of units.entries()) {
       sum += weights[j]
       const end = j === units.length - 1 ? t.end : t.start + ((t.end - t.start) * sum) / total
       if (end - start < 0.02 - 1e-7) throw badTiming()
-      parts.push({ text, start, end })
+      // Only store exceptions to the normal join rule. Leave untouched
+      // spellings intact when two existing words are just retimed.
+      const part: Part = { text, start, end }
+      const offset = t.text.indexOf(text, cursor)
+      if (!j && t.spaceBefore !== undefined) part.spaceBefore = t.spaceBefore
+      if (j && offset >= cursor) {
+        const space = /\s/u.test(t.text.slice(cursor, offset))
+        if (space !== needsSpace(units[j - 1], text)) part.spaceBefore = space
+      }
+      cursor = offset < 0 ? cursor + text.length : offset + text.length
+      if (original.length === units.length && original[j] !== text) part.originalText = original[j]
+      parts.push(part)
       start = end
     }
   }
@@ -255,6 +283,8 @@ export function applyTiming(doc: Arrangement, a: number, b: number, parts: Part[
       end,
       deleted: false,
       speaker: first.speaker,
+      ...(initial[i].spaceBefore !== undefined ? { spaceBefore: initial[i].spaceBefore } : {}),
+      ...(initial[i].originalText ? { originalText: initial[i].originalText } : {}),
       ...(!i && first.breakBefore ? { breakBefore: true } : {}),
       ...(!i && first.leadIn ? { leadIn: first.leadIn } : {}),
     }

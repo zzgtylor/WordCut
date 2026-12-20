@@ -14,6 +14,8 @@ export interface Token extends Word {
   deleted: boolean
   /** Keep recognition and spelling corrections separate from media edits. */
   originalText?: string
+  /** A spacing exception from the exact phrase the user chose to split. */
+  spaceBefore?: boolean
   /** Offsets in ms, scoped to deletion or a particular shortened pause. */
   trim?: Trim
   /** Explicit waveform edges, not an automatic pause cut with speech padding. */
@@ -162,7 +164,8 @@ export function paragraphs(tokens: readonly Token[]): Paragraph[] {
   return rows
 }
 
-export function needsSpace(left: string, right: string) {
+export function needsSpace(left: string, right: string, explicit?: boolean) {
+  if (explicit !== undefined) return !!left && !!right && explicit
   return /[\p{Script=Latin}\d.!?,;:\u201d]$/u.test(left) && /^[\p{Script=Latin}\d]/u.test(right)
 }
 
@@ -180,7 +183,7 @@ export function transcript(tokens: readonly Token[]) {
     .map((row) => {
       const body = retained.slice(row.first, row.last + 1).reduce((s, t) => {
         if (t.kind !== 'word') return s
-        return s + (needsSpace(s, t.text) ? ' ' : '') + t.text
+        return s + (needsSpace(s, t.text, t.spaceBefore) ? ' ' : '') + t.text
       }, '')
       return body ? row.speaker + tr('　', ': ') + body : ''
     })

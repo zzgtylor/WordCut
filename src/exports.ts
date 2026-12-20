@@ -60,7 +60,7 @@ export function cues(tokens: Token[], plan: Plan) {
     if (end <= start) continue
     const speaker = clean(t.speaker)
     const size = captionColumns(body)
-    const space = current && needsSpace(current.text, body) ? ' ' : ''
+    const space = current && needsSpace(current.text, body, t.spaceBefore) ? ' ' : ''
     // All gap tests are in the edited clock, including pauses shortened by the user.
     if (
       !current ||

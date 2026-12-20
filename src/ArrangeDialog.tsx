@@ -35,7 +35,7 @@ export function ArrangeDialog({
         let text = ''
         for (const t of part) {
           if (t.deleted || t.kind !== 'word') continue
-          text += (needsSpace(text, t.text) ? ' ' : '') + t.text
+          text += (needsSpace(text, t.text, t.spaceBefore) ? ' ' : '') + t.text
           if (text.length > 145) break
         }
         return {

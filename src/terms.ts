@@ -63,7 +63,7 @@ export function textOf(tokens: Token[], a: number, b: number, raw = false) {
   for (let i = a; i <= b; i++) {
     const w = tokens[i]
     const part = raw ? (w.originalText ?? w.text) : w.text
-    text += (needsSpace(text, part) ? ' ' : '') + part
+    text += (needsSpace(text, part, w.spaceBefore) ? ' ' : '') + part
   }
   return text
 }
@@ -94,7 +94,7 @@ export function suggestTerms(tokens: Token[], terms: Term[]): Correction[] {
     let text = ''
     do {
       const part = tokens[i].text
-      if (needsSpace(text, part)) text += ' '
+      if (needsSpace(text, part, tokens[i].spaceBefore)) text += ' '
       offsets.push(text.length)
       text += part
       ends.push(text.length)
