@@ -41,6 +41,17 @@ def verify_wheel(path: Path, version: str) -> None:
                 expected.append([name, "sha256=" + digest, str(len(data))])
             if sorted(rows) != sorted(expected):
                 raise SystemExit("Wheel RECORD mismatch")
+            references = {
+                "wordcut/engine.mjs": Path("build/toolkit-engine.mjs"),
+                "wordcut/__init__.py": Path("python/wordcut/__init__.py"),
+                "wordcut/ZOD-LICENSE.txt": Path("node_modules/zod/LICENSE"),
+                next(iter(names & licenses)): Path("LICENSE"),
+            }
+            for name, source in references.items():
+                if not source.is_file() or wheel.read(name) != source.read_bytes():
+                    raise SystemExit(f"Wheel differs from the current build at {name}. Rebuild both packages.")
+            if wheel.read("wordcut/py.typed"):
+                raise SystemExit("Unexpected content in wordcut/py.typed")
     except (zipfile.BadZipFile, UnicodeError, csv.Error) as exc:
         raise SystemExit("Invalid wheel") from exc
 

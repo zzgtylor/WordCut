@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 
 test('release assembly checks version, ships only public inputs and refuses to overwrite', async (t) => {
@@ -50,7 +50,7 @@ with ZipFile(argv[1], 'w') as wheel:
     for key in ('WHEEL','licenses/LICENSE','top_level.txt'):
         wheel.writestr(info+key, 'fixture')
     for key in ('__init__.py','engine.mjs','py.typed','ZOD-LICENSE.txt'):
-        wheel.writestr('wordcut/'+key, 'fixture')
+        wheel.writestr('wordcut/'+key, '' if key == 'py.typed' else 'fixture')
     if argv[4] and argv[4] != 'incorrect-digest':
         wheel.writestr(argv[4], 'unexpected')
     rows = []
@@ -80,6 +80,28 @@ with ZipFile(argv[1], 'w') as wheel:
   sampleWheel(pkg.version, 'incorrect-digest')
   assert.match(run().stderr, /Wheel RECORD mismatch/)
   sampleWheel(pkg.version)
+  for (const file of [
+    'build/toolkit-engine.mjs',
+    'python/wordcut/__init__.py',
+    'node_modules/zod/LICENSE',
+    'LICENSE',
+  ]) {
+    const path = join(dir, file)
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, 'fixture')
+  }
+  for (const [file, problem] of [
+    ['build/toolkit-engine.mjs', /Wheel differs.*engine\.mjs/],
+    ['python/wordcut/__init__.py', /Wheel differs.*__init__\.py/],
+    ['node_modules/zod/LICENSE', /Wheel differs.*ZOD-LICENSE/],
+    ['LICENSE', /Wheel differs.*licenses\/LICENSE/],
+  ]) {
+    await writeFile(join(dir, file), 'changed since wheel was built')
+    const stale = run()
+    assert.notEqual(stale.status, 0, 'Accepted stale wheel after changing ' + file)
+    assert.match(stale.stderr, problem)
+    await writeFile(join(dir, file), 'fixture')
+  }
   const extra = join(dir, 'build/wordcut/scratch.txt')
   await writeFile(extra, 'not intended for publication')
   assert.match(run().stderr, /Unexpected npm contents/)
