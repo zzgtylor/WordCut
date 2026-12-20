@@ -9,6 +9,8 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 - Search across both removed and retained speech requires selecting the intended words before cutting.
 - Search shows how much media a partial match would remove. Align the phrase to select the matched units again before cutting.
 - Double-click or press Enter to correct text in place. Drag selected words to move the recording. Undo restores the previous recording order, spelling and timing. A move that would change which original media is audible is blocked.
+- Opening a text correction with Enter or F2 cancels a pending clip drag. Clicking the hint or padding keeps the draft open.
+- Copying a listening comparison omits device details without changing the local note. When clipboard access is denied, the page selects a separate copy without those details.
 - Undo and redo return to the structural edit after a draft reload. Applying unchanged speaker labels leaves redo available.
 - Play through cuts in sequence. Accept quieter joins or restore original audio and video. Apply the review together and undo it in one step.
 - A failed GPU alignment can no longer force its detected language on a CPU retry. Completed windows still keep their language.
@@ -21,7 +23,7 @@ Keep original media and a JSON backup before upgrading. Current Studio reads EDL
 
 ### 中文
 
-可以把整句字幕拆成汉字或单词，逐个试听和调整时间。搜索只命中句子的一部分时，先看实际会剪掉多久。双击或按回车可原位改字，拖动选区会移动对应音视频。剪完可以连播复核，逐处接受微调或恢复原片，再统一应用和撤销。明确要求重录时，可试听并选择只剪指令或连同上一句剪掉。切换范围后需重新确认。此版也包括下方 v0.5.3 的三项改进。转写重试会忽略失败片段的语言判断。部分浏览器不支持保存媒体文件时，小项目可改存字节，看到「剪辑已保存」请保留原片。命令行导出会移除原片标签和章节。升级前请保留原片和旧版 JSON，返回旧版时使用旧备份。
+可以把整句字幕拆成汉字或单词，逐个试听和调整时间。搜索只命中句子的一部分时，先看实际会剪掉多久。双击或按回车可原位改字，拖动选区会移动对应音视频。剪完可以连播复核，逐处接受微调或恢复原片，再统一应用和撤销。明确要求重录时，可试听并选择只剪指令或连同上一句剪掉。切换范围后需重新确认。按 F2 或回车进入校正时，未松手的拖动会取消。点击校正框内的提示文字也会保留输入。复制试听对比时会省略设备名，本地记录仍保留设备信息。此版也包括下方 v0.5.3 的三项改进。转写重试会忽略失败片段的语言判断。部分浏览器不支持保存媒体文件时，小项目可改存字节，看到「剪辑已保存」请保留原片。命令行导出会移除原片标签和章节。升级前请保留原片和旧版 JSON，返回旧版时使用旧备份。
 
 ## v0.5.3 · 2026-12-20 · Development milestone included in v0.6.0
 
