@@ -249,9 +249,11 @@ function Editor({
       }
     }
   }
+  // Saving the first key while generating chapters does not invalidate the result.
+  const usingPresetNotes = !!preset
   useEffect(() => {
     setNotes(null)
-  }, [tokens, locale, hasKey])
+  }, [tokens, locale, usingPresetNotes])
   function presentSuggestions(list: Suggestion[], sample = false) {
     setSuggestions(list)
     if (list.length) {
@@ -1083,7 +1085,14 @@ function Editor({
         />
       )}
       {modal === 'import' && (
-        <ImportDialog close={close} files={files} load={load} hasEdits={pending} current={track} />
+        <ImportDialog
+          close={close}
+          files={files}
+          load={load}
+          hasEdits={pending}
+          current={track}
+          currentPlan={edited}
+        />
       )}
       {modal === 'export' && (
         <ExportDialog

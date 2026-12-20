@@ -207,7 +207,8 @@ async function batch(
         `concat=n=${videoLabels.length}:v=1:a=0,settb=expr=1/${video.fps},setpts=N${color}[video]`,
     )
   }
-  filters.push(audioLabels.join('') + `concat=n=${audioLabels.length}:v=0:a=1,asetpts=N/SR/TB[audio]`)
+  if (audioLabels.length)
+    filters.push(audioLabels.join('') + `concat=n=${audioLabels.length}:v=0:a=1,asetpts=N/SR/TB[audio]`)
   args.push('-filter_complex', filters.join(';'))
   if (video && videoLabels.length)
     args.push(
@@ -237,7 +238,7 @@ async function batch(
     )
   if (intermediate && videoLabels.length) args.push(output + '.mkv')
   const sound = intermediate ? output + '.wav' : output
-  args.push('-map', '[audio]', ...encoding(sound), sound)
+  if (audioLabels.length) args.push('-map', '[audio]', ...encoding(sound), sound)
   try {
     await execute('ffmpeg', args)
   } catch (error) {
@@ -310,6 +311,7 @@ export async function render(job: Job, paths: string[], out: string, fps?: numbe
       const count = (rate: number) => Math.round(end * rate) - Math.round(clip.offset * rate)
       return { ...clip, frames: video ? count(video.fps) : 0, samples: count(48000) }
     })
+    if (!clips.some((c) => c.samples)) throw new Error('Keep at least one audio sample at 48 kHz')
     if (video && !clips.some((c) => c.frames)) throw new Error('Keep at least one video frame')
     const size = 12
     if (clips.length <= size) await batch(files, clips, video, output, false)
@@ -321,9 +323,13 @@ export async function render(job: Job, paths: string[], out: string, fps?: numbe
       for (let start = 0; start < clips.length; start += size) {
         const name = 'part' + start
         const part = clips.slice(start, start + size)
+        // A tiny group can cross a rounding boundary for just one stream.
+        const hasAudio = part.some((c) => c.samples)
+        const hasVideo = part.some((c) => c.frames)
+        if (!hasAudio && !hasVideo) continue
         await batch(files, part, video, join(dir, name), true)
-        audioParts.push(name + '.wav')
-        if (part.some((c) => c.frames)) videoParts.push(name + '.mkv')
+        if (hasAudio) audioParts.push(name + '.wav')
+        if (hasVideo) videoParts.push(name + '.mkv')
       }
       const input = async (name: string, parts: string[]) => {
         const path = join(dir, name)

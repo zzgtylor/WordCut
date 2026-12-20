@@ -286,3 +286,42 @@ test('HDR phone transfers become tagged SDR and exclude source metadata and chap
     assert.equal(file.chapters.length, 0)
   }
 })
+
+test('sub-sample edits report empty audio and never append an empty render batch', async (t) => {
+  const path = await temporary(t)
+  const wav = path('one.wav')
+  const generated = spawnSync('ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=440:duration=1:sample_rate=48000',
+    wav,
+  ])
+  assert.equal(generated.status, 0, generated.stderr.toString())
+  const script = path('words.json')
+  await writeFile(script, JSON.stringify([{ text: 'Hi', start: 0, end: 1 }]))
+  const job = JSON.parse(run(['init', script, '--media', wav]))
+  const project = JSON.parse(exportEdit(job, 'edl'))
+  const { words, ...source } = job.sources[0]
+  function sliced(lengths) {
+    let offset = 0
+    const sequence = lengths.map((end) => ({ asset: 0, start: 0, end }))
+    const tokens = lengths.map((length) => {
+      const start = offset
+      offset += length
+      return { ...project.tokens[0], start, end: offset }
+    })
+    return { version: 1, sources: [source], project: { ...project, sequence, tokens } }
+  }
+  const out = path('short.wav')
+  const args = ['render', '-', '--media', wav, '--out', out]
+  const tiny = sliced([0.000005])
+  assert.equal(plan(tiny).clips.length, 1)
+  assert.match(run(args, tiny, false), /at least one audio sample/i)
+  await assert.rejects(readFile(out), { code: 'ENOENT' })
+  const mixed = sliced([...Array(12).fill(0.05), 0.000005])
+  assert.equal(plan(mixed).clips.length, 13)
+  assert.equal(JSON.parse(run(args, mixed)).duration, 0.6)
+})

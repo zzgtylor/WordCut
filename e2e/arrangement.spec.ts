@@ -222,3 +222,41 @@ test('two video sidecars import by filename and both XML formats carry each orig
     ).toBe(true)
   }
 })
+
+test('a sidecar alone follows the edited clock across files and survives a draft reload', async ({
+  page,
+}) => {
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const dialog = page.getByRole('dialog')
+  const files = dialog.locator('input[type=file]')
+  await files.first().setInputFiles(['public/examples/before.mp4', 'public/examples/after.mp4'])
+  await button(page, 'Project / JSON').click()
+  await files.last().setInputFiles(['public/examples/before.vtt', 'public/examples/after.srt'])
+  await button(page, 'Open project').click()
+  await expect(dialog).toHaveCount(0)
+  await words(page).first().click()
+  await page.keyboard.press('Backspace')
+  await expect(page.locator('.draft-btn.saved')).toBeVisible()
+  await button(page, 'Import').click()
+  await button(page, 'Project / JSON').click()
+  await files.last().setInputFiles({
+    name: 'combined.srt',
+    mimeType: 'application/x-subrip',
+    buffer: Buffer.from(
+      '1\n00:00:00,000 --> 00:00:02,000\nFirst.\n\n2\n00:00:35,000 --> 00:00:37,000\nSecond.',
+    ),
+  })
+  await button(page, 'Open project').click()
+  await expect(dialog).toHaveCount(0, { timeout: 5000 })
+  await expect(words(page)).toHaveText(['First.', 'Second.'])
+  await expect(page.locator('.draft-btn.saved')).toBeVisible()
+  await page.reload()
+  await expect(words(page)).toHaveText(['First.', 'Second.'])
+  await expect(page.locator('.words .audible').first()).toBeVisible({ timeout: 2500 })
+  const saved = await backup(page)
+  expect(saved.assets.map((a: { name: string }) => a.name)).toEqual(['before.mp4', 'after.mp4'])
+  expect(saved.sequence.map((s: { asset: number }) => s.asset)).toEqual([0, 1])
+  expect(saved.sequence[0].start).toBeGreaterThan(3)
+  expect(saved.tokens.find((t: { text: string }) => t.text === 'Second.').start).toBe(35)
+})

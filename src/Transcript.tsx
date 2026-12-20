@@ -1,7 +1,16 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { tr, type Language } from './i18n'
 import type { Suggestion } from './ai'
-import { memo, useState, useRef, useEffect, useLayoutEffect, useMemo, type PointerEvent } from 'react'
+import {
+  memo,
+  useState,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useEffectEvent,
+  type PointerEvent,
+} from 'react'
 import {
   ChevronsDown,
   Pencil,
@@ -379,17 +388,17 @@ export function Transcript({
   useEffect(() => {
     if (follow && !drag.current && (playing || !sel)) reveal(current)
   }, [current, playing, follow])
+  function selectMatch(index: number) {
+    setMatch(index)
+    const hit = matches[index]
+    setSel(hit ?? null)
+    if (hit) reveal(hit.anchor, true)
+  }
+  // Edits refresh highlights, but must not override the selection cleared by a cut.
+  const selectFirst = useEffectEvent(() => selectMatch(0))
   useEffect(() => {
-    setMatch(0)
-  }, [q, show])
-  useEffect(() => {
-    if (!search) return
-    if (q && matches.length) {
-      const m = matches[match % matches.length]
-      setSel(m)
-      reveal(m.anchor, true)
-    } else setSel(null)
-  }, [q, match, search, matches])
+    if (search) selectFirst()
+  }, [q, show, search])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.isComposing || document.querySelector('dialog[open]')) return
@@ -407,7 +416,7 @@ export function Transcript({
     return () => window.removeEventListener('keydown', key)
   }, [])
   const cycle = (n: number) => {
-    if (matches.length) setMatch((match + n + matches.length) % matches.length)
+    if (matches.length) selectMatch((match + n + matches.length) % matches.length)
   }
   function startDrag(e: PointerEvent<HTMLDivElement>) {
     if (!e.isPrimary || e.button !== 0) return

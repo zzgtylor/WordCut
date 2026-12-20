@@ -67,25 +67,28 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
     tokens[i].speaker === tokens[i - 1].speaker &&
     tokens[i].start >= tokens[i - 1].end - 1e-6 &&
     tokens[i].start - tokens[i - 1].end <= max + TIME_EPSILON
+  const untouchedGap = (index: number, speaker: string) => {
+    const gap = tokens[index]
+    return (
+      !quoted[index] &&
+      !gap.deleted &&
+      !gap.protected &&
+      !gap.breakBefore &&
+      !gap.trim &&
+      !gap.waveCut &&
+      !gap.mediaOnly &&
+      gap.keep === undefined &&
+      !needsGapReview(gap) &&
+      gap.speaker === speaker
+    )
+  }
   // tokenize() inserts a pause for gaps over 400 ms. Look through at most
   // one short, unedited gap, measuring the whole interval between words.
   const adjacent = (index: number, step: -1 | 1) => {
     let j = index + step
     const gap = tokens[j]
     if (gap?.kind === 'pause') {
-      if (
-        quoted[j] ||
-        gap.deleted ||
-        gap.protected ||
-        gap.breakBefore ||
-        gap.trim ||
-        gap.waveCut ||
-        gap.mediaOnly ||
-        gap.keep !== undefined ||
-        needsGapReview(gap) ||
-        gap.speaker !== tokens[index].speaker
-      )
-        return -1
+      if (!untouchedGap(j, tokens[index].speaker)) return -1
       j += step
     }
     if (!clean(j) || tokens[j].speaker !== tokens[index].speaker) return -1
@@ -147,9 +150,16 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
     const t = tokens[i],
       prev = tokens[i - 1],
       word = t.text.trim()
+    // A pause belongs to the preceding sentence. Look behind one intact,
+    // quiet gap only for context, never between the two repeated words.
+    const sentenceStart =
+      prev?.kind === 'pause'
+        ? untouchedGap(i - 1, tokens[i - 2]?.speaker ?? t.speaker) &&
+          (i === 1 || (clean(i - 2) && (prev.speaker !== t.speaker || stop.test(tokens[i - 2].text))))
+        : !prev || prev.speaker !== t.speaker || stop.test(prev.text)
     if (
       pronoun.test(word) &&
-      (!prev || prev.speaker !== t.speaker || stop.test(prev.text)) &&
+      sentenceStart &&
       t.end - t.start <= 0.45 + TIME_EPSILON &&
       follows(i + 1, 0.35) &&
       tokens[i + 1].text.trim() === word &&
@@ -174,7 +184,7 @@ export function reviewRetakes(tokens: readonly Token[], quoted: Uint8Array) {
     // the first, separately timed pronoun can be offered for removal.
     if (
       /^[我你他她][,，]?$/.test(word) &&
-      (!prev || prev.speaker !== t.speaker || stop.test(prev.text)) &&
+      sentenceStart &&
       t.end - t.start <= 0.45 + TIME_EPSILON &&
       follows(i + 1, 0.35)
     ) {

@@ -508,3 +508,61 @@ test('refocusing after a draft was deleted does not recreate it or claim the old
   await button(other, 'Drafts').click()
   await expect(dialog(other).locator('.draft-entry')).toHaveCount(1)
 })
+
+test('search does not reselect a cut until explicit navigation', async ({ page }) => {
+  await open(page)
+  await button(page, 'Find text').click()
+  await page.getByPlaceholder('Search the transcript').fill('内部备注')
+  await button(page, 'Next match').click()
+  await page.keyboard.press('Delete')
+  await expect(word(page, 1)).toHaveClass(/deleted/)
+  await page.keyboard.press('Delete')
+  await expect(word(page, 1)).toHaveClass(/deleted/, { timeout: 2000 })
+  // Even a single result can be explicitly selected again to restore it.
+  await button(page, 'Next match').click()
+  await page.keyboard.press('Delete')
+  await expect(word(page, 1)).not.toHaveClass(/deleted/)
+})
+
+test('first generated chapters survive closing and expire on edits', async ({ page }) => {
+  await open(page)
+  const local = new URL(page.url()).origin
+  let calls = 0
+  await page.route('**/*', async (route) => {
+    const req = route.request()
+    if (new URL(req.url()).origin === local) return route.continue()
+    if (req.method() !== 'POST' || new URL(req.url()).hostname !== 'generativelanguage.googleapis.com')
+      return route.abort()
+    calls++
+    const text = JSON.stringify({ chapters: [{ start: 0, title: 'Opening remarks' }] })
+    await route.fulfill({
+      json: {
+        id: '1',
+        model: 'gemini-3.5-flash-lite',
+        status: 'completed',
+        steps: [{ type: 'model_output', content: [{ type: 'text', text }] }],
+      },
+    })
+  })
+  const showNotes = async () => {
+    await button(page, 'Export').click()
+    await dialog(page)
+      .getByRole('button', { name: /^Show notes/ })
+      .click()
+    await button(page, 'Show notes').click()
+  }
+  await showNotes()
+  await page.getByLabel('Google AI Studio API Key', { exact: true }).fill('test-placeholder-never-sent')
+  await button(page, 'Generate chapters').click()
+  const chapters = page.getByLabel('Timestamped chapters')
+  await expect(chapters).toHaveValue(/Opening remarks/)
+  await chapters.fill('00:00 Edited opening')
+  await button(page, 'Close').click()
+  await showNotes()
+  await expect(chapters).toHaveValue('00:00 Edited opening', { timeout: 2000 })
+  await button(page, 'Close').click()
+  await cut(page)
+  await showNotes()
+  await expect(button(page, 'Generate chapters')).toBeVisible()
+  expect(calls).toBe(1)
+})

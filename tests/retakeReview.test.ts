@@ -887,3 +887,53 @@ test('spoken quantities protect the entire proposed take, regardless of token bo
     assert.deepEqual(spans([phrase, phrase]), [[0, 0, false]], phrase)
   }
 })
+
+test('a sentence stop before a quiet pause permits review of a repeated subject only', () => {
+  for (const [parts, target] of [
+    [['好了。', '我', '我', '去'], 3],
+    [['好了。', '我', '我觉得可以'], 2],
+    [['Done.', 'I', 'I', 'think'], 3],
+  ] as const) {
+    const spoken = words([...parts]).map((w, i) =>
+      i ? { ...w, start: w.start + 0.9, end: w.end + 0.9 } : w,
+    )
+    const tokens = tokenize(spoken, spoken.at(-1)!.end)
+    assert.equal(tokens[1].kind, 'pause')
+    const repeats = (input: typeof tokens) => roughItems(input).filter((r) => r.kind === 'repeat')
+    const rows = repeats(tokens)
+    assert.deepEqual(
+      rows.map((r) => [r.start, r.end, r.reviewFirst]),
+      [[target, target, true]],
+    )
+    assert.equal(selectRows(new Set(), rows, true).size, 0)
+    for (const patch of [
+      { audible: true },
+      { reviewBefore: true },
+      { deleted: true },
+      { protected: true },
+      { breakBefore: true },
+      { waveCut: true },
+      { keep: 0.2 },
+      { speaker: 'other' },
+    ]) {
+      assert.deepEqual(repeats(tokens.map((t, i) => (i === 1 ? { ...t, ...patch } : t))), [])
+    }
+    assert.deepEqual(repeats(tokens.map((t, i) => (i === 0 ? { ...t, text: '她说' } : t))), [])
+  }
+})
+
+test('a real speaker change before a repeated subject is a sentence boundary', () => {
+  const tokens = tokenize(
+    words(['好了。', '我', '我', '去']).map((w, i) =>
+      i ? { ...w, speaker: 'B', start: w.start + 0.8, end: w.end + 0.8 } : w,
+    ),
+    2.4,
+  )
+  const result = localRetakes(tokens)
+  assert.deepEqual(
+    result.map((r) => [r.start, r.end, r.reviewFirst]),
+    [[3, 3, true]],
+  )
+  tokens[3].speaker = 'C'
+  assert.deepEqual(localRetakes(tokens), [])
+})
