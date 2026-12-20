@@ -65,18 +65,12 @@ test('play through the actual cut contexts, stage decisions, cancel and undo the
   await button(page, 'Undo').click()
   await expect(page.locator('.token.deleted')).toHaveText(['um', 'oops'])
 })
-test('review across recordings keeps the right speech after restore, undo, reload and WAV export', async ({
-  page,
-}) => {
-  // Six distinct tones let the test check the actual source order in the
-  // exported PCM, independently of the transcript and its time labels.
-  const tracks = [
-    { name: 'first', hz: [300, 500, 700] },
-    { name: 'second', hz: [900, 1100, 1300] },
-  ]
-  const media = tracks.map(({ name, hz }) => {
-    const buffer = silence(3)
-    for (let i = 0; i < 24000; i++) {
+// Distinct tones let us check source order independently of labels and clocks.
+async function openTones(page: Page, tracks: { name: string; hz: number[]; quiet?: [number, number][] }[]) {
+  const media = tracks.map(({ name, hz, quiet }) => {
+    const buffer = silence(hz.length)
+    for (let i = 0; i < hz.length * 8000; i++) {
+      if (quiet?.some(([a, b]) => i >= a * 8000 && i < b * 8000)) continue
       const frequency = hz[Math.floor(i / 8000)]
       buffer.writeInt16LE(Math.round(5000 * Math.sin((2 * Math.PI * i * frequency) / 8000)), 44 + i * 2)
     }
@@ -95,6 +89,15 @@ test('review across recordings keeps the right speech after restore, undo, reloa
   await button(page, 'Open project').click()
   const words = page.locator('.words .token')
   await expect(words).toHaveText(tracks.flatMap((t) => t.hz.map((n) => 'Tone' + n)))
+  return words
+}
+test('review across recordings keeps the right speech after restore, undo, reload and WAV export', async ({
+  page,
+}) => {
+  const words = await openTones(page, [
+    { name: 'first', hz: [300, 500, 700] },
+    { name: 'second', hz: [900, 1100, 1300] },
+  ])
   for (const i of [1, 4]) {
     await words.nth(i).click()
     await page.keyboard.press('Delete')
@@ -115,6 +118,10 @@ test('review across recordings keeps the right speech after restore, undo, reloa
   await expect(removed).toHaveText(['Tone500', 'Tone1100'])
   await button(page, 'Redo').click()
   await expect(removed).toHaveText(['Tone500'])
+  await checkTones(page, [300, 700, 900, 1100, 1300], 5)
+})
+
+async function checkTones(page: Page, tones: number[], seconds: number) {
   await button(page, 'Export').click()
   const pending = page.waitForEvent('download')
   await button(page, 'Export WAV').click()
@@ -122,8 +129,8 @@ test('review across recordings keeps the right speech after restore, undo, reloa
   const rate = wav.readUInt32LE(24),
     stride = wav.readUInt16LE(32)
   expect(wav.readUInt16LE(34)).toBe(16)
-  expect(wav.readUInt32LE(40) / (rate * stride)).toBeCloseTo(5, 4)
-  for (const [second, hz] of [300, 700, 900, 1100, 1300].entries()) {
+  expect(wav.readUInt32LE(40) / (rate * stride)).toBeCloseTo(seconds, 4)
+  for (const [second, hz] of tones.entries()) {
     let crossings = 0
     for (let i = Math.floor(rate * (second + 0.25)); i < Math.floor(rate * (second + 0.75)); i++) {
       const off = 44 + i * stride
@@ -131,6 +138,50 @@ test('review across recordings keeps the right speech after restore, undo, reloa
     }
     expect(Math.abs(2 * crossings - hz), 'tone at second ' + second).toBeLessThanOrEqual(2)
   }
+}
+
+test('scan skips a cut straddling the recording join and finds the quiet edges inside the second source', async ({
+  page,
+}) => {
+  // Both deletions have quiet handles in the joined waveform. Only the
+  // second is from one continuous recording and safe to adjust.
+  const words = await openTones(page, [
+    { name: 'first', hz: [300, 500, 700], quiet: [[2.06, 2.16]] },
+    {
+      name: 'second',
+      hz: [900, 1100, 1300, 1500],
+      quiet: [
+        [0.84, 0.95],
+        [2.035, 2.14],
+        [2.84, 2.95],
+      ],
+    },
+  ])
+  for (const i of [2, 3, 5]) {
+    await words.nth(i).click()
+    await page.keyboard.press('Delete')
+  }
+  await expect(page.locator('.token.deleted')).toHaveText(['Tone700', 'Tone900', 'Tone1300'])
+  await button(page, 'Review cuts').click()
+  const spot = page.locator('.review-index')
+  const proposal = page.locator('.review-proposal')
+  await expect(spot).toHaveText('1 / 2')
+  await button(page, 'Suggest quieter edges').click()
+  await expect(spot).toHaveText('2 / 2')
+  await expect(proposal).toContainText(/\+\d+ ms \/ -\d+ ms/)
+  const edges = (await proposal.innerText()).match(/\+(\d+) ms \/ -(\d+) ms/)!
+  const extra = (Number(edges[1]) + Number(edges[2])) / 1000
+  expect(extra).toBeGreaterThan(0.12)
+  expect(extra).toBeLessThan(0.21)
+  await button(page, 'Previous cut').click()
+  await expect(spot).toHaveText('1 / 2')
+  await expect(proposal).toHaveCount(0)
+  await expect(page.locator('.review-card')).toContainText('2.000 s')
+  await button(page, 'Accept cut').click()
+  await expect(spot).toHaveText('2 / 2')
+  await button(page, 'Accept cut').click()
+  await button(page, 'Apply review').click()
+  await checkTones(page, [300, 500, 1100, 1500], 4 + extra)
 })
 test('only accepted waveform proposals reach the exported WAV', async ({ page }) => {
   await twoSeams(page)
