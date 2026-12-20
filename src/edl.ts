@@ -257,6 +257,8 @@ export type SplicePatch = {
   at: number
   /** The edit the user acted on can be later than the first changed metadata. */
   focus?: number
+  /** Dragging or splitting text can move the focus relative to the old transcript. */
+  undoFocus?: number
   before: Token[]
   after: Token[]
   previous?: Span[]
@@ -272,7 +274,7 @@ export type Patch =
 export type History = { tokens: Token[]; undo: Patch[]; redo: Patch[]; sequence?: Span[] }
 export type Edit =
   | (RoughCut & { threshold?: number; confirmedGaps?: number[] })
-  | { type: 'compose'; document: Arrangement; focus?: number }
+  | { type: 'compose'; document: Arrangement; focus?: number; undoFocus?: number }
   | { type: 'reset'; tokens: Token[] }
   | { type: 'complete'; history: History }
   | { type: 'toggle'; indices: number[] }
@@ -355,7 +357,7 @@ function patchFor(
 }
 
 // Keep only the changed run, never PCM or files, in a history entry.
-function spliceFor(h: History, next: Arrangement, focus?: number): SplicePatch | null {
+function spliceFor(h: History, next: Arrangement, focus?: number, undoFocus?: number): SplicePatch | null {
   const a = h.tokens,
     b = next.tokens
   if (!b.length || !next.sequence.length) return null
@@ -374,6 +376,13 @@ function spliceFor(h: History, next: Arrangement, focus?: number): SplicePatch |
     focus >= 0 &&
     focus < Math.max(a.length, b.length)
       ? { focus }
+      : {}),
+    ...(undoFocus !== undefined &&
+    undoFocus !== focus &&
+    Number.isSafeInteger(undoFocus) &&
+    undoFocus >= 0 &&
+    undoFocus < a.length
+      ? { undoFocus }
       : {}),
     before: a.slice(at, a.length - tail),
     after: b.slice(at, b.length - tail),
@@ -405,7 +414,9 @@ export function edit(h: History, action: Edit): History {
     undo = [...undo, patch]
   } else {
     const next =
-      action.type === 'compose' ? spliceFor(h, action.document, action.focus) : patchFor(h.tokens, action)
+      action.type === 'compose'
+        ? spliceFor(h, action.document, action.focus, action.undoFocus)
+        : patchFor(h.tokens, action)
     if (!next) return h
     patch = next
     undo = [...undo.slice(-99), patch]

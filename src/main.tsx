@@ -444,7 +444,7 @@ function Editor({
     p.seek(tokens[idx].start)
     setJump({ idx })
   }, [tokens])
-  function compose(next: Arrangement, add: Track[] = [], at = 0, notice = '') {
+  function compose(next: Arrangement, add: Track[] = [], at = 0, notice = '', undoFocus = at) {
     if (locked)
       throw new Error(tr('请先完成转写和原片校验。', 'Finish transcription and verification first.'))
     // An unchanged operation on a single recording must not promote its
@@ -475,7 +475,7 @@ function Editor({
     setSuggestions([])
     setSel(null)
     jumpAfter.current = at
-    dispatch({ type: 'compose', document: next, focus: at })
+    dispatch({ type: 'compose', document: next, focus: at, undoFocus })
     close()
     notify(notice || tr('已更新剪辑，可撤销', 'Edit applied. Undo at any time.'))
   }
@@ -523,8 +523,11 @@ function Editor({
   function travel(type: 'undo' | 'redo') {
     const patch = history[type].at(-1)
     if (!patch) return
-    if (patch.type === 'splice')
-      jumpAfter.current = Number.isSafeInteger(patch.focus) && patch.focus! >= 0 ? patch.focus! : patch.at
+    if (patch.type === 'splice') {
+      const target = type === 'undo' ? (patch.undoFocus ?? patch.focus) : patch.focus
+      jumpAfter.current =
+        target !== undefined && Number.isSafeInteger(target) && target >= 0 ? target : patch.at
+    }
     p.pause()
     setHighlights(null)
     setSel(null)
@@ -873,6 +876,7 @@ function Editor({
                         [],
                         result.at,
                         tr('已移动选区和对应音视频。', 'Moved the selected text and media.'),
+                        first,
                       )
                   } catch (e) {
                     notify(e instanceof Error ? e.message : tr('无法移动片段。', 'Cannot move this clip.'))
@@ -1130,6 +1134,7 @@ function Editor({
                     'Matched text selected. Listen before cutting.',
                   )
                 : tr('已更新字词时间，可单独选择剪辑。', 'Timing updated. Select individual units to cut.'),
+              alignment.first,
             )
             if (hit) setSel(hit)
           }}

@@ -20,6 +20,31 @@ test('undo and redo of a late structural edit return to the edit after a reload'
   await expect(words).toHaveCount(2)
   await expect(wave).toHaveAttribute('aria-valuenow', '10', { timeout: 2000 })
 })
+test('undo of a matched split returns to the original cue and redo seeks the matched character', async ({
+  page,
+}) => {
+  await openMovie(page, speech('我要找面包店。', '其他内容。', '结束。'))
+  await button(page, 'Find text').click()
+  await page.getByPlaceholder('Search the transcript').fill('面包店')
+  await expect(page.locator('.token.selected')).toHaveText(['我要找面包店。'])
+  await button(page, 'Cut clip').click()
+  await page
+    .getByRole('dialog', { name: 'Check the selection' })
+    .getByRole('button', { name: 'Align words' })
+    .click()
+  await button(page, 'Apply timing').click()
+  await expect(page.locator('.token.selected')).toHaveText(['面', '包', '店。'])
+  const wave = page.locator('.wave')
+  await expect.poll(async () => Number(await wave.getAttribute('aria-valuenow'))).toBeGreaterThan(1)
+  const pos = await wave.getAttribute('aria-valuenow')
+  await expect(page.locator('.draft-btn.saved')).toBeVisible()
+  await page.reload()
+  await button(page, 'Undo').click()
+  await expect(page.locator('.words .token')).toHaveCount(3)
+  await expect(wave).toHaveAttribute('aria-valuenow', '0', { timeout: 2000 })
+  await button(page, 'Redo').click()
+  await expect(wave).toHaveAttribute('aria-valuenow', pos!, { timeout: 2000 })
+})
 test('the text caret navigates words and edits the selected passage inline without changing audio', async ({
   page,
 }, info) => {
@@ -147,7 +172,9 @@ test('drag selected words to reorder the media itself and undo, while a new drag
   await expect(words).toHaveText(['Three', 'One', 'Two'])
   await button(page, 'Undo').click()
   await expect(words).toHaveText(['One', 'Two', 'Three'])
+  await expect(page.locator('.wave')).toHaveAttribute('aria-valuenow', '0', { timeout: 2000 })
   await button(page, 'Redo').click()
+  await expect(page.locator('.wave')).toHaveAttribute('aria-valuenow', '10', { timeout: 2000 })
   await button(page, 'Export').click()
   await page.getByRole('dialog').getByRole('button', { name: /^JSON/ }).click()
   const pending = page.waitForEvent('download')
