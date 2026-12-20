@@ -113,7 +113,7 @@ export async function transcribeLocal(source: AudioSource, options: LocalAsrOpti
   function request(task: Worker, data: AsrRequest) {
     let timer: ReturnType<typeof setTimeout>
     let abort: (() => void) | undefined
-    return new Promise<Chunk[]>((resolve, reject) => {
+    return new Promise<Extract<AsrResponse, { type: 'result' }>>((resolve, reject) => {
       abort = () => reject(signal?.reason)
       const fail = () => reject(localError(data.type === 'load'))
       const resetTimeout = () => {
@@ -124,10 +124,8 @@ export async function transcribeLocal(source: AudioSource, options: LocalAsrOpti
       signal?.addEventListener('abort', abort, { once: true })
       task.onmessage = ({ data: msg }: MessageEvent<AsrResponse>) => {
         if (msg.type === 'error') fail()
-        else if (msg.type === 'result') {
-          if (msg.detectedLanguage) detectedLanguage = msg.detectedLanguage
-          resolve(msg.chunks)
-        } else {
+        else if (msg.type === 'result') resolve(msg)
+        else {
           gpu = msg.device === 'webgpu'
           resetTimeout()
           onProgress?.(modelStatus(model, msg))
@@ -232,16 +230,15 @@ export async function transcribeLocal(source: AudioSource, options: LocalAsrOpti
             if (!signal?.aborted) progress(window.from, Math.floor((performance.now() - started) / 1000))
           }
           tick()
-          const previousLanguage = detectedLanguage
           const clock = setInterval(tick, 1000)
-          let chunks: Chunk[]
+          let result: Extract<AsrResponse, { type: 'result' }>
           try {
-            chunks = await request(worker!, { type: 'run', pcm, rate: source.sampleRate, pause })
+            result = await request(worker!, { type: 'run', pcm, rate: source.sampleRate, pause })
           } finally {
             clearInterval(clock)
           }
+          const { chunks } = result
           if (unreliable(chunks)) {
-            detectedLanguage = previousLanguage
             throw new Error(
               tr(
                 '检测到异常转写，已停止。请指定录音语言或换用 Base 模型。',
@@ -252,6 +249,8 @@ export async function transcribeLocal(source: AudioSource, options: LocalAsrOpti
           const part = alignedWords(chunks, window, speaker)
           alignPauses(part, zones, window)
           mergeWindow(words, part, window.from)
+          // Only accepted windows may influence a fresh worker or a checkpoint.
+          if (result.detectedLanguage) detectedLanguage = result.detectedLanguage
           if (
             checkpoint &&
             canSave &&

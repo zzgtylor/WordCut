@@ -539,6 +539,34 @@ test('a corrupt GPU decoding retries on CPU without accepting its language or du
   )
   assert.equal(state.closed, 2)
 })
+test('failed alignment cannot choose a language for a fresh CPU worker or discard a prior good window', async (t) => {
+  let fail = 1,
+    runs = 0
+  const loads: (string | undefined)[] = []
+  simulate(t, (msg, reply) => {
+    if (msg.type === 'load') {
+      loads.push(msg.detectedLanguage)
+      reply({ type: 'loading', device: msg.tryGpu ? 'webgpu' : 'wasm', bytes: 1 })
+      reply({ type: 'result', chunks: [] })
+    } else {
+      const broken = ++runs === fail
+      reply({
+        type: 'result',
+        detectedLanguage: broken ? 'ru' : 'en',
+        chunks: [{ text: 'Hi ' + runs, timestamp: broken ? [3, 3] : [3, 4] }],
+      })
+    }
+  })
+  for (fail of [1, 2]) {
+    runs = 0
+    const result = await transcribeLocal(source(fail === 1 ? 10 : 40), { language: 'auto' })
+    assert.deepEqual(
+      result.map((w) => w.text),
+      fail === 1 ? ['Hi 2'] : ['Hi 1', 'Hi 3'],
+    )
+  }
+  assert.deepEqual(loads, [undefined, undefined, undefined, 'en'])
+})
 test('a persistent corrupt decode cannot silently become a usable transcript', async (t) => {
   simulate(t, (msg, reply) => {
     if (msg.type === 'load') reply({ type: 'result', chunks: [] })
