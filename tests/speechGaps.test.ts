@@ -75,6 +75,14 @@ test('repair a stretched first or final syllable without eating into the adjacen
     assert.deepEqual(edit(next, { type: 'undo' }).tokens, state.tokens)
   }
 })
+test('long gaps require individual review even when their measured quiet interior is shorter', () => {
+  const words = spoken(1, 6.05)
+  words[0].start = 0
+  words[1].end = 7
+  alignPauses(words, [{ start: 1.21, end: 5.83 }], { start: 0, end: 7, from: 0, to: 7 })
+  const gap = roughItems(tokenize(words, 7)).find((r) => r.kind === 'gap')
+  assert.equal(gap?.reviewFirst, true)
+})
 test('never guess which words to relocate across a seam, overlap or speech on both sides of a long label', () => {
   for (const [list, scope] of [
     [spoken(3.5, 3.4), range],

@@ -120,5 +120,17 @@ export async function suggestEdges(doc: Arrangement, source: AudioSource, cut: C
   if (!r) return unchanged
   const start = handle(l),
     end = handle(r.reverse())
-  return start + end > cut.span ? unchanged : { left: start, right: -end || 0 }
+  // The nominal cut can include unlabelled time after a short word.
+  // No proposed edge may give back more than a quarter of the actual
+  // first/last token or one third of a single label in total.
+  const firstLength = tokens[first].end - tokens[first].start
+  const lastLength = tokens[last].end - tokens[last].start
+  if (
+    start + end > cut.span ||
+    start > firstLength * 250 ||
+    end > lastLength * 250 ||
+    (first === last && start + end > (firstLength * 1000) / 3)
+  )
+    return unchanged
+  return { left: start, right: -end || 0 }
 }

@@ -53,6 +53,7 @@ export function alignPauses(words: Word[], zones: Range[], window: AsrWindow) {
         r.reviewBefore ||
         l.speaker !== r.speaker ||
         l.end > r.start ||
+        r.start - l.end > 5 + 1e-7 ||
         l.start > start - 0.025 ||
         r.end < end + 0.025 ||
         l.end > end ||

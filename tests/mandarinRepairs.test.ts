@@ -84,6 +84,19 @@ test('quoted instructions, negation, protected speech and uncertain substitutes 
     assert.deepEqual(proposals(list), [])
   }
 })
+test('both facts and the cue stay reserved until a combined label is split', () => {
+  for (const [text, at] of [
+    ['价格是|三百|说错了，|是三十。|我们走吧。', 3],
+    ['我们|下周三|上线，|不对，|是下周五|上线。|还有消息。', 4],
+    ['费用是三百，|说错了，|是|三十。', 0],
+  ] as const) {
+    const list = timed(text.split('|'))
+    assert.ok(alignmentHints(list).includes(at))
+    assert.deepEqual(proposals(list), [])
+    for (let i = at === 0 ? 0 : 1; i <= (at || 3); i++)
+      assert.deepEqual(filterModelRetakes(list, [{ start: i, end: i, reason: 'model' }]), [], text)
+  }
+})
 test('multiple repairs in one uninterrupted passage stay in order', () => {
   const list = timed([
     '费用是',

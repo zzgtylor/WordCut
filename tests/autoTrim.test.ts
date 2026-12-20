@@ -87,6 +87,19 @@ test('no change without evidence, around protected speech or across a source bou
     assert.deepEqual(await suggestEdges(doc, source, cut), { left: 0, right: 0 }, mode)
   }
 })
+test('do not restore a deleted filler hidden inside a cut with an unlabelled gap', async () => {
+  const { doc, source } = material()
+  doc.tokens[1].end = 1.1
+  doc.tokens[2].start = 1.5
+  source.read = async (a, b) =>
+    [0, 1].map(() =>
+      Float32Array.from({ length: b - a }, (_, j) => {
+        const t = (a + j) / 16000
+        return t < 1.1 || t >= 1.5 ? 0.15 * Math.sin((a + j) * 0.35) : 0
+      }),
+    )
+  assert.deepEqual(await suggestEdges(doc, source, cutDetails(doc.tokens, 3)[0]), { left: 0, right: 0 })
+})
 test('cancel pending reads and never consume audio outside the window', async () => {
   const { source, cut, doc } = material()
   const ctrl = new AbortController()

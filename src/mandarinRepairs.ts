@@ -26,11 +26,14 @@ function editable(t: Token) {
 }
 
 // A shared timestamp is a request to refine the alignment, not a deletion.
-export function alignmentHints(tokens: readonly Token[], quoted?: Uint8Array) {
+export function alignmentHints(tokens: readonly Token[], quoted = new Uint8Array(tokens.length)) {
+  return inspectMandarin(tokens, quoted).hints
+}
+function sharedLabels(tokens: readonly Token[], quoted: Uint8Array) {
   const hints: number[] = []
   for (const [i, t] of tokens.entries()) {
     if (quoted?.[i] || !editable(t) || !/\p{Script=Han}/u.test(t.text)) continue
-    const s = t.text.replace(/[\s,，]/gu, '')
+    const s = t.text.replace(/[\s,，。．.…⋯、]/gu, '')
     if (/[“”「」！？?!]/u.test(s)) continue
     if (
       /(?:[说說][错錯]了|不[对對])(?:[应應][该該])?是.+/u.test(s) ||
@@ -49,17 +52,19 @@ export function alignmentHints(tokens: readonly Token[], quoted?: Uint8Array) {
 
 // Keep an index for every UTF-16 position in one uninterrupted turn. Match
 // whole timestamp boundaries only, never just the words "I meant".
-export function mandarinRepairs(tokens: readonly Token[], quoted: Uint8Array) {
+export function inspectMandarin(tokens: readonly Token[], quoted: Uint8Array) {
+  const hints = sharedLabels(tokens, quoted)
+  const blockedLabels = new Uint8Array(tokens.length)
+  for (const i of hints) blockedLabels[i] = 1
   const out: Repair[] = []
-  if (!tokens.some((t) => /[错錯对對掐剪删刪要]/u.test(t.text))) return out
+  if (!tokens.some((t) => /[错錯对對掐剪删刪要]/u.test(t.text)))
+    return { review: out, hints, blockedLabels }
   let text = ''
   const owner: number[] = []
   function propose(a: number, b: number, c: number, reason: string) {
     if (
       a <= 0 ||
       b >= text.length ||
-      owner[a - 1] === owner[a] ||
-      owner[b - 1] === owner[b] ||
       blocked.test(text.slice(Math.max(0, a - 10), a)) ||
       /(?:[他她你您][说說讲講]|不能把|不要把|[别別]把|例如|比如).{0,5}$/u.test(
         text.slice(Math.max(0, a - 10), a),
@@ -75,6 +80,12 @@ export function mandarinRepairs(tokens: readonly Token[], quoted: Uint8Array) {
       /^[吗嗎呢吧]/u.test(tokens[last + 1]?.text ?? '')
     )
       return
+    if (owner[a - 1] === start || owner[b] === end) {
+      if (owner[a - 1] === start) hints.push(start)
+      if (owner[b] === end) hints.push(end)
+      blockedLabels.fill(1, start, last + 1)
+      return
+    }
     out.push({ start, end, reviewFirst: true, preserve: [owner[b], last], reason })
   }
   function flush() {
@@ -151,11 +162,12 @@ export function mandarinRepairs(tokens: readonly Token[], quoted: Uint8Array) {
   }
   flush()
   let through = -1
-  return out
+  const review = out
     .sort((a, b) => a.start - b.start)
     .filter((r) => {
       if (r.start <= through) return false
       through = r.preserve[1]
       return true
     })
+  return { review, hints: [...new Set(hints)].sort((a, b) => a - b), blockedLabels }
 }
