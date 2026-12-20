@@ -566,3 +566,45 @@ test('first generated chapters survive closing and expire on edits', async ({ pa
   await expect(button(page, 'Generate chapters')).toBeVisible()
   expect(calls).toBe(1)
 })
+
+for (const [action, expected] of [
+  ['1.5×', 0.07],
+  ['Original', 0.07],
+  ['Forward 5 seconds', 5.07],
+] as const) {
+  test('live playback clock on ' + action, async ({ page }) => {
+    await open(page)
+    // Schedule real Web Audio nodes in the future. Change the clock inside
+    // the click so no animation frame can publish the new time first.
+    await page.evaluate(() => {
+      Object.defineProperty(AudioContext.prototype, 'currentTime', { configurable: true, get: () => 500 })
+      const start = AudioBufferSourceNode.prototype.start
+      AudioBufferSourceNode.prototype.start = function (...args) {
+        start.apply(this, args)
+        document.body.dataset.scheduled = 'yes'
+      }
+    })
+    await button(page, 'Play').click()
+    await expect(page.locator('body')).toHaveAttribute('data-scheduled', 'yes')
+    const timeline = page.getByRole('slider', { name: 'Source timeline' })
+    const position = async () => Number(await timeline.getAttribute('aria-valuenow'))
+    await page.evaluate(() => {
+      Object.defineProperty(AudioContext.prototype, 'currentTime', {
+        configurable: true,
+        get: () => 500.05,
+      })
+    })
+    await expect.poll(position).toBeCloseTo(0.04, 4)
+    if (action === '1.5×') await button(page, 'Playback speed').click()
+    await button(page, action).evaluate((element: HTMLButtonElement) => {
+      Object.defineProperty(AudioContext.prototype, 'currentTime', {
+        configurable: true,
+        get: () => 500.08,
+      })
+      element.click()
+    })
+    await expect.poll(position, { timeout: 2000 }).toBeCloseTo(expected, 4)
+    await button(page, 'Pause').click()
+    await expect.poll(position).toBeCloseTo(expected, 4)
+  })
+}

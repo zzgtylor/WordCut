@@ -2,6 +2,29 @@
 
 See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versioned downloads. Changes on `main` can precede a release.
 
+## v0.5.2 · 2026-12-20
+
+### Transcription and editing
+
+- Keep words with incomplete end times beside a reliable neighbor in the same recognition window. If speech cannot be timed safely, local transcription asks you to retry instead of saving the window as silence. Earlier completed windows remain available.
+- Review repeated starts after a pause, including split Mandarin pronouns. These suggestions require individual review.
+- Import an SRT, WebVTT or timed word list without new media to start a project on the edited multi-source timeline. The project keeps the original media and clip order.
+- Pressing Delete again after cutting a search result no longer restores it. Use Next match to select it again. Chapters generated with a first-time key survive closing the dialog and still expire on transcript changes.
+- Speed changes, Original/Edited switching and five-second skips now use the live audio clock. They no longer replay sound from the previous screen update.
+- Command-line rendering skips empty batches and gives a clear message when the entire audio selection rounds to zero samples.
+
+Job v1 and EDL v1–v5 are unchanged. Keep the original media and export a JSON backup before upgrading. To roll back, open the backup with [v0.5.1](https://github.com/zzgtylor/WordCut/releases/tag/v0.5.1) on a separate origin. Keep the original site's storage intact.
+
+### 中文
+
+- 本地转写会把缺少结束时间的文字合并到可靠的相邻词。整段语音无法定位时会提示重试，保留已完成的转写进度。
+- 停顿后重复说出的中文代词可逐条试听。多素材工程只导入字幕或逐词 JSON 时，新工程沿用剪辑后的时间轴和原片顺序。
+- 搜索后连续按删除键不会意外恢复刚剪掉的内容。首次生成的播客章节在关窗重开后仍保留，文稿变化后需重新生成。
+- 切换倍速、原音与剪辑版或前后跳转 5 秒时，按实际播放位置继续，避免重复播放刚听过的声音。
+- 命令行导出会跳过空批次，音频短到无法生成一个采样点时会给出提示。
+
+工程格式兼容旧版。升级前请保留原片并导出 JSON。需要回退时，请在独立站点用 v0.5.1 打开备份，保留当前站点的草稿数据。
+
 ## v0.5.1 · 2026-12-16
 
 ### Review, recover and export

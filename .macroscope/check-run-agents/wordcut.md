@@ -6,8 +6,8 @@ input: incremental
 tools: [browse_code]
 conclusion: neutral
 maxRuns: 2
-maxBudgetPerRun: 0.50
-maxBudgetPerPR: 1
+maxBudgetPerRun: 1.50
+maxBudgetPerPR: 3
 include:
   - "src/**/*.ts"
   - "src/**/*.tsx"
