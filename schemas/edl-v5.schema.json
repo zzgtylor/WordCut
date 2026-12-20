@@ -207,5 +207,5 @@
     "tokens"
   ],
   "additionalProperties": false,
-  "$id": "https://raw.githubusercontent.com/zzgtylor/WordCut/v0.5.1/schemas/edl-v5.schema.json"
+  "$id": "https://raw.githubusercontent.com/zzgtylor/WordCut/v0.5.2/schemas/edl-v5.schema.json"
 }

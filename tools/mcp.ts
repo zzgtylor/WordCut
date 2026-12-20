@@ -15,6 +15,22 @@ const annotations = {
   openWorldHint: false,
 }
 const inputSchema = z.strictObject({ job: jobSchema })
+const timelines: readonly string[] = ['xml', 'fcpxml']
+const exportSchema = z
+  .strictObject({
+    job: jobSchema,
+    format: z.enum(formats),
+    fps: z.number().positive().max(240).optional().describe('Frame rate for xml and fcpxml only'),
+  })
+  .refine(({ format, fps }) => fps === undefined || timelines.includes(format), {
+    path: ['fps'],
+    message: 'Use fps only with xml or fcpxml export',
+  })
+  // A Zod refinement alone does not expose this condition to MCP clients.
+  .meta({
+    if: { required: ['fps'] },
+    then: { properties: { format: { enum: timelines } } },
+  })
 function respond(run: () => string) {
   try {
     return { content: [{ type: 'text' as const, text: run() }] }
@@ -56,11 +72,7 @@ serveStdio(() => {
       description:
         'Return text, subtitles, timeline XML or a project backup. Plan and EDL contain deleted words. EDL requires original SHA-256 values.',
       annotations,
-      inputSchema: z.strictObject({
-        job: jobSchema,
-        format: z.enum(formats),
-        fps: z.number().positive().optional(),
-      }),
+      inputSchema: exportSchema,
     },
     ({ job, format, fps }) => respond(() => exportEdit(job, format, { fps })),
   )

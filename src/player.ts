@@ -33,8 +33,11 @@ export function usePlayer(buffer: AudioSource, plan: Plan, notify: (s: string) =
     session.current?.stop()
     session.current = null
   }
+  // React's display time is throttled. Transport commands need the live
+  // playhead before play() stops the old session and discards its queue.
+  const position = () => session.current?.time() ?? source
   function pause() {
-    if (session.current) setSource(session.current.time())
+    if (session.current) setSource(position())
     halt()
     setPlaying(false)
   }
@@ -196,13 +199,13 @@ export function usePlayer(buffer: AudioSource, plan: Plan, notify: (s: string) =
     setVolume,
     rate,
     toggle: () => (playing ? pause() : play()),
-    jump: (d: number) => seek(sourceAt(plan, Math.max(0, editedAt(plan, source) + d))),
+    jump: (d: number) => seek(sourceAt(plan, Math.max(0, editedAt(plan, position()) + d))),
     changeRate: (v: number) => {
       setRate(v)
-      if (playing) play(source, v)
+      if (playing) play(position(), v)
     },
     changePlan: (next: Plan) => {
-      if (playing) play(source, rate, next)
+      if (playing) play(position(), rate, next)
     },
   }
 }

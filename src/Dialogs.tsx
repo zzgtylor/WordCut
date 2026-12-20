@@ -485,8 +485,9 @@ export function ImportDialog({
           0,
           signal,
           progress,
-          mode === 'device' ? { language: spoken, model, pendingCheckpoints } : undefined,
+          mode === 'device' ? { language: spoken, model, device, pendingCheckpoints } : undefined,
         )
+        warnings.push(...result.warnings)
         track = result.sources[0]
         extras = result.sources.slice(1)
         const combined = join(result.clips)

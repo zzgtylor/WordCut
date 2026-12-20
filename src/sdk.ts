@@ -199,6 +199,8 @@ export function plan(input: Job): CutPlan {
 export function exportEdit(input: Job, format: Format, options: ExportOptions = {}): string {
   const job = jobSchema.parse(input)
   const parsed = optionsSchema.parse(options)
+  if (parsed.fps !== undefined && (parsed.fps > 240 || (format !== 'xml' && format !== 'fcpxml')))
+    throw new Error('Use fps up to 240 only with timeline XML')
   return withLanguage(job.locale ?? 'en', () => {
     const data = prepare(job)
     const { track, tokens, timeline } = data

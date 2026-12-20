@@ -19,7 +19,7 @@ export function AppendDialog({
   doc: Arrangement
   count: number
   files?: File[]
-  apply: (d: Arrangement, sources: Track[]) => void
+  apply: (d: Arrangement, sources: Track[], notice: string) => void
   close: () => void
 }) {
   const [items, select] = useState<MediaPair[]>([])
@@ -56,7 +56,7 @@ export function AppendDialog({
     try {
       setError('')
       report(tr('正在读取素材…', 'Reading media…'))
-      const { sources, clips } = await readGroups(
+      const { sources, clips, warnings } = await readGroups(
         items,
         count,
         ac.signal,
@@ -67,7 +67,7 @@ export function AppendDialog({
       )
       loaded = sources
       ac.signal.throwIfAborted()
-      apply(join([doc, ...clips]), sources)
+      apply(join([doc, ...clips]), sources, warnings.join(' '))
       void clearCheckpoints(pendingCheckpoints)
       loaded = []
     } catch (e) {

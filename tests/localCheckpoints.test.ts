@@ -296,3 +296,13 @@ test('a failed alignment keeps the last complete checkpoint including untimed fr
   assert.equal(saved.from, 20)
   assert.deepEqual(saved.words, [{ text: 'Hello world', start: 0.5, end: 1.2, speaker: 'A' }])
 })
+
+test('a checkpoint replays the punctuation heard in the next overlap exactly once', async () => {
+  const open = () => openCheckpoint(mediaHash, 'auto', 'tiny', 0, 60, 'A')
+  const job = await open()
+  const end = { ...word, text: 'end', start: 19, end: 19.5 }
+  const next = { ...word, text: 'Next', start: 20.2, end: 20.6 }
+  await job.save(slices[0], [end])
+  await job.save(slices[1], [{ ...end, text: 'end.' }, next])
+  for (let i = 0; i < 2; i++) assert.deepEqual((await open()).words, [{ ...end, text: 'end.' }, next])
+})

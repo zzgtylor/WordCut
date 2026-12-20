@@ -38,3 +38,30 @@ test(
     assert.equal((await call('wordcut_export', { job, format: 'txt' })).content[0].text, plan(job).text)
   },
 )
+
+test('MCP rejects an ignored subtitle fps like the CLI and supports XML fps', async (t) => {
+  const client = new Client({ name: 'wordcut-test', version: '1.0.0' })
+  t.after(() => client.close())
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [resolve('build/wordcut/mcp.js')],
+      stderr: 'pipe',
+    }),
+  )
+  const { tools } = await client.listTools()
+  const schema = tools.find((tool) => tool.name === 'wordcut_export').inputSchema
+  assert.deepEqual(schema.if, { required: ['fps'] })
+  assert.deepEqual(schema.then.properties.format.enum, ['xml', 'fcpxml'])
+  const run = (format, fps) => client.callTool({ name: 'wordcut_export', arguments: { job, format, fps } })
+  for (const format of ['txt', 'srt', 'vtt', 'edl', 'plan']) {
+    const bad = await run(format, 25)
+    assert.ok(bad.isError)
+    assert.match(bad.content[0].text, /fps only with xml or fcpxml/i)
+  }
+  for (const format of ['xml', 'fcpxml']) {
+    assert.match((await run(format, 240)).content[0].text, /<(xmeml|fcpxml)/)
+    assert.ok((await run(format, 241)).isError)
+  }
+  assert.equal((await run('srt')).content[0].text, exportEdit(job, 'srt'))
+})

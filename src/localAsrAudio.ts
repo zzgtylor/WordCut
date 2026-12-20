@@ -133,6 +133,23 @@ export function mergeWindow(out: Word[], words: Word[], at: number) {
       start = j + 1
     }
   }
+  // The first pass owns the timing, but its last word may lack the
+  // punctuation heard with more context. Only enrich the winning pair.
+  if (best < Infinity) {
+    const kept = out[stop - 1]
+    const other = words[start - 1]
+    // Seam scoring favors continuity, not exact word identity. Require a
+    // majority of both intervals so a nearby repeat cannot borrow the mark.
+    const overlap = Math.min(kept.end, other.end) - Math.max(kept.start, other.start)
+    const suffix = other.text.match(/[.,!?;:…。！？，、；：]+[”’」』】)]*$/u)?.[0]
+    if (
+      suffix &&
+      kept.speaker === other.speaker &&
+      overlap > Math.max(kept.end - kept.start, other.end - other.start) / 2 + TIME_EPSILON &&
+      kept.text.toLowerCase() === other.text.slice(0, -suffix.length).toLowerCase()
+    )
+      out[stop - 1] = { ...kept, text: kept.text + suffix }
+  }
   // Keep uncontested speech when the new pass skipped the start of its
   // window or returned no words. Do not duplicate a delayed first word.
   const next = words[start]
