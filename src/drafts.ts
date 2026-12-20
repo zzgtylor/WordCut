@@ -202,6 +202,91 @@ async function transact<T>(
   }
 }
 
+// Some WebKit stores accept structured data but reject Blob values. A failing
+// Blob request interleaved with other writes can stall the entire transaction.
+// Test it alone, without persisting the probe or inspecting the browser mode.
+const blobSupport = new WeakMap<IDBFactory, Promise<boolean>>()
+function supportsBlobs() {
+  const factory = indexedDB
+  const known = blobSupport.get(factory)
+  if (known) return known
+  const pending = probeBlob().catch((error) => {
+    blobSupport.delete(factory)
+    if (quota(error)) return true // let the actual save handle a full store
+    throw error
+  })
+  blobSupport.set(factory, pending)
+  return pending
+}
+async function probeBlob() {
+  let attempted = false
+  try {
+    await transact<void>('readwrite', ['media'], ({ read, store }, done) => {
+      const media = store('media')
+      const key = ['blob-support']
+      attempted = true
+      read(media.put(new Blob(['.']), key), () => {
+        attempted = false
+        media.delete(key)
+        done()
+      })
+    })
+    return true
+  } catch (error) {
+    if (
+      !attempted ||
+      !(error instanceof DOMException) ||
+      (error.name !== 'DataCloneError' &&
+        error.name !== 'UnknownError' &&
+        error.name !== 'NotSupportedError')
+    )
+      throw error
+    return false
+  }
+}
+
+// Read small, new sources before opening the write transaction. Bound the
+// entire draft, including cached assets, and never buffer a long recording.
+async function byteCache(id: string, revision: number, assets: Track[]) {
+  if ((revision && assets.length === 1) || (await supportsBlobs())) return
+  const prior = revision
+    ? await transact<DraftSummary | undefined>('readonly', ['drafts'], ({ read, store }, done) =>
+        read(store('drafts').get(id), done),
+      )
+    : undefined
+  if (revision && prior?.revision !== revision) throw conflict()
+  const buffers = new Map<number, ArrayBuffer>()
+  let remaining = 16 * 1024 * 1024
+  for (const [i, asset] of assets.entries()) {
+    const unchanged = prior && (i === 0 || prior.sources?.[i]?.hash === asset.hash)
+    if (unchanged && !prior.external?.includes(i)) remaining -= asset.file.size
+  }
+  // No project write has begun yet. A stalled source can safely fall back
+  // to the same explicit relink flow as a source too large for this store.
+  let timer!: ReturnType<typeof setTimeout>
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), 15000)
+  })
+  try {
+    for (const [i, asset] of assets.entries()) {
+      if (prior && (i === 0 || prior.sources?.[i]?.hash === asset.hash)) continue
+      if (asset.file.size > remaining) continue
+      const bytes = await Promise.race([asset.file.arrayBuffer().catch(() => undefined), deadline])
+      if (bytes === null) break
+      if (!bytes || bytes.byteLength !== asset.file.size) continue
+      remaining -= bytes.byteLength
+      buffers.set(i, bytes)
+    }
+    return buffers
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function storedBlob(value: Blob | ArrayBuffer | undefined) {
+  return value instanceof ArrayBuffer ? new Blob([value]) : value
+}
+
 // Completing a preview or correcting an old duration can replace word geometry. Ordinary edits rewrite
 // just the mutable flags, speaker references, text corrections and the undo/redo log.
 function snapshot({ tokens, undo, redo, sequence }: History) {
@@ -426,6 +511,7 @@ export async function writeDraft(id: string, revision: number, track: Track, his
       throw damaged()
   }
   const stores = revision && !structured ? ['drafts', 'edits', 'scripts'] : STORES
+  const buffers = await byteCache(id, revision, assets)
   let attemptedMedia = false
   const persist = (omitNewMedia: boolean) =>
     transact<{ revision: number; editsOnly: boolean }>('readwrite', stores, ({ read, store }, result) => {
@@ -477,11 +563,12 @@ export async function writeDraft(id: string, revision: number, track: Track, his
         if (completed && !history.tokens.some((t) => t.kind === 'word' && t.end > boundary)) throw damaged()
         const external: number[] = []
         if (old?.external?.includes(0)) external.push(0)
-        if (!old && !omitNewMedia) {
+        const skipPrimary = omitNewMedia || !!(buffers && !buffers.has(0))
+        if (!old && !skipPrimary) {
           const media = store('media')
           read(media.getKey(hash), (key) => {
             if (key === undefined) {
-              const bytes = file.slice(0, file.size, file.type)
+              const bytes = buffers?.get(0) ?? file.slice(0, file.size, file.type)
               attemptedMedia = true
               media.add(bytes, hash)
             }
@@ -498,13 +585,13 @@ export async function writeDraft(id: string, revision: number, track: Track, his
               if (old.external?.includes(i)) external.push(i)
               continue
             }
-            if (omitNewMedia) {
+            if (omitNewMedia || (buffers && !buffers.has(i))) {
               external.push(i)
               if (old?.sources?.[i]) media.delete([id, i])
               continue
             }
             const f = assets[i].file
-            const bytes = f.slice(0, f.size, f.type)
+            const bytes = buffers?.get(i) ?? f.slice(0, f.size, f.type)
             attemptedMedia = true
             media.put(bytes, [id, i])
           }
@@ -590,7 +677,7 @@ export async function writeDraft(id: string, revision: number, track: Track, his
           index.put(meta)
           result({ revision: meta.revision, editsOnly: external.length > 0 })
         }
-        if (!old && omitNewMedia) {
+        if (!old && skipPrimary) {
           // The quota failure may have been caused by a later asset. A
           // primary already cached by another draft takes no extra space.
           read(store('media').getKey(hash), (key) => {
@@ -669,9 +756,9 @@ export async function loadDraft(
     edits,
     extraBlobs,
   } = await transact<{
-    extraBlobs: Blob[]
+    extraBlobs: (Blob | undefined)[]
     row: DraftSummary
-    blob: Blob
+    blob: Blob | undefined
     script: Token[]
     edits: Snapshot
   }>('readonly', STORES, ({ store, read }, result) => {
@@ -681,14 +768,14 @@ export async function loadDraft(
       const script = store('scripts').get(id)
       const edits = store('edits').get(id)
       const related = row.sources?.slice(1).map((_, i) => store('media').get([id, i + 1])) ?? []
-      // IndexedDB executes requests in queue order. No Blob bytes are copied to JS.
-      read(store('media').get(row.hash), (blob: Blob) =>
+      // Regular Blob values stay on disk. Only the bounded fallback needs rewrapping.
+      read(store('media').get(row.hash), (blob: Blob | ArrayBuffer | undefined) =>
         result({
           row,
-          blob,
+          blob: storedBlob(blob),
           script: script.result,
           edits: edits.result,
-          extraBlobs: related.map((r) => r.result),
+          extraBlobs: related.map((r) => storedBlob(r.result)),
         }),
       )
     })
