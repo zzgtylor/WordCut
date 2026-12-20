@@ -412,6 +412,13 @@ export function Transcript({
   ) : undefined
   function beginCorrection() {
     if (!onCorrect || a < 0) return
+    // F2 or Enter may arrive while a selected clip still owns the pointer.
+    // Releasing that gesture must never move media under a text editor.
+    const pending = drag.current
+    drag.current = null
+    setDrop(null)
+    const sc = scroller.current
+    if (pending && sc?.hasPointerCapture(pending.id)) sc.releasePointerCapture(pending.id)
     pause()
     setInline({ tokens, first: a, last: b })
     if (large) reveal(a, true)
@@ -493,10 +500,12 @@ export function Transcript({
   }
   function startDrag(e: PointerEvent<HTMLDivElement>) {
     if (!e.isPrimary || e.button !== 0) return
+    const target = e.target as Element
+    if (target.closest('.inline-correction')) return
     setInline(null)
-    const el = tokenAt(e.target as Element, e.clientX, e.clientY)
-    if ((e.target as HTMLElement).closest('[data-rename]')) return
-    const jump = (e.target as HTMLElement).closest<HTMLElement>('[data-jump]')
+    const el = tokenAt(target, e.clientX, e.clientY)
+    if (target.closest('[data-rename]')) return
+    const jump = target.closest<HTMLElement>('[data-jump]')
     if (jump) {
       setSel(null)
       seek(Number(jump.dataset.jump))

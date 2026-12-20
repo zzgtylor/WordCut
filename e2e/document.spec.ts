@@ -104,6 +104,57 @@ test('the text caret navigates words and edits the selected passage inline witho
   await expect(words).toHaveText(['Try', '试试看'])
 })
 
+test('native selection, the correction hint and its padding keep an unsaved edit intact', async ({
+  page,
+}) => {
+  await openMovie(page, speech('Hello', 'Identifier', 'Try again.'))
+  const words = page.locator('.words .token')
+  await words.nth(1).dblclick()
+  const input = page.getByRole('textbox', { name: 'Correct transcript' })
+  await expect(input).toHaveValue('Identifier')
+  const original = 'Unsaved correction'
+  await input.fill(original)
+  const frame = page.locator('.inline-correction')
+  await frame.locator('small').click()
+  await expect(input).toBeFocused({ timeout: 1600 })
+  await frame.click({ position: { x: 3, y: 4 } })
+  await expect(input).toHaveValue(original)
+  const rect = (await input.boundingBox())!
+  const y = rect.y + rect.height / 2
+  await page.mouse.move(rect.x + 14, y)
+  await page.mouse.down()
+  await page.mouse.move(rect.x + Math.min(rect.width - 12, 77), y, { steps: 10 })
+  await page.mouse.up()
+  await expect(input).toBeFocused()
+  const [a, b] = await input.evaluate((el: HTMLInputElement) => [el.selectionStart!, el.selectionEnd!])
+  expect(b).toBeGreaterThan(a)
+  const expected = original.slice(0, a) + 'edited' + original.slice(b)
+  await page.keyboard.type('edited')
+  await expect(input).toHaveValue(expected)
+  await button(page, 'Save correction').click()
+  await expect(words).toHaveText(['Hello', expected, 'Try again.'])
+  await expect(page.locator('.words .token.deleted')).toHaveCount(0)
+  await button(page, 'Undo').click()
+  await expect(words.nth(1)).toHaveText('Identifier')
+})
+test('F2 during a captured word drag cancels the pending media move', async ({ page }) => {
+  await openMovie(page, speech('One', 'Two', 'Three'))
+  const words = page.locator('.words .token')
+  await words.first().click()
+  await expect(page.locator('.token.selected')).toHaveText('One')
+  await words.first().hover()
+  await page.mouse.down()
+  await page.keyboard.press('F2')
+  const field = page.getByRole('textbox', { name: 'Correct transcript' })
+  await expect(field).toHaveValue('One')
+  const to = (await words.last().boundingBox())!
+  await page.mouse.move(to.x + to.width - 3, to.y + 10, { steps: 12 })
+  await page.mouse.up()
+  await expect(field).toBeFocused({ timeout: 1800 })
+  await expect(page.locator('.drop-caret')).toHaveCount(0)
+  await field.press('Escape')
+  await expect(words).toHaveText(['One', 'Two', 'Three'])
+})
 test('scrolling a long document preserves the focused correction and its text', async ({ page }) => {
   await openMovie(
     page,

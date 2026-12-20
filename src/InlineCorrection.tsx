@@ -28,7 +28,11 @@ export function InlineCorrection({
   return (
     <span
       className="inline-correction"
-      onPointerDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => {
+        // A click on padding, help text or an action must not blur the
+        // field and discard a draft before the click can take effect.
+        if (e.target !== field.current) e.preventDefault()
+      }}
       onDoubleClick={(e) => e.stopPropagation()}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) close(false)
@@ -60,18 +64,10 @@ export function InlineCorrection({
           setError('')
         }}
       />
-      <button
-        aria-label={tr('保存校正', 'Save correction')}
-        onPointerDown={(e) => e.preventDefault()}
-        onClick={save}
-      >
+      <button aria-label={tr('保存校正', 'Save correction')} onClick={save}>
         <Check size={17} />
       </button>
-      <button
-        aria-label={tr('取消校正', 'Cancel correction')}
-        onPointerDown={(e) => e.preventDefault()}
-        onClick={() => close(true)}
-      >
+      <button aria-label={tr('取消校正', 'Cancel correction')} onClick={() => close(true)}>
         <X size={17} />
       </button>
       <small role={error ? 'alert' : undefined}>
