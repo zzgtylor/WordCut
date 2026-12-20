@@ -58,7 +58,7 @@ type Trie = { children: Map<string, Trie>; to?: string }
 const node = (): Trie => ({ children: new Map() })
 const latin = (s: string | undefined) => !!s && /[\p{Script=Latin}\p{N}_]/u.test(s)
 const label = (t: Token) => t.kind === 'word' && !t.deleted && !t.protected && !t.mediaOnly
-function textOf(tokens: Token[], a: number, b: number, raw = false) {
+export function textOf(tokens: Token[], a: number, b: number, raw = false) {
   let text = ''
   for (let i = a; i <= b; i++) {
     const w = tokens[i]

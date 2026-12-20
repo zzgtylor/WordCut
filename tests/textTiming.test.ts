@@ -1,0 +1,173 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { fromTrack, validateArrangement, join } from '../src/sequence'
+import { initial, edit, buildPlan, tokenize, transcript, type Token } from '../src/edl'
+import { tuneCut } from '../src/trim'
+import { roughItems } from '../src/rough'
+import {
+  wordUnits,
+  fineTiming,
+  movePoint,
+  applyTiming,
+  replaceText,
+  selectionIssue,
+  refine,
+  clipMove,
+} from '../src/textTiming'
+
+const make = (...labels: string[]) =>
+  fromTrack(
+    tokenize(
+      labels.map((text, i) => ({ text, start: i, end: i + 1, speaker: 'A' })),
+      labels.length,
+    ),
+    labels.length,
+  )
+test('split a sentence into timed Mandarin characters and English words, keeping numerals and punctuation', () => {
+  assert.deepEqual(wordUnits('“明天见！”'), ['“明', '天', '见！”'])
+  assert.deepEqual(wordUnits('Wait, let’s test WordCut 0.5.2!'), [
+    'Wait,',
+    'let’s',
+    'test',
+    'WordCut',
+    '0.5.2!',
+  ])
+  assert.deepEqual(wordUnits('文件 A320，第3期。'), ['文', '件', 'A320，', '第', '3', '期。'])
+  assert.deepEqual(wordUnits('e\u0301lan isn’t bad.'), ['e\u0301lan', 'isn’t', 'bad.'])
+  assert.deepEqual(wordUnits('👩‍💻工作'), ['👩‍💻', '工', '作'])
+  assert.deepEqual(wordUnits('...'), [])
+  const doc = make('同学们，', '明天明天', '见。')
+  const parts = fineTiming(doc, 1, 1)
+  assert.equal(parts.length, 4)
+  assert.deepEqual(
+    parts.map((x) => [x.start, x.end]),
+    [
+      [1, 1.25],
+      [1.25, 1.5],
+      [1.5, 1.75],
+      [1.75, 2],
+    ],
+  )
+  const revised = movePoint(parts, 0, 1.21)
+  assert.equal(parts[0].end, 1.25)
+  assert.equal(revised[0].end, 1.21)
+  assert.equal(revised[1].start, 1.21)
+  const aligned = applyTiming(doc, 1, 1, revised)
+  validateArrangement(aligned, [3])
+  assert.equal(transcript(aligned.tokens), transcript(doc.tokens))
+  const rows = roughItems(aligned.tokens, [], { moreChinese: true })
+  assert.ok(rows.some((r) => r.kind === 'repeat' && r.reviewFirst))
+  const base = initial(doc.tokens)
+  const h = edit(base, { type: 'compose', document: aligned })
+  const cut = edit(h, { type: 'toggle', indices: [1, 2] })
+  assert.equal(buildPlan(cut.tokens, 3).total, 2.5)
+  assert.ok(transcript(cut.tokens).endsWith('同学们，明天见。'))
+  const undo = edit(edit(cut, { type: 'undo' }), { type: 'undo' })
+  assert.deepEqual(undo.tokens, doc.tokens)
+  assert.deepEqual(edit(undo, { type: 'redo' }).tokens, aligned.tokens)
+})
+test('snap to a nearby real valley without crossing other boundaries, keep an exact word when audio is uninformative', () => {
+  const doc = make('两个')
+  const parts = fineTiming(doc, 0, 0)
+  const p = new Float32Array(200).fill(0.2)
+  for (const input of [undefined, p, new Float32Array(200)]) assert.deepEqual(refine(parts, input), parts)
+  p.fill(0, 110, 120)
+  const next = refine(parts, p)
+  assert.ok(next[0].end > 0.55 && next[0].end < 0.6)
+  assert.equal(next[0].end, next[1].start)
+  assert.equal(next[0].start, 0)
+  assert.equal(next[1].end, 1)
+  for (const t of [-1, 0, 1, 2, NaN]) assert.throws(() => movePoint(parts, 0, t))
+  assert.throws(() => movePoint(parts, 1, 0.7))
+  assert.throws(() => applyTiming(doc, 0, 0, []))
+  assert.throws(() => applyTiming(doc, 0, 0, [{ ...parts[0], start: 0.01 }, parts[1]]))
+  assert.throws(() => applyTiming(doc, 0, 0, [{ ...parts[0], text: '别' }, parts[1]]))
+})
+test('word correction and split never change neighbouring cuts, existing silences or source ownership', () => {
+  const doc = make('删掉', '明天明天', '再见。')
+  doc.tokens[0].deleted = true
+  doc.tokens = tuneCut(doc.tokens, 3, 0, 0, 200)
+  const parts = fineTiming(doc, 1, 1)
+  assert.throws(() => applyTiming(doc, 1, 1, movePoint(parts, 0, 1.1)), /剪口|cut/i)
+  assert.deepEqual(buildPlan(applyTiming(doc, 1, 1, parts).tokens, 3), buildPlan(doc.tokens, 3))
+  const intro = fromTrack(tokenize([{ text: '原片开头', start: 0.1, end: 1, speaker: 'A' }], 1), 1, 1)
+  const multi = join([make('Hi'), intro])
+  const split = applyTiming(multi, 1, 1, fineTiming(multi, 1, 1))
+  assert.deepEqual(split.sequence, multi.sequence)
+  assert.equal(split.tokens[1].leadIn, 0.1)
+  assert.ok(split.tokens[1].breakBefore)
+  assert.ok(split.tokens.slice(2).every((t) => !t.breakBefore && !t.leadIn))
+  validateArrangement(split, [1, 1])
+  assert.ok(selectionIssue(multi, 0, 1))
+  const cross = {
+    ...make('两个'),
+    sequence: [
+      { asset: 0, start: 0, end: 0.4 },
+      { asset: 1, start: 0, end: 0.6 },
+    ],
+  }
+  assert.ok(selectionIssue(cross, 0, 0))
+  for (const t of [
+    { deleted: true },
+    { protected: true },
+    { mediaOnly: true },
+    { reviewBefore: true },
+    { kind: 'pause' },
+    { speaker: 'B' },
+    { trim: { left: 1, right: 0, keep: 0 } },
+  ] as Partial<Token>[]) {
+    const x = make('a', 'b')
+    Object.assign(x.tokens[1], t)
+    assert.ok(selectionIssue(x, 0, 1))
+    assert.throws(() => replaceText(x, 0, 1, 'c'))
+  }
+  const tiny = make('超短')
+  tiny.tokens[0].end = 0.02
+  assert.throws(() => fineTiming(tiny, 0, 0))
+  assert.throws(() => fineTiming(doc, -1, 1))
+})
+test('inline corrections preserve outer clocks, word spacing and undo together without synthesizing speech', () => {
+  const doc = make('Try', 'word', 'cat', 'today.')
+  const next = replaceText(doc, 1, 2, 'WordCut')
+  assert.equal(next.tokens.length, 3)
+  assert.equal(next.tokens[1].originalText, 'word cat')
+  assert.equal(next.tokens[1].start, 1)
+  assert.equal(next.tokens[1].end, 3)
+  assert.equal(next.tokens[2], doc.tokens[3])
+  assert.equal(buildPlan(next.tokens, 4).total, 4)
+  assert.ok(transcript(next.tokens).endsWith('Try WordCut today.'))
+  const changed = replaceText(doc, 1, 2, 'new words')
+  assert.equal(changed.tokens.length, 4)
+  assert.deepEqual(
+    changed.tokens.map((t) => t.start),
+    [0, 1, 2, 3],
+  )
+  assert.equal(replaceText(doc, 1, 2, 'word cat'), doc)
+  const h = edit(initial(doc.tokens), { type: 'compose', document: next })
+  assert.deepEqual(edit(h, { type: 'undo' }).tokens, doc.tokens)
+  for (const string of ['', '  ', 'two\nlines', 'x'.repeat(121)])
+    assert.throws(() => replaceText(doc, 1, 2, string))
+  const single = make('甲', '乙', '丙')
+  const later = replaceText(single, 0, 1, '北京')
+  assert.deepEqual(
+    later.tokens.map((t) => t.text),
+    ['北', '京', '丙'],
+  )
+})
+test('direct drag uses the original timeline, stops at locked tails and preserves source order', () => {
+  const doc = make('one', 'two', 'three', 'four')
+  const result = clipMove(doc, 0, 1, 4)
+  assert.equal(result.at, 2)
+  assert.deepEqual(
+    result.doc.tokens.map((t) => t.text),
+    ['three', 'four', 'one', 'two'],
+  )
+  assert.deepEqual(result.doc.sequence, [
+    { asset: 0, start: 2, end: 4 },
+    { asset: 0, start: 0, end: 2 },
+  ])
+  assert.equal(clipMove(doc, 0, 1, 2).doc, doc)
+  assert.equal(clipMove(doc, 2, 3, 0).at, 0)
+  doc.tokens[3] = { ...doc.tokens[3], protected: true, kind: 'pause', text: '' }
+  assert.throws(() => clipMove(doc, 1, 1, 0))
+})
