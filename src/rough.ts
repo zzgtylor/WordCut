@@ -1,3 +1,4 @@
+import { mandarinRepairs, alignmentHints } from './mandarinRepairs'
 import type { Suggestion } from './ai'
 import {
   defaultFillers,
@@ -428,9 +429,10 @@ type CleanupGuards = { quoted: Uint8Array; reserved: Uint8Array }
 // Protect both sides of a possible restart before wider local or model
 // suggestions compete for display. Quick edits uses the same protection.
 function classifyRetakes(tokens: readonly Token[], quoted: Uint8Array) {
-  const review = reviewRetakes(tokens, quoted)
+  const review = [...reviewRetakes(tokens, quoted), ...mandarinRepairs(tokens, quoted)]
   const reserved = new Uint8Array(tokens.length)
   const paired = new Uint8Array(tokens.length)
+  for (const index of alignmentHints(tokens, quoted)) paired[index] = reserved[index] = 1
   const alternatives = new Map<number, [number, number]>()
   const text = (a: number, b: number) =>
     tokens
