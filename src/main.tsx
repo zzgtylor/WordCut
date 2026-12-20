@@ -18,7 +18,7 @@ import { SpeakerDialog } from './SpeakerDialog'
 import { TermsDialog } from './TermsDialog'
 import { WaveDialog } from './WaveDialog'
 import { TimingDialog } from './TimingDialog'
-import { fineTiming, selectionIssue, wordUnits, type Part } from './textTiming'
+import { clipMove, replaceText, fineTiming, selectionIssue, wordUnits, type Part } from './textTiming'
 import { TrimDialog } from './TrimDialog'
 import { RepairDialog } from './RepairDialog'
 import { ArrangeDialog } from './ArrangeDialog'
@@ -530,10 +530,14 @@ function Editor({
       } else if ((k === 'arrowleft' || k === 'arrowright') && !(el instanceof HTMLInputElement)) {
         e.preventDefault()
         const dir = k === 'arrowleft' ? -1 : 1
-        if (e.shiftKey) {
+        if (e.shiftKey || (sel && !mod && !e.altKey)) {
           p.pause()
-          const edge = Math.max(0, Math.min(tokens.length - 1, (sel?.edge ?? current) + dir))
-          setSel({ anchor: sel?.anchor ?? current, edge })
+          const here = sel?.edge ?? current
+          let edge = here + dir
+          while (!show && tokens[edge]?.deleted) edge += dir
+          if (!tokens[edge]) return
+          setSel({ anchor: e.shiftKey ? (sel?.anchor ?? current) : edge, edge })
+          if (!e.shiftKey) p.seek(tokens[edge].start)
         } else {
           setSel(null)
           p.jump(5 * dir)
@@ -797,6 +801,41 @@ function Editor({
               ? () => {
                   const issue = align(a, b)
                   if (issue) notify(issue)
+                }
+              : undefined
+          }
+          moveClip={
+            locked
+              ? undefined
+              : (first, last, at) => {
+                  try {
+                    const result = clipMove(doc, first, last, at)
+                    if (result.doc !== doc)
+                      compose(
+                        result.doc,
+                        [],
+                        result.at,
+                        tr('已移动选区和对应音视频。', 'Moved the selected text and media.'),
+                      )
+                  } catch (e) {
+                    notify(e instanceof Error ? e.message : tr('无法移动片段。', 'Cannot move this clip.'))
+                  }
+                }
+          }
+          onCorrect={
+            canEditText
+              ? (value) => {
+                  const next = replaceText(doc, a, b, value)
+                  if (next !== doc)
+                    compose(
+                      next,
+                      [],
+                      a,
+                      tr(
+                        '已校正文稿和字幕，原声未改变。',
+                        'Transcript and captions corrected. Audio unchanged.',
+                      ),
+                    )
                 }
               : undefined
           }

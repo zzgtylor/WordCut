@@ -324,15 +324,17 @@ export function Help({ close }: { close: () => void }) {
     [tr('移动段落（重排窗口）', 'Move in the paragraph list'), 'Alt + ↑ / ↓'],
     [tr('全选文稿', 'Select all'), mod + ' + A'],
     [tr('扩展选区', 'Extend selection'), 'Shift + ← / →'],
-    [tr('后退 / 前进 5 秒', 'Skip 5 seconds'), '← / →'],
+    [tr('编辑选中的文稿', 'Edit selected text'), 'Enter / F2'],
+    [tr('在字词间移动', 'Move by word'), '← / →'],
+    [tr('未选中时跳 5 秒', 'Skip 5 s without a selection'), '← / →'],
     [tr('清除选区', 'Clear selection'), 'Esc'],
   ]
   return (
     <Modal title={tr('操作与快捷键', 'Keyboard shortcuts')} close={close}>
       <p className="lede">
         {tr(
-          '点词定位，像改文档一样拖选、剪切或复制。退格键可剪去和恢复原话，校正文字只改文稿。点说话人姓名可改名。波形按当前素材顺序显示。',
-          'Select words to cut or copy their media. Backspace removes or restores the selection. Correct word only changes the text. Click a speaker to rename them. The waveform follows the current source order.',
+          '点词定位，拖选后用鼠标拖动已选文字可移动对应音视频。双击或回车可校正文稿和字幕。要剪掉一个字，先用逐字对齐拆分，再选字按退格。点说话人姓名可改名。',
+          'Select words, then drag the selection with a mouse to move its media. Double-click or press Enter to correct text and captions. Use Align words to split a phrase before cutting individual words. Click a speaker to rename them.',
         )}
       </p>
       <div className="shortcuts">

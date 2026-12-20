@@ -95,3 +95,106 @@
   font-size: 0.82rem;
   padding: 7px 12px;
 }
+
+.inline-correction {
+  display: inline-grid;
+  vertical-align: middle;
+  grid-template-columns: minmax(0, 1fr) 34px 34px;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid #c4baf8;
+  border-radius: 10px;
+  max-width: 100%;
+  font: inherit;
+  letter-spacing: normal;
+  line-height: 1.35;
+  background: #f6f4ff;
+  cursor: default;
+  user-select: auto;
+  -webkit-user-select: auto;
+}
+.inline-correction input {
+  font: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+  min-width: 0;
+  width: 100%;
+  background: white;
+  border: 1px solid #c4baf8;
+  padding: 5px 7px;
+  color: var(--ink);
+  border-radius: 6px;
+}
+.inline-correction button {
+  border-radius: 6px;
+  color: var(--purple);
+  display: grid;
+  place-items: center;
+}
+.inline-correction button:first-of-type {
+  color: white;
+  background: var(--purple);
+}
+.inline-correction small {
+  font-size: 0.75rem;
+  grid-column: 1 / -1;
+  color: #514c6f;
+  word-break: normal;
+}
+.inline-correction small[role='alert'] {
+  color: #992537;
+}
+.page .token.text-caret {
+  box-shadow: inset 2px 0 var(--purple);
+}
+.page .token.draggable {
+  cursor: grab;
+}
+.page.reordering,
+.page.reordering :is(.token, .words) {
+  cursor: grabbing;
+}
+.drop-caret {
+  position: fixed;
+  pointer-events: none;
+  border-radius: 3px;
+  width: 3px;
+  z-index: 22;
+  background: var(--purple);
+  transform: translateX(-50%);
+  box-shadow: 0 1px 3px #6243cb45;
+}
+.drop-caret::before {
+  position: absolute;
+  content: '';
+  left: -2px;
+  top: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--purple);
+}
+@container transcript (max-width:720px) {
+  .selection .sel-time {
+    display: none;
+  }
+  .selection {
+    gap: 4px;
+  }
+}
+@container transcript (max-width: 610px) {
+  .selection button .expanded-label {
+    display: none;
+  }
+}
+@container transcript (max-width:390px) {
+  .selection .retime-action + button[aria-label] {
+    padding: 5px;
+  }
+  .selection .retime-action + button[aria-label] .retranscribe-label {
+    display: none;
+  }
+  .selection .retime-action + button[aria-label] svg {
+    display: block;
+  }
+}
