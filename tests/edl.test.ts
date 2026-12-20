@@ -57,6 +57,54 @@ test('all deletion masks partition source and map playback time reversibly', () 
     for (let t = 0; t < p.total; t += 0.01) assert.ok(Math.abs(editedAt(p, sourceAt(p, t)) - t) < 1e-7)
   }
 })
+test('Studio still attaches untimed punctuation to the preceding word without inventing speech', () => {
+  const track = { name: 'test.wav', title: 'test', hash: 'abc', duration: 2 }
+  const first = { text: '你好', start: 0, end: 1 }
+  const mark = { text: '，', start: 1, end: 1 }
+  const last = { text: '世界', start: 1, end: 2 }
+  const open = (rows: unknown[]) => openDocument(rows, track).tokens
+  const result = open([
+    first,
+    mark,
+    last,
+    { text: '⋯', start: 2, end: 2 },
+    { text: '！', start: 2, end: 2 },
+  ])
+  assert.deepEqual(
+    result.map((t) => [t.text, t.start, t.end]),
+    [
+      ['你好，', 0, 1],
+      ['世界⋯！', 1, 2],
+    ],
+  )
+  assert.equal(first.text, '你好')
+  assert.throws(() => open([mark, last]), /1/)
+  assert.throws(() => open([first, { ...mark, start: 1.1, end: 1 }]), /2/)
+  assert.throws(() => open([first, { ...mark, start: 2.01, end: 2.01 }]), /2/)
+  assert.throws(() => open([first, { ...mark, text: '?no' }]), /2/)
+})
+test('reject an imported word that would silently disappear at zero duration or past EOF', () => {
+  const track = { name: 'test.wav', title: 'test', hash: 'abc', duration: 2 }
+  const a = { text: 'hello', start: 0, end: 0.5 }
+  for (const b of [
+    { text: 'world', start: 1, end: 1 },
+    { text: 'world', start: 2, end: 2.1 },
+    { text: 'world', start: 2.1, end: 2.2 },
+    { text: '  ', start: 1, end: 1.5 },
+    { text: 'word', start: null, end: 1.5 },
+    { text: 'word', start: 1, end: '1.5' },
+  ]) {
+    assert.throws(() => openDocument([a, b], track), /2/)
+  }
+  const ok = openDocument([a, { text: 'world', start: 1.95, end: 2.1 }], track)
+  assert.deepEqual(
+    ok.tokens.filter((t) => t.kind === 'word').map((t) => [t.text, t.end]),
+    [
+      ['hello', 0.5],
+      ['world', 2],
+    ],
+  )
+})
 test('EDL roundtrip, fingerprint mismatch and unsafe imports', () => {
   const track = { name: 'test.wav', duration: 4.2, title: 'test', hash: 'abc' } as Track
   const state = edit(initial(tokens), toggle(0, 2))

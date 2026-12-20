@@ -1,4 +1,5 @@
-import { useState, useMemo, useEffect } from 'react'
+import { suggestEdges } from './acoustics'
+import { useState, useMemo, useEffect, useRef } from 'react'
 import { Minus, Plus, Repeat2, RotateCcw, Square } from 'lucide-react'
 import { tr } from './i18n'
 import { Modal } from './Modal'
@@ -170,7 +171,47 @@ export function TrimDialog({
       else player.pause()
     }
   }, [loop])
+  const active = useRef<AbortController | null>(null)
+  const [status, setStatus] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => () => active.current?.abort(), [])
+  function stopAnalysis() {
+    active.current?.abort()
+    setBusy(false)
+    setStatus('')
+  }
+  async function optimize() {
+    stopAnalysis()
+    const ctrl = (active.current = new AbortController())
+    player.pause()
+    setBusy(true)
+    try {
+      const result = await suggestEdges(doc, buffer, cut, ctrl.signal)
+      if (ctrl.signal.aborted) return
+      if (result.left !== cut.left || result.right !== cut.right) {
+        setLeft(result.left)
+        setRight(result.right)
+        setStatus(
+          tr(
+            '已移到附近的低音量处，试听后点应用微调。',
+            'Edges adjusted to nearby quiet audio. Preview before applying.',
+          ),
+        )
+      } else
+        setStatus(
+          tr(
+            '保留原剪口。没有足够的静音证据，或已有微调。',
+            'Kept existing edges. No safer quiet point or already trimmed.',
+          ),
+        )
+    } catch (e) {
+      if (!ctrl.signal.aborted) setError(message(e))
+    } finally {
+      if (!ctrl.signal.aborted) setBusy(false)
+    }
+  }
   function select(i: number) {
+    stopAnalysis()
     player.pause()
     setError('')
     setIndex(i)
@@ -201,7 +242,10 @@ export function TrimDialog({
           buffer={buffer}
           at={cut.nominalStart}
           value={left}
-          change={setLeft}
+          change={(v) => {
+            stopAnalysis()
+            setLeft(v)
+          }}
           min={cut.minIn}
           max={Math.min(250, cut.span, cut.span + right)}
         />
@@ -210,12 +254,23 @@ export function TrimDialog({
           buffer={buffer}
           at={cut.nominalEnd}
           value={right}
-          change={setRight}
+          change={(v) => {
+            stopAnalysis()
+            setRight(v)
+          }}
           min={Math.max(-250, -cut.span, left - cut.span)}
           max={cut.maxOut}
         />
       </div>
       <div className="studio-row trim-listen">
+        <button
+          type="button"
+          className="btn"
+          disabled={busy || left !== cut.left || right !== cut.right}
+          onClick={optimize}
+        >
+          {busy ? tr('分析中…', 'Analyzing…') : tr('自动优化剪口', 'Optimize cut')}
+        </button>
         <button
           className="btn audition"
           onClick={() => (player.playing ? player.pause() : play())}
@@ -237,6 +292,7 @@ export function TrimDialog({
         <button
           className="link"
           onClick={() => {
+            stopAnalysis()
             setLeft(0)
             setRight(0)
           }}
@@ -245,6 +301,11 @@ export function TrimDialog({
           {tr('复位', 'Reset')}
         </button>
       </div>
+      {status && (
+        <p className="studio-hint" role="status">
+          {status}
+        </p>
+      )}
       <p className="trim-total">
         {tr('移除 ', 'Removing ')}
         {(plan.cuts[index].end - plan.cuts[index].start).toFixed(3)} s ·{' '}

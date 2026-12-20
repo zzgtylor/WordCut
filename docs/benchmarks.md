@@ -38,6 +38,10 @@ In a second temporary session with the same dense transcript, the edits were sav
 
 We also delayed two browser events in isolated Chrome sessions with a short recording. With the database open request stalled, the editor reported an unconfirmed result after 15.48 s. We downloaded the current JSON, restored access, retried and verified the saved cut after reloading. When we held the write completion callback past the 90 s deadline, the backup contained the cut both during the wait and after the timeout. The late callback did not turn the warning into a success. Reopening the committed draft and undoing the cut worked. These controlled delays test recovery from a missing signal, without establishing the cause of the earlier ten-minute wait.
 
+### Temporary WebKit sessions
+
+In Playwright WebKit on macOS, an isolated storage check accepted an 80,044-byte ArrayBuffer and rejected the same data as a Blob or File. A fresh disk-backed WebKit profile accepted both. A failed Blob write mixed with other requests could leave the editor waiting for a commit. WordCut now checks Blob support separately and bounds the fallback to 16 MiB per draft, with a 15-second budget for reading the original bytes. It can save edits alone if a source does not fit or cannot be read in time. The project write still needs a confirmed commit. The temporary profile passed reload and undo after a cut review on WAV and after a structural edit on MP4. This engine check is separate from the Safari application checks below.
+
 ## Safari on macOS
 
 Safari 27.3 ran the built editor in a same-origin frame on localhost. The outer page passed files selected in Safari and timed JSON to the editor. We checked the waveform, selected and cut the last word, saved, reloaded, checked the cut, undid it and rendered WAV. The harness inspected each download's header, byte length and final second. For the 8 h WAV case we also saved the download to disk. We cancelled and retried the 3 h WAV. A separate user-initiated playback check advanced near the end of the 8 h recording.

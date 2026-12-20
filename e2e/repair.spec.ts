@@ -1,16 +1,11 @@
 import { test, expect } from '@playwright/test'
+import { recordUnexpectedRequests } from './browserRequests'
 import { button, jsonFile } from './studioHelpers'
 test('CPU repairs a single missing span from real speech, previews, applies and restores through draft undo', async ({
   page,
 }, info) => {
   const sent: string[] = []
-  page.on('request', (r) => {
-    if (
-      r.method() !== 'GET' ||
-      (r.url().startsWith('http') && !r.url().startsWith('http://127.0.0.1:4198/'))
-    )
-      sent.push(r.url())
-  })
+  page.on('request', recordUnexpectedRequests(test.info().project.use.baseURL, sent))
   await page.goto('./')
   await button(page, 'Import').click()
   const file = page.locator('.import-dialog input[type=file]')

@@ -29,7 +29,16 @@ import {
 } from './edl'
 import { readKey, message } from './Dialogs'
 import { tr } from './i18n'
-import { otherTake, roughAction, roughItems, selectRows, refreshSelection, type RoughItem } from './rough'
+import { alignmentHints } from './mandarinRepairs'
+import {
+  quotationMask,
+  otherTake,
+  roughAction,
+  roughItems,
+  selectRows,
+  refreshSelection,
+  type RoughItem,
+} from './rough'
 import { usePlayer } from './player'
 import { VideoPreview } from './VideoPreview'
 import type { Track } from './project'
@@ -43,6 +52,7 @@ type Props = {
   track: Track
   demo: boolean
   initialSuggestions: Suggestion[]
+  align?: (i: number) => string
   close: () => void
   apply: (action: Edit, count: number) => void
 }
@@ -56,7 +66,12 @@ function context(tokens: Token[], index: number, direction: -1 | 1) {
     const t = tokens[index + n * direction]
     if (!t || t.deleted || t.protected || t.kind !== 'word' || t.speaker !== tokens[index].speaker) break
     const [left, right] = direction < 0 ? [t.text, body] : [body, t.text]
-    body = left + (needsSpace(left, right) ? ' ' : '') + right
+    body =
+      left +
+      (needsSpace(left, right, direction < 0 ? tokens[index - n + 1].spaceBefore : t.spaceBefore)
+        ? ' '
+        : '') +
+      right
     if (body.length > 25) break
   }
   if (body.length <= 25) return body
@@ -70,7 +85,7 @@ function excerpt(row: RoughItem, tokens: Token[], keep: number) {
   return tokens
     .slice(row.start, row.end + 1)
     .filter((w) => w.kind === 'word')
-    .reduce((s, w) => s + (needsSpace(s, w.text) ? ' ' : '') + w.text, '')
+    .reduce((s, w) => s + (needsSpace(s, w.text, w.spaceBefore) ? ' ' : '') + w.text, '')
 }
 export function RoughDialog({
   options,
@@ -79,12 +94,18 @@ export function RoughDialog({
   track,
   demo,
   initialSuggestions,
+  align,
   close,
   apply,
 }: Props) {
   const { tokens } = history
   const [suggestions, setSuggestions] = useState(initialSuggestions)
   const gapsOnly = !!options.reviewGaps
+  const hints = useMemo(
+    () => (gapsOnly || !align ? [] : alignmentHints(tokens, quotationMask(tokens))),
+    [tokens, gapsOnly, !!align],
+  )
+  const [hint, setHint] = useState(0)
   const [swapped, setSwapped] = useState(new Set<string>())
   const [extra, setExtra] = useState(false)
   const standard = !gapsOnly && !extra
@@ -229,6 +250,37 @@ export function RoughDialog({
       title={gapsOnly ? tr('试听停顿', 'Review gaps') : tr('AI Rough Cut · 一键智能粗剪', 'AI Rough Cut')}
       close={close}
     >
+      {!!align && hints.length > 0 && (
+        <div className="timing-hint">
+          <span>
+            {tr(
+              '疑似改口或重复词共用一段时间，已保留。进入逐字对齐会离开粗剪，当前勾选不会应用。',
+              'Possible corrections or repeats share one timestamp. Kept for safety. Aligning leaves this preview without applying its choices.',
+            )}
+          </span>
+          <select
+            aria-label={tr('共用时间的文字', 'Shared timing')}
+            value={hint}
+            onChange={(e) => setHint(Number(e.target.value))}
+          >
+            {hints.map((n, k) => (
+              <option key={n} value={k}>
+                {fmt(tokens[n].start, true)} · {tokens[n].text.slice(0, 60)}
+              </option>
+            ))}
+          </select>
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={() => {
+              const issue = align(hints[hint])
+              if (issue) setError(issue)
+            }}
+          >
+            {tr('逐字对齐', 'Align shared timing')}
+          </button>
+        </div>
+      )}
       <div className="rough-summary">
         <div className="rough-time">
           <div>
@@ -476,19 +528,34 @@ export function RoughDialog({
                     </span>
                   </label>
                   <div className="rough-list-controls">
-                    {r.alternate && (
+                    {r.restartScope && r.alternate ? (
                       <select
                         disabled={busy}
                         aria-label={
-                          tr('选择要剪的一遍 ', 'Which take to cut at ') +
-                          fmt(tokens[Math.min(r.start, r.alternate.start)].start, true)
+                          tr('重录剪辑范围 ', 'Restart cut scope at ') +
+                          fmt(tokens[Math.max(r.start, r.alternate.start)].start, true)
                         }
-                        value={r.start < r.alternate.start ? 'first' : 'second'}
+                        value={r.start < r.alternate.start ? 'take' : 'cue'}
                         onChange={() => switchTake(r)}
                       >
-                        <option value="first">{tr('剪前一遍', 'Cut first')}</option>
-                        <option value="second">{tr('剪后一遍', 'Cut second')}</option>
+                        <option value="cue">{tr('只剪指令', 'Cue only')}</option>
+                        <option value="take">{tr('连同上一句', 'Include take')}</option>
                       </select>
+                    ) : (
+                      r.alternate && (
+                        <select
+                          disabled={busy}
+                          aria-label={
+                            tr('选择要剪的一遍 ', 'Which take to cut at ') +
+                            fmt(tokens[Math.min(r.start, r.alternate.start)].start, true)
+                          }
+                          value={r.start < r.alternate.start ? 'first' : 'second'}
+                          onChange={() => switchTake(r)}
+                        >
+                          <option value="first">{tr('剪前一遍', 'Cut first')}</option>
+                          <option value="second">{tr('剪后一遍', 'Cut second')}</option>
+                        </select>
+                      )
                     )}
                     <button
                       disabled={busy}

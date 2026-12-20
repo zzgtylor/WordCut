@@ -116,7 +116,7 @@
   }
 }
 
-/* Give the rough-cut monitor its own column as soon as the user auditions.
+/* Give the rough-cut and review monitors their own column as soon as the user auditions.
    It follows the modal's local playhead, without touching the main one. */
 .video-preview.compact {
   border: 0;
@@ -137,19 +137,19 @@
   justify-content: center;
 }
 @media (min-width: 930px) {
-  dialog.rough-dialog:has(.video-preview:not(.collapsed)) {
+  dialog:is(.rough-dialog, .cut-review):has(.video-preview:not(.collapsed)) {
     width: min(970px, 95vw);
   }
-  .rough-dialog .dialog-inside:has(.video-preview:not(.collapsed)) {
+  :is(.rough-dialog, .cut-review) .dialog-inside:has(.video-preview:not(.collapsed)) {
     position: relative;
     padding-right: calc(38% + 41px);
   }
-  .rough-dialog .dialog-inside:has(.video-preview:not(.collapsed)) .modal-head .icon {
+  :is(.rough-dialog, .cut-review) .dialog-inside:has(.video-preview:not(.collapsed)) .modal-head .icon {
     position: absolute;
     top: 22px;
     right: 24px;
   }
-  .video-preview.compact:not(.collapsed) {
+  :is(.rough-dialog, .cut-review) .video-preview.compact:not(.collapsed) {
     position: absolute;
     width: 38%;
     right: 22px;

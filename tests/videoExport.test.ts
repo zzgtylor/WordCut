@@ -63,6 +63,30 @@ test('output dimensions fit portrait, square and landscape sources with even H.2
   assert.equal(videoSettings({ ...example, fps: NaN }).fps, 30)
 })
 
+test('a near-integer camera clock produces the same frame count as both XML timelines', () => {
+  const duration = 333
+  const plan: Plan = { total: duration, clips: [{ start: 0, end: duration, offset: 0 }], cuts: [] }
+  for (const raw of [30.003, 29.996, 25.004, 29.97, 23.976, 59.94]) {
+    const video = { ...example, fps: raw }
+    const track = {
+      name: 'camera.mov',
+      title: 'Part 1',
+      video,
+      duration,
+      buffer: { numberOfChannels: 2, sampleRate: 48000 },
+    }
+    const settings = videoSettings(video)
+    const frames = videoClock(plan, duration, settings, 0).length
+    const xml = timelineXml(track, plan, 'xml')
+    assert.equal(frames, Number(xml.match(/<duration>(\d+)<\/duration>/)?.[1]), String(raw))
+    const fcp = timelineXml(track, plan, 'fcpxml')
+    const parts = fcp.match(/<sequence format="r1" duration="(\d+)(?:\/(\d+))?s"/)!
+    assert.equal(Math.round((Number(parts[1]) / Number(parts[2] ?? 1)) * settings.fps), frames)
+    if (raw === 30.003) assert.equal(frames, 9990)
+  }
+  assert.equal(videoSettings({ ...example, fps: 27.123 }).fps, 27.123)
+})
+
 test('fractional frame clock stays monotonic and rounds cumulative cuts only', () => {
   const settings = videoSettings({ ...example, fps: 29.97 })
   assert.equal(settings.fps, 30000 / 1001)

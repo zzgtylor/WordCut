@@ -2,6 +2,10 @@
 
 [Try WordCut](https://zzgtylor.github.io/WordCut/) · [Issues](https://github.com/zzgtylor/WordCut/issues) · [Discussions](https://github.com/zzgtylor/WordCut/discussions) · [How to contribute](./CONTRIBUTING.md)
 
+## In v0.6.0
+
+[Cut part of a sentence](./docs/studio-preview.md#cut-part-of-a-sentence), correct the transcript in place, drag a selection or listen through the joins. Local transcription checks the audio for missed pauses. Mandarin corrections and quieter cut points stay under your control. A useful next test is to time a shared subtitle by hand and report which word, if any, sounded clipped.
+
 ## Shipped in the 0.5 series
 
 [Studio](./docs/studio-preview.md) adds multi-source editing, local speech repair, waveform selection, looped trim and stereo export. The [developer toolkit](./docs/developers.md) exposes the same edit decisions through code. The [changelog](./CHANGELOG.md) lists changes and known limits.
@@ -27,6 +31,8 @@ We prioritize loss of edits, incorrect timing, missing words and failed recovery
 Try [the blind listening page](https://zzgtylor.github.io/WordCut/listening.html) or pick a [good first issue](https://github.com/zzgtylor/WordCut/labels/good%20first%20issue). For larger ideas, describe the editing workflow in [Discussions](https://github.com/zzgtylor/WordCut/discussions). We use these results to choose changes. There is no fixed delivery date.
 
 ## 中文
+
+0.6.0 加入[逐字对齐、原位改字和拖动片段](./docs/studio-preview.md#精剪一句话)，也支持补查停顿、中文改口与剪口连播。欢迎报告哪一个字在试听或导出时听起来被截短。
 
 0.5 系列已支持开发者工具、多素材剪辑、草稿备份、中文语义保护和混排字幕换行。桌面 Safari 和 Chrome 已试剪 1、3、8 小时的音频及两台手机拍摄的变帧率竖屏素材。Final Cut Pro 已验证一条合成固定帧率时间线。仍需验证手机端编辑、更多真实对话、手机片段在桌面剪辑软件中的回链和真人盲听。[欢迎分享一次试用](https://github.com/zzgtylor/WordCut/discussions/21)。
 

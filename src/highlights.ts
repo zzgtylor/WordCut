@@ -46,7 +46,7 @@ function sentences(tokens: Token[], plan: Plan, seconds: number) {
     } else {
       row.last = i
       row.end = end
-      row.text += (needsSpace(row.text, word.text) ? ' ' : '') + word.text
+      row.text += (needsSpace(row.text, word.text, word.spaceBefore) ? ' ' : '') + word.text
     }
   }
   return rows
@@ -149,7 +149,7 @@ export function recommend(tokens: Token[], plan: Plan, seconds = 30): Highlight[
         text.length + row.text.length + 1 > 1800
       )
         break
-      text += (needsSpace(text, row.text) ? ' ' : '') + row.text
+      text += (needsSpace(text, row.text, tokens[row.first].spaceBefore) ? ' ' : '') + row.text
       const n = j - i + 1
       sum += Math.min(2.5, ranks[j]) + cues[j].bonus
       if (cues[j].bonus > top) {
@@ -227,7 +227,7 @@ export function extractHighlights(doc: Arrangement, selected: Bounds[]): Arrange
         const start = Math.max(0, editedAt(plan, t.start) - from),
           end = Math.min(view.total, editedAt(plan, t.end) - from)
         if (end - start <= 1e-7) continue
-        const { keep, trim, leadIn, ...rest } = t
+        const { keep, keepSide, trim, leadIn, ...rest } = t
         tokens.push({ ...rest, start, end })
       }
       if (!tokens.length || !sequence.length) throw bad()

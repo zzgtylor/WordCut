@@ -17,12 +17,25 @@ import { HighlightsDialog } from './HighlightsDialog'
 import { SpeakerDialog } from './SpeakerDialog'
 import { TermsDialog } from './TermsDialog'
 import { WaveDialog } from './WaveDialog'
+import { CutReviewDialog } from './CutReviewDialog'
+import { SelectionDialog, type Impact } from './SelectionDialog'
+import { rematch } from './matches'
+import { TimingDialog } from './TimingDialog'
+import { clipMove, replaceText, fineTiming, selectionIssue, wordUnits, type Part } from './textTiming'
 import { TrimDialog } from './TrimDialog'
 import { RepairDialog } from './RepairDialog'
 import { ArrangeDialog } from './ArrangeDialog'
 import { AppendDialog } from './AppendDialog'
 import { EditBar, type ClipOperation } from './EditBar'
-import { capture, fromTrack, place, removeSelection, renderTrack, validateArrangement } from './sequence'
+import {
+  capture,
+  fromTrack,
+  place,
+  removeSelection,
+  renderTrack,
+  sequenceLength,
+  validateArrangement,
+} from './sequence'
 import { type Arrangement } from './edl'
 import { Transcript, bounds, span, type Sel } from './Transcript'
 import { selectedText, copySelection, copied, noCopy } from './cleanCopy'
@@ -52,6 +65,7 @@ import './v2.css'
 import './rough.css'
 import './onDevice.css'
 import './studio.css'
+import './document.css'
 import { tr, language, setLanguage, type Language } from './i18n'
 import { ExportDialog } from './ExportDialog'
 import { Modal } from './Modal'
@@ -226,6 +240,26 @@ function Editor({
     lastBefore(tokens, (t) => t.start <= p.source),
   )
   const [a, b] = sel ? bounds(sel) : [-1, -1]
+  const [impact, setImpact] = useState<Impact>()
+  const [alignment, setAlignment] = useState<{ first: number; last: number; parts: Part[] }>()
+  const canEditText = useMemo(() => !locked && a >= 0 && !selectionIssue(doc, a, b), [doc, a, b, locked])
+  const canAlign = useMemo(
+    () =>
+      canEditText && (a !== b || (tokens[a].text.length <= 1200 && wordUnits(tokens[a].text).length > 1)),
+    [tokens, canEditText, a, b],
+  )
+  function align(first: number, last: number) {
+    try {
+      const parts = fineTiming(doc, first, last)
+      if (parts.length < 2) return tr('请再选相邻的字词。', 'Include another word to adjust timing.')
+      setAlignment({ first, last, parts })
+      if (first !== a || last !== b) setSel({ anchor: first, edge: last })
+      open('timing')
+      return ''
+    } catch (e) {
+      return e instanceof Error ? e.message : tr('无法对齐。', 'Cannot align this selection.')
+    }
+  }
   const [loadingDemo, setLoadingDemo] = useState<AbortController>()
   useEffect(() => () => loadingDemo?.abort(), [loadingDemo])
   async function switchLanguage(next: Language) {
@@ -375,8 +409,32 @@ function Editor({
         ),
       )
   }
+  const selectionIndices = () => span(a, b).filter((i) => show || !tokens[i].deleted)
+  const mixedSearch = () =>
+    notify(
+      tr(
+        '搜索结果同时包含已删和保留的片段。请直接选择要修改的文字。',
+        'This match includes a previous cut. Select just the words you want to change.',
+      ),
+    )
   const apply = () => {
-    if (sel) change(span(a, b).filter((i) => show || !tokens[i].deleted))
+    if (!sel) return
+    if (sel.mixed) return mixedSearch()
+    const indices = selectionIndices()
+    if (sel.partial) {
+      const next = edit(history, { type: 'toggle', indices })
+      if (next !== history) {
+        const total = buildPlan(next.tokens, track.duration).total
+        setImpact({
+          delta: edited.total - total,
+          clip: false,
+          restore: indices.every((i) => tokens[i].deleted || tokens[i].protected),
+        })
+        open('selection')
+        return
+      }
+    }
+    change(indices)
   }
   const jumpAfter = useRef<number | null>(null)
   useLayoutEffect(() => {
@@ -386,9 +444,21 @@ function Editor({
     p.seek(tokens[idx].start)
     setJump({ idx })
   }, [tokens])
-  function compose(next: Arrangement, add: Track[] = [], at = 0, notice = '') {
+  function compose(next: Arrangement, add: Track[] = [], at = 0, notice = '', undoFocus = at) {
     if (locked)
       throw new Error(tr('请先完成转写和原片校验。', 'Finish transcription and verification first.'))
+    // An unchanged operation on a single recording must not promote its
+    // implicit sequence to a new history entry and discard the redo stack.
+    if (
+      !add.length &&
+      next.sequence === doc.sequence &&
+      next.tokens.length === tokens.length &&
+      next.tokens.every((t, i) => t === tokens[i])
+    ) {
+      close()
+      notify(tr('内容没有变化，已保留原剪辑。', 'No changes. Your edit was kept.'))
+      return
+    }
     const library = [...assets, ...add]
     validateArrangement(
       next,
@@ -405,11 +475,11 @@ function Editor({
     setSuggestions([])
     setSel(null)
     jumpAfter.current = at
-    dispatch({ type: 'compose', document: next })
+    dispatch({ type: 'compose', document: next, focus: at, undoFocus })
     close()
     notify(notice || tr('已更新剪辑，可撤销', 'Edit applied. Undo at any time.'))
   }
-  function operate(op: ClipOperation) {
+  function operate(op: ClipOperation, confirmed = false) {
     try {
       if (locked) {
         if (op === 'copy' || op === 'cut') setClipboard(null)
@@ -419,8 +489,15 @@ function Editor({
       }
       if (op === 'copy' || op === 'cut') {
         if (!sel) return
+        if (op === 'cut' && sel.mixed) return mixedSearch()
         const part = capture(doc, a, b)
         const next = op === 'cut' ? removeSelection(doc, a, b) : undefined
+        if (next && sel.partial && !confirmed) {
+          const total = buildPlan(next.tokens, sequenceLength(next.sequence)).total
+          setImpact({ clip: true, restore: false, delta: edited.total - total })
+          open('selection')
+          return
+        }
         setClipboard(part)
         const text = selectedText(tokens, a, b)
         if (next) compose(next, [], a)
@@ -444,8 +521,13 @@ function Editor({
     }
   }
   function travel(type: 'undo' | 'redo') {
-    if (!history[type].length) return
-    if (history[type].at(-1)?.type === 'splice') jumpAfter.current = 0
+    const patch = history[type].at(-1)
+    if (!patch) return
+    if (patch.type === 'splice') {
+      const target = type === 'undo' ? (patch.undoFocus ?? patch.focus) : patch.focus
+      jumpAfter.current =
+        target !== undefined && Number.isSafeInteger(target) && target >= 0 ? target : patch.at
+    }
     p.pause()
     setHighlights(null)
     setSel(null)
@@ -508,10 +590,14 @@ function Editor({
       } else if ((k === 'arrowleft' || k === 'arrowright') && !(el instanceof HTMLInputElement)) {
         e.preventDefault()
         const dir = k === 'arrowleft' ? -1 : 1
-        if (e.shiftKey) {
+        if (e.shiftKey || (sel && !mod && !e.altKey)) {
           p.pause()
-          const edge = Math.max(0, Math.min(tokens.length - 1, (sel?.edge ?? current) + dir))
-          setSel({ anchor: sel?.anchor ?? current, edge })
+          const here = sel?.edge ?? current
+          let edge = here + dir
+          while (!show && tokens[edge]?.deleted) edge += dir
+          if (!tokens[edge]) return
+          setSel({ anchor: e.shiftKey ? (sel?.anchor ?? current) : edge, edge })
+          if (!e.shiftKey) p.seek(tokens[edge].start)
         } else {
           setSel(null)
           p.jump(5 * dir)
@@ -770,6 +856,50 @@ function Editor({
             />
           }
           repair={locked ? undefined : () => open('repair')}
+          align={
+            canAlign
+              ? () => {
+                  const issue = align(a, b)
+                  if (issue) notify(issue)
+                }
+              : undefined
+          }
+          moveClip={
+            locked || sel?.partial || sel?.mixed
+              ? undefined
+              : (first, last, at) => {
+                  try {
+                    const result = clipMove(doc, first, last, at)
+                    if (result.doc !== doc)
+                      compose(
+                        result.doc,
+                        [],
+                        result.at,
+                        tr('已移动选区和对应音视频。', 'Moved the selected text and media.'),
+                        first,
+                      )
+                  } catch (e) {
+                    notify(e instanceof Error ? e.message : tr('无法移动片段。', 'Cannot move this clip.'))
+                  }
+                }
+          }
+          onCorrect={
+            canEditText
+              ? (value) => {
+                  const next = replaceText(doc, a, b, value)
+                  if (next !== doc)
+                    compose(
+                      next,
+                      [],
+                      a,
+                      tr(
+                        '已校正文稿和字幕，原声未改变。',
+                        'Transcript and captions corrected. Audio unchanged.',
+                      ),
+                    )
+                }
+              : undefined
+          }
           correct={() => open('correct')}
           rename={(name) => {
             setSpeaker(name)
@@ -810,6 +940,14 @@ function Editor({
           }}
         />
       </div>
+      {toast && (
+        <div className="toast" role="status">
+          <span>{toast}</span>
+          <button aria-label={tr('关闭提示', 'Dismiss notification')} onClick={() => setToast('')}>
+            <X size={15} />
+          </button>
+        </div>
+      )}
       <Timeline
         suspendPeaks={modal === 'export'}
         waveCut={locked ? undefined : () => open('wave')}
@@ -823,14 +961,6 @@ function Editor({
         }}
         selection={sel ? { start: tokens[a].start, end: tokens[b].end } : undefined}
       />
-      {toast && (
-        <div className="toast" role="status">
-          {toast}
-          <button aria-label={tr('关闭提示', 'Dismiss notification')} onClick={() => setToast('')}>
-            <X size={15} />
-          </button>
-        </div>
-      )}
       {drop && (
         <div className="drag-mask">
           <Upload size={42} />
@@ -916,6 +1046,7 @@ function Editor({
           track={track}
           demo={!!preset}
           initialSuggestions={preset?.suggestions ?? suggestions}
+          align={locked ? undefined : (i) => align(i, i)}
           close={close}
           apply={(action, count) => {
             p.pause()
@@ -963,6 +1094,65 @@ function Editor({
           at={sel ? tokens[a].start : p.source}
           close={close}
           apply={(d, i) => compose(d, [], i)}
+        />
+      )}
+      {modal === 'selection' && impact && sel && (
+        <SelectionDialog
+          tokens={tokens}
+          a={a}
+          b={b}
+          buffer={track.buffer}
+          impact={impact}
+          align={canAlign ? align : undefined}
+          close={close}
+          confirm={() => {
+            close()
+            if (impact.clip) operate('cut', true)
+            else change(selectionIndices())
+          }}
+        />
+      )}
+      {modal === 'timing' && alignment && (
+        <TimingDialog
+          initial={alignment.parts}
+          a={alignment.first}
+          b={alignment.last}
+          doc={doc}
+          buffer={track.buffer}
+          close={close}
+          apply={(d) => {
+            const hit = sel?.partial
+              ? rematch(d.tokens, alignment.first, alignment.parts.length, sel.partial)
+              : null
+            compose(
+              d,
+              [],
+              hit?.anchor ?? alignment.first,
+              hit
+                ? tr(
+                    '已定位匹配的文字，请试听后决定是否剪掉。',
+                    'Matched text selected. Listen before cutting.',
+                  )
+                : tr('已更新字词时间，可单独选择剪辑。', 'Timing updated. Select individual units to cut.'),
+              alignment.first,
+            )
+            if (hit) setSel(hit)
+          }}
+        />
+      )}
+      {modal === 'reviewCuts' && edited.cuts.length > 0 && (
+        <CutReviewDialog
+          doc={doc}
+          track={track}
+          close={close}
+          apply={(next, i) =>
+            compose(
+              next,
+              [],
+              i,
+              tr('已应用复核结果，可一次撤销。', 'Review applied. Undo to revert the batch.'),
+            )
+          }
         />
       )}
       {modal === 'trim' && edited.cuts.length > 0 && (

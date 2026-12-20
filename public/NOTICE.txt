@@ -1,4 +1,4 @@
-WordCut 0.4.0
+﻿WordCut · Notices and credits
 
 MIT License
 

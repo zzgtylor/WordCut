@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { recordUnexpectedRequests } from './browserRequests'
 import { readFile } from 'node:fs/promises'
 import { button, jsonFile } from './studioHelpers'
 
@@ -6,9 +7,7 @@ test('word JSON walkthrough checks seconds, reversible cuts and content-based re
   page,
 }) => {
   const external: string[] = []
-  page.on('request', (req) => {
-    if (/^https?:/.test(req.url()) && new URL(req.url()).hostname !== '127.0.0.1') external.push(req.url())
-  })
+  page.on('request', recordUnexpectedRequests(test.info().project.use.baseURL, external))
   await page.goto('./')
   const inputs = page.locator('.import-dialog input[type=file]')
   const open = async () => {
@@ -27,6 +26,14 @@ test('word JSON walkthrough checks seconds, reversible cuts and content-based re
     await button(page, 'Open project').click()
     await expect(page.getByText(/Word timestamps do not match/)).toBeVisible()
   }
+  await inputs.last().setInputFiles(
+    jsonFile([
+      { text: 'hello', start: 0, end: 0.5 },
+      { text: 'world', start: 1, end: 1 },
+    ]),
+  )
+  await button(page, 'Open project').click()
+  await expect(page.getByText(/Word timestamps do not match.*2/)).toBeVisible({ timeout: 3000 })
   await inputs.last().setInputFiles('src/demo-en.json')
   await button(page, 'Open project').click()
   const words = page.locator('.words .token:not(.silence)')

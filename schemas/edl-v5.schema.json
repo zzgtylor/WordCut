@@ -14,7 +14,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 120,
-      "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+      "pattern": "^(?=[\\s\\S]*\\S)[^\\x00-\\x1f\\x7f]+$"
     },
     "audio": {
       "type": "object",
@@ -23,7 +23,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 255,
-          "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+          "pattern": "^(?=[\\s\\S]*\\S)[^\\x00-\\x1f\\x7f]+$"
         },
         "duration": {
           "type": "number",
@@ -51,7 +51,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 255,
-            "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+            "pattern": "^(?=[\\s\\S]*\\S)[^\\x00-\\x1f\\x7f]+$"
           },
           "duration": {
             "type": "number",
@@ -125,7 +125,7 @@
           "speaker": {
             "type": "string",
             "minLength": 1,
-            "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+            "pattern": "^(?=[\\s\\S]*\\S)[^\\x00-\\x1f\\x7f]+$"
           },
           "deleted": {
             "type": "boolean"
@@ -136,9 +136,25 @@
           "originalText": {
             "type": "string"
           },
+          "originalPart": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 239
+          },
+          "spaceBefore": {
+            "type": "boolean"
+          },
           "keep": {
             "type": "number",
             "exclusiveMinimum": 0
+          },
+          "keepSide": {
+            "type": "string",
+            "enum": [
+              "start",
+              "end",
+              "both"
+            ]
           },
           "reviewBefore": {
             "type": "boolean"
@@ -207,5 +223,5 @@
     "tokens"
   ],
   "additionalProperties": false,
-  "$id": "https://raw.githubusercontent.com/zzgtylor/WordCut/v0.5.2/schemas/edl-v5.schema.json"
+  "$id": "https://raw.githubusercontent.com/zzgtylor/WordCut/v0.6.0/schemas/edl-v5.schema.json"
 }

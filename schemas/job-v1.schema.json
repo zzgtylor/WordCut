@@ -10,7 +10,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 120,
-      "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+      "pattern": "^(?=[\\s\\S]*\\S)[^\\x00-\\x1f\\x7f]+$"
     },
     "locale": {
       "type": "string",
@@ -29,7 +29,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 255,
-            "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+            "pattern": "^(?=[\\s\\S]*\\S)[^\\x00-\\x1f\\x7f]+$"
           },
           "duration": {
             "type": "number",
@@ -112,7 +112,7 @@
                 "text": {
                   "type": "string",
                   "minLength": 1,
-                  "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                  "pattern": "^(?=[\\s\\S]*\\S)[^\\x00-\\x1f\\x7f]+$"
                 },
                 "start": {
                   "type": "number",
@@ -125,7 +125,7 @@
                 "speaker": {
                   "type": "string",
                   "minLength": 1,
-                  "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                  "pattern": "^(?=[\\s\\S]*\\S)[^\\x00-\\x1f\\x7f]+$"
                 },
                 "reviewBefore": {
                   "type": "boolean"
@@ -236,7 +236,7 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 120,
-                "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                "pattern": "^(?=[\\s\\S]*\\S)[^\\x00-\\x1f\\x7f]+$"
               }
             },
             "required": [
@@ -256,13 +256,13 @@
               "from": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                "pattern": "^(?=[\\s\\S]*\\S)[^\\x00-\\x1f\\x7f]+$"
               },
               "to": {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 120,
-                "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                "pattern": "^(?=[\\s\\S]*\\S)[^\\x00-\\x1f\\x7f]+$"
               }
             },
             "required": [
@@ -357,5 +357,5 @@
     "sources"
   ],
   "additionalProperties": false,
-  "$id": "https://raw.githubusercontent.com/zzgtylor/WordCut/v0.5.2/schemas/job-v1.schema.json"
+  "$id": "https://raw.githubusercontent.com/zzgtylor/WordCut/v0.6.0/schemas/job-v1.schema.json"
 }

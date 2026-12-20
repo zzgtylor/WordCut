@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert'
-import { test, beforeEach } from 'node:test'
+import { test, beforeEach, type TestContext } from 'node:test'
 import 'fake-indexeddb/auto'
+import { IDBFactory } from 'fake-indexeddb'
 import { edit, initial, tokenize } from '../src/edl'
 import {
   checkDraftRevision,
@@ -12,6 +13,9 @@ import {
   loadDraft,
   saveDraft,
 } from '../src/drafts'
+import { fromTrack } from '../src/sequence'
+import { textOf } from '../src/terms'
+import { fineTiming, applyTiming, replaceText } from '../src/textTiming'
 import { draftWriter } from '../src/useDrafts'
 import { fingerprint, openDocument, projectData, type Track } from '../src/project'
 import { setLanguage } from '../src/i18n'
@@ -62,6 +66,25 @@ async function decode(
 function open(id: string) {
   return loadDraft(id, undefined, undefined, decode)
 }
+
+test('timed mixed-script words and corrected units retain separators and spelling after autosave', async () => {
+  const asset = track()
+  for (const [i, label] of ['打开 WordCut 试一试。', 'Hello,world!', 'Привет мир', '新名字'].entries()) {
+    const raw = i === 3 ? 'test' : label
+    const tokens = tokenize([{ speaker: 'A', start: 0, end: 5, text: raw }], 5)
+    const base = fromTrack(tokens, 5)
+    const doc = raw === label ? base : replaceText(base, 0, 0, label)
+    const next = applyTiming(doc, 0, 0, fineTiming(doc, 0, 0))
+    const h = edit(initial(tokens), { type: 'compose', document: next })
+    const id = 'timing' + i
+    await saveDraft(id, 0, asset, h)
+    const opened = await open(id)
+    const got = opened.history!
+    assert.equal(textOf(got.tokens, 0, got.tokens.length - 1), label)
+    assert.equal(textOf(got.tokens, 0, got.tokens.length - 1, true), raw)
+    assert.equal(edit(got, { type: 'undo' }).tokens[0].text, raw)
+  }
+})
 
 async function rawStore(name: string): Promise<unknown[]> {
   return new Promise((resolve, reject) => {
@@ -180,6 +203,124 @@ test('writer coalesces edits during first save, never commits an older title ove
   assert.equal(draftRevision(project.history), 2)
 })
 
+function rejectBlobs(t: TestContext) {
+  const prior = indexedDB
+  Object.defineProperty(globalThis, 'indexedDB', {
+    value: new IDBFactory(),
+    writable: true,
+    configurable: true,
+  })
+  t.after(() =>
+    Object.defineProperty(globalThis, 'indexedDB', { value: prior, writable: true, configurable: true }),
+  )
+  let attempts = 0
+  for (const key of ['add', 'put'] as const) {
+    const write = IDBObjectStore.prototype[key]
+    t.mock.method(
+      IDBObjectStore.prototype,
+      key,
+      function (this: IDBObjectStore, ...args: Parameters<typeof write>) {
+        if (this.name === 'media' && args[0] instanceof Blob) {
+          attempts++
+          throw new DOMException(
+            'Error preparing Blob/File data to be stored in object store',
+            'UnknownError',
+          )
+        }
+        return write.apply(this, args)
+      },
+    )
+  }
+  return () => attempts
+}
+test('a store rejecting blobs keeps bounded bytes, reopens a multi-source draft and defers large originals', async (t) => {
+  const probes = rejectBlobs(t)
+  const first = track()
+  const second = {
+    ...track(),
+    hash: 'second-source',
+    file: new File(['second audio'], 'extra.wav', { type: 'audio/wav' }),
+    name: 'extra.wav',
+  }
+  const assets = [first, second]
+  const original = history()
+  const h = { ...original, sequence: fromTrack(original.tokens, 5).sequence }
+  await saveDraft('bounded', 0, { ...first, assets }, h)
+  const next = edit(h, { type: 'toggle', indices: [2] })
+  await saveDraft('bounded', 1, { ...first, assets }, next)
+  const restored = await loadDraft(
+    'bounded',
+    undefined,
+    undefined,
+    async (file, demo, signal, status, hash) => {
+      const source = assets.find((a) => a.hash === hash)!
+      assert.equal(await file.text(), await source.file.text())
+      assert.equal(file.type, source.file.type)
+      return { ...source, file }
+    },
+  )
+  assert.equal(restored.extras?.length, 1)
+  assert.deepEqual(edit(restored.history, { type: 'undo' }).tokens, original.tokens)
+  assert.equal(probes(), 1)
+  assert.equal((await rawStore('media')).length, 2)
+  const large = new File(['huge'], 'huge.wav')
+  Object.defineProperty(large, 'size', { value: 17 * 1024 * 1024 })
+  const read = t.mock.method(large, 'arrayBuffer', () => {
+    throw Error('do not read')
+  })
+  await saveDraft('large', 0, { ...first, file: large, hash: 'large' }, original)
+  assert.deepEqual((await listDrafts()).find((row) => row.id === 'large')?.external, [0])
+  assert.equal(read.mock.callCount(), 0)
+  assert.equal((await rawStore('media')).length, 2)
+})
+test('concurrent imports share the Blob probe, bound total cached bytes and preserve the winning revision', async (t) => {
+  const probes = rejectBlobs(t)
+  const a = { ...track(), file: new File([new Uint8Array(9 * 1024 * 1024)], 'a.wav') }
+  const b = { ...track(), hash: 'second', file: new File(['b'], 'b.wav') }
+  Object.defineProperty(b.file, 'size', { value: 9 * 1024 * 1024 })
+  const read = t.mock.method(b.file, 'arrayBuffer', () => {
+    throw Error('over budget')
+  })
+  const source = { ...a, assets: [a, b] }
+  const h = history()
+  const writes = await Promise.allSettled(
+    ['first', 'second'].map((title) => saveDraft('race', 0, { ...source, title }, h)),
+  )
+  assert.equal(writes.filter((w) => w.status === 'fulfilled').length, 1)
+  assert.match(String(writes.find((w) => w.status === 'rejected')?.reason), /标签页|another tab/i)
+  assert.equal(read.mock.callCount(), 0)
+  assert.equal(probes(), 1)
+  assert.deepEqual((await listDrafts())[0].external, [1])
+  assert.equal((await rawStore('media')).length, 1)
+})
+test('a stalled fallback file read can save edits and cannot later overwrite the next revision', async (t) => {
+  rejectBlobs(t)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const a = { ...track(), file: new File(['hello'], 'a.wav') }
+  let started!: () => void, late!: (bytes: ArrayBuffer) => void
+  const reading = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  t.mock.method(
+    a.file,
+    'arrayBuffer',
+    () =>
+      new Promise<ArrayBuffer>((resolve) => {
+        late = resolve
+        started()
+      }),
+  )
+  const h = history()
+  const pending = saveDraft('slow', 0, a, h)
+  await reading
+  t.mock.timers.tick(16000)
+  await pending
+  assert.deepEqual((await listDrafts())[0]?.external, [0])
+  await saveDraft('slow', 1, { ...a, title: 'new' }, h)
+  late(new ArrayBuffer(5))
+  assert.equal((await listDrafts())[0].title, 'new')
+  assert.equal((await rawStore('media')).length, 0)
+})
 test('a failed media write aborts all stores and offers a localized backup message', async () => {
   const t = track()
   const quota = new DOMException('raw provider details', 'QuotaExceededError')
@@ -526,7 +667,9 @@ test('a stalled write aborts, exits saving state and ignores late completion', a
   }
   t.mock.method(indexedDB, 'open', () => open)
   const states: string[] = []
-  draftWriter('timeout', 0, (v) => states.push(v.status))(track(), history())
+  // This is a stalled update, independent of the first media capability probe.
+  draftWriter('timeout', 1, (v) => states.push(v.status))(track(), history())
+  await new Promise((resolve) => setImmediate(resolve))
   open.onsuccess()
   await new Promise((resolve) => setImmediate(resolve))
   t.mock.timers.tick(31000)

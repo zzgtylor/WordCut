@@ -16,6 +16,54 @@ const words = (parts: string[]) =>
   parts.map((text, i) => ({ text, start: i * 0.4, end: i * 0.4 + 0.26, speaker: 'A' }))
 const timed = (parts: string[]) => tokenize(words(parts), parts.length * 0.4)
 const spans = (parts: string[]) => localRetakes(timed(parts)).map((r) => [r.start, r.end, !!r.reviewFirst])
+test('refresh does not extend one explicit approval to a wider model suggestion', () => {
+  const tokens = timed(['开头。', '一', '起', '出发吧。', '后续。'])
+  const small = { start: 1, end: 1, reason: 'first' }
+  const wide = { start: 1, end: 2, reason: 'wide' }
+  const before = roughItems(tokens, [small])
+  assert.equal(before[0].reviewFirst, true)
+  const selected = selectRows(new Set(), before, true, true)
+  assert.equal(selected.size, 1)
+  for (const order of [
+    [small, wide],
+    [wide, small],
+  ]) {
+    const filtered = filterModelRetakes(tokens, order)
+    const updated = roughItems(tokens, filtered)
+    assert.equal(updated[0].end, 2)
+    assert.equal(updated[0].reviewFirst, true)
+    assert.equal(selectRows(new Set(), updated, true).size, 0)
+    assert.equal(refreshSelection(before, selected, updated).size, 0)
+    const chosen = selectRows(new Set(), updated, true, true)
+    const h = initial(tokens)
+    assert.equal(edit(h, roughAction(updated, 0.3, { confirmedRepeats: [...selected] })), h)
+    assert.deepEqual(
+      edit(h, roughAction(updated, 0.3, { confirmedRepeats: [...chosen] }))
+        .tokens.filter((t) => t.deleted)
+        .map((t) => t.text),
+      ['一', '起'],
+    )
+  }
+  const [changed] = roughItems(tokens, [wide])
+  const independent = { ...changed, start: 4, end: 4, id: 'repeat-4-4' }
+  assert.deepEqual([...refreshSelection(before, selected, [changed, independent])], [independent.id])
+  assert.deepEqual([...refreshSelection(before, selected, before)], [before[0].id])
+})
+test('neither side of a reviewed choice can silently become an ordinary item', () => {
+  const tokens = timed(['开场。', '错误。', '这段剪掉重来。', '正确。'])
+  const first = roughItems(tokens)[0]
+  const second = otherTake(first)!
+  for (const old of [first, second]) {
+    const selected = selectRows(new Set(), [old], true, true)
+    const ordinary = { ...otherTake(old)!, reviewFirst: false }
+    assert.equal(refreshSelection([old], selected, [ordinary]).size, 0)
+    const h = initial(tokens)
+    assert.equal(
+      edit(h, roughAction([{ ...otherTake(old)!, id: old.id }], 0.3, { confirmedRepeats: [old.id] })),
+      h,
+    )
+  }
+})
 test('a paraphrase offers just a self-repair cue, preserving the earlier facts, across token boundaries', () => {
   for (const cue of [
     ['等一下，', '让我', '重说', '一次。'],

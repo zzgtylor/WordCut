@@ -73,7 +73,7 @@ An end time past the recording is also rejected. This entry is invalid for the 3
 [{ "text": "Wait.", "start": 0.1, "end": 31.0 }]
 ```
 
-Set the end to a real time in the source, for example `29.9`, or use the timestamps produced by your transcription tool. Start and end must be nonnegative, `end` must not come before `start`, and later words must not start before an earlier word. WordCut allows a small 0.25 second tolerance when checking the end against the duration, but it does not convert milliseconds for you.
+Set the end to a real time in the source, for example `29.9`, or use the timestamps produced by your transcription tool. Each word needs nonempty text and a positive duration within the recording. Use nonnegative seconds, with `end` strictly after `start`. Keep the starts in order. Studio can attach a separate zero-duration punctuation mark to a preceding word when its timestamp is within the recording. For portable Job v1 files, include punctuation in the preceding word. A rejected import identifies the first invalid word, counting from one. WordCut allows a small 0.25 second tolerance when checking the end against the duration, but it does not convert milliseconds for you.
 
 If a file does not open, check that it is a UTF-8 JSON array or a saved WordCut project object as described above. Errors appear in the import dialog.
 
@@ -146,7 +146,7 @@ JSON 里要写小数秒，不要写 `7337.7` 这样的毫秒值。即使已经�
 
 ### 顺序与范围
 
-词必须按原始顺序排列，并且落在录音范围内。下面这个倒序数组会被拒绝：
+词必须按原始顺序排列，并且落在录音范围内。Studio 会把时间在录音内、时长为零的独立标点附到前一个词上。制作 Job v1 文件时，请直接将标点写在前一个词里。下面这个倒序数组会被拒绝：
 
 ```json
 [
@@ -170,7 +170,7 @@ JSON 里要写小数秒，不要写 `7337.7` 这样的毫秒值。即使已经�
 [{ "text": "Wait.", "start": 0.1, "end": 31.0 }]
 ```
 
-请把结束时间改成原始录音里的真实时间，例如 `29.9`，或直接使用转写工具生成的时间。起止时间不能为负数，`end` 不能早于 `start`，后面的词也不能比前面的词更早开始。WordCut 在检查结束时间时允许约 0.25 秒的余量，但不会自动把毫秒换算成秒。
+请把结束时间改成原始录音里的真实时间，例如 `29.9`，或直接使用转写工具生成的时间。除前述可合并的独立标点外，每个词都需要非空文字和有效时长。起止时间不能为负数，`end` 必须晚于 `start`，每个词的开始时间必须在录音结束前，按时间先后排列。出错时会标出第一项不合要求的词，从第 1 项开始计数。WordCut 在检查结束时间时允许约 0.25 秒的余量，但不会自动把毫秒换算成秒。
 
 如果文件完全无法打开，先确认它是 UTF-8 的 JSON 数组或上面所说的 WordCut 项目对象。错误会显示在导入窗口中。
 

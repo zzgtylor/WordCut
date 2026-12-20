@@ -21,7 +21,12 @@ export function* windows(start: number, end: number): Generator<AsrWindow> {
 }
 
 // Limit additional scratch space even when a source has many channels.
-export async function readMono(source: AudioSource, window: AsrWindow, signal?: AbortSignal) {
+export async function readMono(
+  source: AudioSource,
+  window: AsrWindow,
+  signal?: AbortSignal,
+  peaks?: Float32Array,
+) {
   const first = Math.round(window.start * source.sampleRate)
   const end = Math.min(source.length, Math.round(window.end * source.sampleRate))
   const step = Math.min(2 * source.sampleRate, Math.floor(1048576 / source.numberOfChannels))
@@ -30,8 +35,21 @@ export async function readMono(source: AudioSource, window: AsrWindow, signal?: 
     signal?.throwIfAborted()
     const channels = await source.read(i, Math.min(end, i + step))
     signal?.throwIfAborted()
+    if (
+      peaks &&
+      (channels.length !== source.numberOfChannels ||
+        channels.some((d) => d.length !== Math.min(end - i, step)))
+    )
+      peaks.fill(NaN)
     for (const data of channels) {
-      for (let j = 0; j < data.length; j++) mono[i - first + j] += data[j] / channels.length
+      for (let j = 0; j < data.length; j++) {
+        const k = i - first + j
+        mono[k] += data[j] / channels.length
+        if (peaks) {
+          const frame = Math.floor((k * 100) / source.sampleRate)
+          peaks[frame] = Math.max(peaks[frame], Math.abs(data[j]))
+        }
+      }
     }
   }
   return mono
@@ -187,7 +205,13 @@ export function decodingLoop(text: string) {
   return false
 }
 
-export function quietSplit(samples: Float32Array) {
+export function quietSplit(samples: Float32Array, pause?: number) {
+  if (
+    pause !== undefined &&
+    pause * 16000 >= samples.length * 0.25 &&
+    pause * 16000 <= samples.length * 0.75
+  )
+    return Math.round(pause * 16000)
   const center = Math.floor(samples.length / 2)
   const radius = Math.min(16000, Math.floor(center / 3))
   let best = Infinity,

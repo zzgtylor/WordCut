@@ -1,13 +1,12 @@
 import { test, expect } from '@playwright/test'
+import { recordUnexpectedRequests } from './browserRequests'
 import { button } from './studioHelpers'
 
 const feedback = 'https://github.com/zzgtylor/WordCut/discussions/21'
 
 test('a report is opt-in, previewed locally and shares no project data or URLs', async ({ page }) => {
   const external: string[] = []
-  page.on('request', (r) => {
-    if (r.method() !== 'GET' || !r.url().startsWith('http://127.0.0.1:')) external.push(r.url())
-  })
+  page.on('request', recordUnexpectedRequests(test.info().project.use.baseURL, external))
   await page.addInitScript(() => {
     const capture = { copy: '' }
     Object.defineProperty(window, 'capture', { value: capture })

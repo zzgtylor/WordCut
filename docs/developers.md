@@ -16,7 +16,7 @@ node build/wordcut/cli.js plan examples/two-takes.json
 node build/wordcut/cli.js export examples/two-takes.json --format srt
 ```
 
-For a standalone installation download the npm tarball from the release, then run `npm install ./zzgtylor-wordcut-0.5.2.tgz`. In a source checkout you can create the same tarball with `npm pack ./build/wordcut`. The package is distributed through GitHub Releases. Run the local binary as `./node_modules/.bin/wordcut` or use the SDK in [this example](../examples/plan.mjs). No editor, model, key or browser is required.
+For a standalone installation download the npm tarball from the release, then run `npm install ./zzgtylor-wordcut-0.6.0.tgz`. In a source checkout you can create the same tarball with `npm pack ./build/wordcut`. The package is distributed through GitHub Releases. Run the local binary as `./node_modules/.bin/wordcut` or use the SDK in [this example](../examples/plan.mjs). No editor, model, key or browser is required.
 
 ## JavaScript and TypeScript
 
@@ -57,6 +57,8 @@ The example prints the original tokens, including the pause before the second cu
 - The high-level SDK exports v5. A protected preview tail stays locked. Keep the original preview project if you need to resume transcription in Studio. The EDL represents the current state. Replay the job to recover its sequence of operations.
 - The [JSON schemas](../schemas/) cover structure. Run `wordcut validate` for semantic checks such as times, locked tokens and media references. **Jobs, plans, backups and suggestions can contain deleted speech and file names.** Share a reviewed clean export instead.
 
+Studio v0.6.0 can store `spaceBefore` to preserve mixed-language spacing and `originalPart` to mark a shared original spelling in a split correction. Moved or copied pauses can also carry `keepSide` so the original start, end or both are retained even when a pause becomes the first or last item. These fields are optional in the [v5 schema](../schemas/edl-v5.schema.json). Use the matching SDK, Python package and schema together. Older strict validators can reject newer fields. Retain the original files and a pre-upgrade JSON backup for use with older tools. A timing split or a multi-word correction can change the number of tokens.
+
 Inspect the current tokens before applying the next operation. Indices are zero-based and include pauses. Cut and restore preserve token indices. Reordering changes the document order. A stale index, impossible edit or attempt to remove all speech fails the job. History keeps up to 100 undo steps.
 
 | Operation | Example |
@@ -92,9 +94,11 @@ Use `-` for a job on stdin. Use `--media` once per original for rendering or rel
 
 For HLG and PQ recordings the CLI needs FFmpeg with both `zscale` and `tonemap`. Check `ffmpeg -hide_banner -filters` before a long export. Rendered MP4 is 8-bit SDR. To keep the HDR originals for grading, export XML and reconnect the files in your editor. [Reproduce the phone checks](./benchmarks.md#phone-recordings).
 
+The CLI drops source metadata and chapters on each output, including intermediate batches. It still renders everything audible and visible in the retained intervals. Review the result before sharing. The editors use the same rounding rules near whole-number and NTSC rates. Where an arbitrary variable rate cannot be expressed in XML, select a supported constant rate for both outputs.
+
 ## Python
 
-Download `wordcut_studio-0.5.2-py3-none-any.whl` and use `python3 -m pip install ./wordcut_studio-0.5.2-py3-none-any.whl`. Python 3.9+ and Node.js 22.12+ are required. The wheel includes the engine and its validation library. Calls run in a local Node subprocess. See [build instructions](../python/README.md).
+Download `wordcut_studio-0.6.0-py3-none-any.whl` and use `python3 -m pip install ./wordcut_studio-0.6.0-py3-none-any.whl`. Python 3.9+ and Node.js 22.12+ are required. The wheel includes the engine and its validation library. Calls run in a local Node subprocess. See [build instructions](../python/README.md).
 
 ```python
 import wordcut
@@ -144,5 +148,5 @@ docker run --rm --network none -i wordcut-cli export - --format srt < examples/t
 
 1. 把逐词 JSON、SRT 或 WebVTT 和原片交给 `init`。它会读取本机文件、计算 SHA-256 并创建任务。导入真实原片和渲染还需要本机安装 FFmpeg 与 ffprobe。
 2. 先检查 `plan` 返回的词和停顿。序号从 0 开始，停顿也占序号。时间以秒计。`cut` 删除片段，`restore` 恢复，`correct` 仅改文字，`reorder` 按段落重排。长停顿需要单独试听确认。重叠发言和未转写尾段受保护。
-3. 用 `export` 导出文稿、字幕或时间线。选择 `edl` 会得到网页端可打开的 v5 工程。工程、任务和计划保留已删除文字，分享前请使用净稿或成片。用 `render` 将核验过的原片剪成音视频，不会覆盖已有文件。
+3. 用 `export` 导出文稿、字幕或时间线。选择 `edl` 会得到网页端可打开的 v5 工程。工程、任务和计划保留已删除文字，分享前请使用净稿或成片。用 `render` 将核验过的原片剪成音视频，不会覆盖已有文件。命令行导出会去掉原片的元数据标签和章节。分享前仍须检查保留的画面与声音。
 4. [发行页](https://github.com/zzgtylor/WordCut/releases) 提供 npm 压缩包与 Python wheel。Python 仍需要 Node.js。MCP 服务只接收调用方传入的 JSON，请留意客户端模型的数据处理方式。自托管网页和离线命令行的 Docker 命令见上方。

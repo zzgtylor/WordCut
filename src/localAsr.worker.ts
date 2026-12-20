@@ -119,7 +119,7 @@ async function detect(samples: Float32Array) {
   return /^<\|([a-z]{2,3})\|>$/.exec(token)?.[1] ?? fallback
 }
 
-async function recognize(samples: Float32Array, retry = true): Promise<Chunk[]> {
+async function recognize(samples: Float32Array, retry = true, pause?: number): Promise<Chunk[]> {
   if (samples.length < 1600 || !samples.some((x) => Math.abs(x) > 0.0001)) return []
   if (language === 'auto') language = await detect(samples)
   const output = await engine(samples, {
@@ -133,7 +133,7 @@ async function recognize(samples: Float32Array, retry = true): Promise<Chunk[]> 
   const chunks = output.chunks ?? []
   if (!loop && (!retry || !activeTail(samples, chunks))) return chunks
   if (!retry) throw new Error('loop')
-  const split = quietSplit(samples)
+  const split = quietSplit(samples, pause)
   const first = await recognize(samples.subarray(0, split), false)
   const second = await recognize(samples.subarray(split), false)
   const offset = split / 16000
@@ -156,7 +156,7 @@ self.onmessage = async ({ data }: MessageEvent<AsrRequest>) => {
       send({ type: 'result', chunks: [] })
       return
     }
-    const chunks = await recognize(whisperSamples(data.pcm, data.rate))
+    const chunks = await recognize(whisperSamples(data.pcm, data.rate), true, data.pause)
     send({ type: 'result', chunks, detectedLanguage: language === 'auto' ? undefined : language })
   } catch {
     send({ type: 'error' })

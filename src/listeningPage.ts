@@ -1,5 +1,5 @@
 import './listening.css'
-import { copyNote } from './copyNote'
+import { copyText } from './copyNote'
 import { prepareListening, levelPair } from './listening'
 import { makeTrack } from './media'
 
@@ -13,6 +13,14 @@ const stop = get<HTMLButtonElement>('stop')
 const form = document.querySelector('form')!
 const report = get('report')
 const notes = get<HTMLTextAreaElement>('notes')
+const shared = get<HTMLTextAreaElement>('share-note')
+let copyId = 0
+function resetCopy() {
+  copyId++
+  shared.hidden = true
+  shared.value = ''
+  get('copy-state').textContent = ''
+}
 const defects = [
   ['click', 'Click or pop', '爆音或咔哒声'],
   ['attack', 'Missing consonant', '字头被吞'],
@@ -96,6 +104,7 @@ function start() {
   })
   report.hidden = true
   notes.value = ''
+  resetCopy()
   refresh()
 }
 
@@ -159,8 +168,7 @@ for (const [id, en, cn] of defects) {
   get('observations').append(row)
 }
 
-function note(share = false) {
-  get('copy-state').textContent = ''
+function noteText(share: boolean) {
   const format = ['preview', 'wav', 'mp3'].includes(mode.value) ? mode.value : 'preview'
   const lines = ['WordCut · ' + format + ' · mono 24 kHz · 1 listener · round ' + round]
   if (!share) lines.push('Device / 设备 = ' + (get<HTMLInputElement>('device').value.trim() || '—'))
@@ -172,15 +180,28 @@ function note(share = false) {
         : tr('Hard cut, 3840–4400 ms', '直接拼接，3840–4400 毫秒')
     lines.push(key.toUpperCase() + ' · ' + (heard.join(', ') || tr('none', '无')) + ' · ' + version)
   }
-  notes.value = lines.join('\n')
+  return lines.join('\n')
+}
+function note() {
+  resetCopy()
+  notes.value = noteText(false)
 }
 
 get('copy').onclick = async () => {
   if (report.hidden) return
-  note(true)
-  const current = notes.value
-  const message = await copyNote(notes, zh)
-  if (current === notes.value) get('copy-state').textContent = message
+  resetCopy()
+  const id = copyId
+  const text = noteText(true)
+  const message = await copyText(text, zh, () => {
+    // The browser can reject permission after the next listening round.
+    // Only select the redacted copy of the still-current comparison.
+    if (id !== copyId) return
+    shared.value = text
+    shared.hidden = false
+    shared.focus()
+    shared.select()
+  })
+  if (id === copyId) get('copy-state').textContent = message
 }
 mode.onchange = start
 get('again').onclick = () => {

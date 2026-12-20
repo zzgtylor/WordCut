@@ -1,4 +1,5 @@
 import {
+  Headphones,
   SlidersHorizontal,
   ListOrdered,
   FilePlus2,
@@ -60,6 +61,18 @@ export function EditBar({
           <SlidersHorizontal size={15} />
           <span>{tr('剪口微调', 'Fine trim')}</span>
         </button>
+        {hasCuts && (
+          <button
+            className="review-launch"
+            disabled={locked}
+            onClick={() => open('reviewCuts')}
+            title={tr('依次试听并复核剪口', 'Play and review transitions')}
+            aria-label={tr('复核剪口', 'Review cuts')}
+          >
+            <Headphones size={16} />
+            <span>{tr('复核剪口', 'Review cuts')}</span>
+          </button>
+        )}
         <i />
         {tools.map(([op, Icon, label, key]) => (
           <button

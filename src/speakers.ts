@@ -24,7 +24,7 @@ export function speechPassages(tokens: Token[]): Passage[] {
     } else {
       prev.last = i
       prev.end = t.end
-      prev.text += (needsSpace(prev.text, t.text) ? ' ' : '') + t.text
+      prev.text += (needsSpace(prev.text, t.text, t.spaceBefore) ? ' ' : '') + t.text
     }
   }
   return list

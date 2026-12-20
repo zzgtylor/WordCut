@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { build } from 'esbuild'
+import { buildPythonEngine } from './python-engine.mjs'
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import pkg from '../package.json' with { type: 'json' }
 
@@ -15,20 +15,7 @@ await copyFile('python/pyproject.toml', stage + '/pyproject.toml')
 await copyFile('LICENSE', stage + '/LICENSE')
 await copyFile('node_modules/zod/LICENSE', dir + '/ZOD-LICENSE.txt')
 await writeFile(stage + '/VERSION', pkg.version + '\n')
-const engine = await build({
-  entryPoints: ['tools/cli.ts'],
-  outfile: dir + '/engine.mjs',
-  platform: 'node',
-  format: 'esm',
-  bundle: true,
-  target: 'node22',
-  metafile: true,
-})
-for (const item of Object.values(engine.metafile.outputs))
-  for (const [name, file] of Object.entries(item.inputs)) {
-    if (name.startsWith('node_modules/') && !name.startsWith('node_modules/zod/') && file.bytesInOutput > 0)
-      throw Error('Check third-party license for ' + name)
-  }
+await buildPythonEngine(dir + '/engine.mjs')
 execFileSync(
   process.env.PYTHON || 'python3',
   [

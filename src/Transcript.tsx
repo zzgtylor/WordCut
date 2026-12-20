@@ -1,4 +1,7 @@
-import { useVirtualizer } from '@tanstack/react-virtual'
+import { InlineCorrection } from './InlineCorrection'
+import { textOf } from './terms'
+import type { ReactNode } from 'react'
+import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual'
 import { tr, type Language } from './i18n'
 import type { Suggestion } from './ai'
 import {
@@ -30,7 +33,8 @@ import {
   Keyboard,
 } from 'lucide-react'
 import { fmt, lastBefore, type Token, paragraphs, needsSpace, type Paragraph, type History } from './edl'
-export type Sel = { anchor: number; edge: number }
+import { findMatches, type Sel } from './matches'
+export type { Sel } from './matches'
 export function bounds(sel: Sel) {
   return [Math.min(sel.anchor, sel.edge), Math.max(sel.anchor, sel.edge)]
 }
@@ -100,7 +104,23 @@ function tokenAt(target: Element | null, x: number, y: number, dragging = false)
   return nearest
 }
 
+type DropPoint = { at: number; left: number; top: number; height: number }
+function dropAt(e: PointerEvent<HTMLDivElement>, a: number, b: number) {
+  const { clientX: x, clientY: y } = e
+  const el = tokenAt(document.elementFromPoint(x, y), x, y)
+  if (!el || !e.currentTarget.contains(el)) return null
+  const rects = Array.from(el.getClientRects())
+  if (!rects.length) return null
+  const rect = rects.find((r) => r.top <= y && r.bottom >= y) ?? rects[0]
+  const after = x >= rect.left + rect.width / 2
+  const at = Number(el.dataset.idx) + (after ? 1 : 0)
+  if (at >= a && at <= b + 1) return null
+  return { at, left: after ? rect.right : rect.left, top: rect.top, height: rect.height }
+}
 interface LineProps {
+  editField?: ReactNode
+  movable: boolean
+  edge: number
   locale: Language
   marked: Set<number>
   row: Paragraph
@@ -116,6 +136,9 @@ interface LineProps {
   preview: Set<number> | null
 }
 const Line = memo(function Line({
+  editField,
+  movable,
+  edge,
   marked,
   row,
   demo,
@@ -138,8 +161,15 @@ const Line = memo(function Line({
     const overlap = t.protected && !pause
     const seconds = t.keep ? String(t.keep) : (t.end - t.start).toFixed(1)
     const selected = i >= start && i <= end
+    if (selected && editField) {
+      if (i === start) items.push(<span key={'editing-' + i}>{editField}</span>)
+      prev = t.text
+      continue
+    }
     const cls = [
       'token',
+      selected && movable ? 'draggable' : '',
+      selected && edge === i ? 'text-caret' : '',
       pause ? 'silence' : '',
       t.audible ? 'audible' : '',
       t.mediaOnly ? 'asset-token' : '',
@@ -197,7 +227,7 @@ const Line = memo(function Line({
           </>
         ) : (
           <>
-            {needsSpace(prev, t.text) ? ' ' : ''}
+            {needsSpace(prev, t.text, t.spaceBefore) ? ' ' : ''}
             {overlap && <LockKeyhole size={12} aria-hidden="true" />}
             {t.text}
           </>
@@ -229,33 +259,15 @@ const Line = memo(function Line({
   )
 })
 
-function findMatches(tokens: Token[], query: string, show: boolean) {
-  const result: Sel[] = []
-  const q = query.trim().toLowerCase().replace(/\s/g, '')
-  if (!q) return result
-  let text = ''
-  const mapping: number[] = []
-  tokens.forEach((t, i) => {
-    if (t.kind === 'word' && (!t.deleted || show)) {
-      const s = t.text.toLowerCase().replace(/\s/g, '')
-      text += s
-      for (let j = 0; j < s.length; j++) mapping.push(i)
-    }
-  })
-  let pos = text.indexOf(q)
-  while (pos !== -1) {
-    result.push({ anchor: mapping[pos], edge: mapping[pos + q.length - 1] })
-    pos = text.indexOf(q, pos + q.length)
-  }
-  return result
-}
-
 interface Props {
   editBar: import('react').ReactNode
   locale: Language
   suggestions: Suggestion[]
   review: (s: Suggestion, a: 'apply' | 'dismiss' | 'jump') => void
   repair?: () => void
+  align?: () => void
+  onCorrect?: (value: string) => void
+  moveClip?: (a: number, b: number, at: number) => void
   correct: () => void
   rename: (s: string) => void
   jump: { idx: number } | null
@@ -284,6 +296,9 @@ export function Transcript({
   review,
   rename,
   repair,
+  align,
+  onCorrect,
+  moveClip,
   correct,
   jump,
   resetGap,
@@ -310,7 +325,12 @@ export function Transcript({
   const [follow, setFollow] = useState(true)
   const input = useRef<HTMLInputElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
+  const [inline, setInline] = useState<{ tokens: Token[]; first: number; last: number } | null>(null)
+  const [drop, setDrop] = useState<DropPoint | null>(null)
   const drag = useRef<{
+    tokens: Token[]
+    original?: { a: number; b: number }
+    moving?: boolean
     id: number
     anchor: number
     x: number
@@ -323,12 +343,31 @@ export function Transcript({
     const list = paragraphs(tokens)
     return show ? list : list.filter((r) => tokens.slice(r.first, r.last + 1).some((t) => !t.deleted))
   }, [tokens, show])
+  // A key command may replace the document while a pointer is captured.
+  useLayoutEffect(() => {
+    drag.current = null
+    setDrop(null)
+    setInline(null)
+    return () => {
+      drag.current = null
+    }
+  }, [tokens, show])
   const large = rows.length > 110
+  const editingRow =
+    large && inline?.tokens === tokens ? lastBefore(rows, (row) => row.first <= inline.first) : -1
   const virtual = useVirtualizer({
     count: large ? rows.length : 0,
     getScrollElement: () => scroller.current,
     estimateSize: () => 151,
     overscan: 5,
+    // A focused draft must survive the row scrolling out of the window.
+    rangeExtractor:
+      editingRow < 0
+        ? defaultRangeExtractor
+        : (range) => {
+            const visible = defaultRangeExtractor(range)
+            return visible.includes(editingRow) ? visible : [...visible, editingRow].sort((x, y) => x - y)
+          },
   })
   const marked = useMemo(() => new Set(suggestions.flatMap((s) => span(s.start, s.end))), [suggestions])
   const count = useMemo(
@@ -349,7 +388,41 @@ export function Transcript({
     () => a >= 0 && tokens.slice(a, b + 1).every((t) => t.protected || t.deleted),
     [tokens, a, b],
   )
-  const focusSuggestion = sel ? suggestions.find((s) => s.start <= a && s.end >= b) : null
+  const focusSuggestion =
+    sel && !sel.partial && !sel.mixed ? suggestions.find((s) => s.start <= a && s.end >= b) : null
+  const activeEditor =
+    inline && inline.tokens === tokens && inline.first === a && inline.last === b && onCorrect
+  const movable = useMemo(
+    () =>
+      !!moveClip &&
+      a >= 0 &&
+      (a !== 0 || b !== tokens.length - 1) &&
+      tokens.slice(a, b + 1).every((t) => !t.protected && (show || !t.deleted)),
+    [a, b, tokens, !!moveClip, show],
+  )
+  const editField = activeEditor ? (
+    <InlineCorrection
+      text={textOf(tokens, a, b)}
+      commit={activeEditor}
+      close={(focus) => {
+        setInline(null)
+        if (focus) scroller.current?.focus({ preventScroll: true })
+      }}
+    />
+  ) : undefined
+  function beginCorrection() {
+    if (!onCorrect || a < 0) return
+    // F2 or Enter may arrive while a selected clip still owns the pointer.
+    // Releasing that gesture must never move media under a text editor.
+    const pending = drag.current
+    drag.current = null
+    setDrop(null)
+    const sc = scroller.current
+    if (pending && sc?.hasPointerCapture(pending.id)) sc.releasePointerCapture(pending.id)
+    pause()
+    setInline({ tokens, first: a, last: b })
+    if (large) reveal(a, true)
+  }
   const onlyGuarded = !!sel && a === b && tokens[a].protected
   function reveal(i: number, force = false) {
     const sc = scroller.current
@@ -373,7 +446,11 @@ export function Transcript({
     if (!sel || drag.current || playing || search) return
     const sc = scroller.current
     const edge = sc?.querySelector<HTMLElement>('[data-idx="' + sel.edge + '"]')
-    if (!sc || !edge) return
+    if (!sc) return
+    if (!edge) {
+      if (large) reveal(sel.edge, true)
+      return
+    }
     const box = sc.getBoundingClientRect()
     const r = edge.getBoundingClientRect()
     if (r.bottom > box.bottom) sc.scrollTop += r.bottom - box.bottom + 8
@@ -408,6 +485,9 @@ export function Transcript({
         requestAnimationFrame(() => input.current?.select())
       }
       if (e.key === 'Escape') {
+        drag.current = null
+        setDrop(null)
+        setInline(null)
         setQ('')
         setSearch(false)
       }
@@ -420,9 +500,12 @@ export function Transcript({
   }
   function startDrag(e: PointerEvent<HTMLDivElement>) {
     if (!e.isPrimary || e.button !== 0) return
-    const el = tokenAt(e.target as Element, e.clientX, e.clientY)
-    if ((e.target as HTMLElement).closest('[data-rename]')) return
-    const jump = (e.target as HTMLElement).closest<HTMLElement>('[data-jump]')
+    const target = e.target as Element
+    if (target.closest('.inline-correction')) return
+    setInline(null)
+    const el = tokenAt(target, e.clientX, e.clientY)
+    if (target.closest('[data-rename]')) return
+    const jump = target.closest<HTMLElement>('[data-jump]')
     if (jump) {
       setSel(null)
       seek(Number(jump.dataset.jump))
@@ -437,6 +520,8 @@ export function Transcript({
     const touch = e.pointerType === 'touch'
     const point: NonNullable<typeof drag.current> = (drag.current = {
       id: e.pointerId,
+      tokens,
+      original: movable && !touch && !e.shiftKey && idx >= a && idx <= b ? { a, b } : undefined,
       anchor,
       x: e.clientX,
       y: e.clientY,
@@ -449,7 +534,7 @@ export function Transcript({
       e.currentTarget.focus({ preventScroll: true })
       e.currentTarget.setPointerCapture(e.pointerId)
       if (playing) pause()
-      setSel({ anchor, edge: idx })
+      if (!point.original) setSel({ anchor, edge: idx })
     } else {
       setTimeout(() => {
         if (drag.current === point && !point.active) {
@@ -462,7 +547,7 @@ export function Transcript({
   }
   const move = (e: PointerEvent<HTMLDivElement>) => {
     const d = drag.current
-    if (!d || e.pointerId !== d.id) return
+    if (!d || d.tokens !== tokens || e.pointerId !== d.id) return
     if (d.touch && !d.active) {
       if (Math.abs(e.clientY - d.y) > 10) {
         drag.current = null
@@ -472,22 +557,34 @@ export function Transcript({
       d.active = true
       pause()
     }
+    const r = e.currentTarget.getBoundingClientRect()
+    if (e.clientY > r.bottom - 25) e.currentTarget.scrollTop += 12
+    if (e.clientY < r.top + 25) e.currentTarget.scrollTop -= 12
     const el = tokenAt(document.elementFromPoint(e.clientX, e.clientY), e.clientX, e.clientY, true)
-    if (el) {
+    if (d.original) {
+      if (!d.moving && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5) return
+      d.moving = true
+      setDrop(dropAt(e, d.original.a, d.original.b))
+    } else if (el) {
       const edge = Number(el.dataset.idx)
       if (edge !== d.index) {
         d.index = edge
         setSel({ anchor: d.anchor, edge })
       }
     }
-    const r = e.currentTarget.getBoundingClientRect()
-    if (e.clientY > r.bottom - 25) e.currentTarget.scrollTop += 12
-    if (e.clientY < r.top + 25) e.currentTarget.scrollTop -= 12
   }
   const finish = (e: PointerEvent<HTMLDivElement>) => {
     const d = drag.current
     if (!d || d.id !== e.pointerId) return
     drag.current = null
+    setDrop(null)
+    if (d.tokens !== tokens || !tokens[d.anchor] || !tokens[d.index]) return
+    if (d.original && d.moving) {
+      const { a: first, b: last } = d.original
+      const point = dropAt(e, first, last)
+      if (point && drop?.at === point.at && a === first && b === last) moveClip?.(first, last, point.at)
+      return
+    }
     const [start] = bounds({ anchor: d.anchor, edge: d.index })
     setSel({ anchor: d.anchor, edge: d.index })
     setFollow(true)
@@ -505,6 +602,9 @@ export function Transcript({
       <Line
         key={row.first}
         {...{ tokens, demo, show, hits, row, active, preview, locale, marked }}
+        edge={include ? sel.edge : -1}
+        movable={!!include && movable}
+        editField={include ? editField : undefined}
         playing={active && playing}
         current={active ? current : -1}
         start={include ? a : -1}
@@ -619,7 +719,19 @@ export function Transcript({
         </div>
       )}
       <div
-        className="page"
+        className={drop ? 'page reordering' : 'page'}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget || e.nativeEvent.isComposing) return
+          if ((e.key === 'Enter' || e.key === 'F2') && onCorrect && !e.repeat) {
+            e.preventDefault()
+            beginCorrection()
+          }
+        }}
+        onDoubleClick={(e) => {
+          if (e.shiftKey || activeEditor) return
+          const el = tokenAt(document.elementFromPoint(e.clientX, e.clientY), e.clientX, e.clientY)
+          if (el && a === b && Number(el.dataset.idx) === a) beginCorrection()
+        }}
         tabIndex={-1}
         ref={scroller}
         onPointerDown={startDrag}
@@ -627,6 +739,13 @@ export function Transcript({
         onPointerUp={finish}
         onPointerCancel={() => {
           drag.current = null
+          setDrop(null)
+        }}
+        onLostPointerCapture={(e) => {
+          if (drag.current?.id === e.pointerId) {
+            drag.current = null
+            setDrop(null)
+          }
         }}
         onWheel={() => {
           if (playing) setFollow(false)
@@ -678,7 +797,8 @@ export function Transcript({
           )}
         </div>
       </div>
-      {sel && (
+
+      {sel && !activeEditor && (
         <div className="selection">
           <span>
             <SquareCheckBig size={15} />
@@ -693,10 +813,23 @@ export function Transcript({
               <Pencil size={14} /> {tr('校正文字', 'Correct word')}
             </button>
           )}
+          {onCorrect && a !== b && !focusSuggestion && (
+            <button aria-label={tr('校正文字', 'Correct text')} onClick={beginCorrection}>
+              <Pencil size={14} />
+              {tr('校正', 'Correct')}
+              <span className="expanded-label">{tr('文字', 'text')}</span>
+            </button>
+          )}
+          {align && !focusSuggestion && (
+            <button className="retime-action" aria-label={tr('逐字对齐', 'Align words')} onClick={align}>
+              {tr('对齐', 'Align')}
+              <span className="expanded-label">{tr('字词', 'words')}</span>
+            </button>
+          )}
           {repair && !focusSuggestion && !(onlyGuarded && tokens[a].kind === 'word') && (
             <button onClick={repair} aria-label={tr('重新转写选区', 'Retranscribe selection')}>
               <AudioLines size={15} />
-              {tr('重新转写', 'Retranscribe')}
+              <span className="retranscribe-label">{tr('重新转写', 'Retranscribe')}</span>
             </button>
           )}
           {focusSuggestion ? (
@@ -736,6 +869,13 @@ export function Transcript({
             <X size={16} />
           </button>
         </div>
+      )}
+      {drop && (
+        <span
+          aria-hidden="true"
+          className="drop-caret"
+          style={{ left: drop.left, top: drop.top, height: drop.height }}
+        />
       )}
       {!sel && !follow && playing && (
         <button

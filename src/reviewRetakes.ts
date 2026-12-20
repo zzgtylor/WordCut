@@ -329,7 +329,7 @@ function repeatsWordStart(before: string, syllable: string, after: string) {
 }
 
 export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) => boolean) {
-  const pairs: { first: number; end: number; last: number; width: number }[] = []
+  const pairs: { first: number; end: number; last: number; width: number; onlyFirst?: boolean }[] = []
   // Do not bridge punctuation, edited gaps or uncertain time boundaries.
   const parts = tokens.map((t, i) => {
     if (
@@ -379,9 +379,83 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
     }
     return text
   }
+  // A run of clipped subjects can lead into one intact sentence. The
+  // second take is not interchangeable when its timestamp also contains
+  // the predicate. Reserve it from overlapping automatic suggestions.
+  function firstOnly(i: number) {
+    const subject = parts[i][0]
+    if (!/^[我你他她它咱]$/u.test(subject)) return
+    if (i) {
+      const prev = tokens[i - 1]
+      if (
+        !follows(i) ||
+        blocked(i - 1) ||
+        prev.protected ||
+        prev.deleted ||
+        !/[，,。.]$/u.test(prev.text.trim()) ||
+        restartContext.test(nearby(i, -1).replace(/[,，.。]/gu, ''))
+      )
+        return
+    }
+    let opening = ''
+    for (let j = i; j < i + 4 && parts[j] && (j === i || follows(j)); j++) {
+      opening += parts[j]
+      const run = opening.length >= 2 && opening === subject.repeat(opening.length)
+      const restart =
+        /^[我你他她咱][们們]?(?:本[来來]|原本|打算|[准準][备備]|[计計][划劃]|希望|[决決]定|[发發][现現]|[觉覺]得|知道|[记記]得)$/u.test(
+          opening,
+        )
+      if (!run && !restart) continue
+      const lead = run ? subject : opening
+      let phrase = '',
+        last = j
+      for (let k = j + 1; k <= j + 10 && follows(k) && phrase.length < 14; k++) {
+        const t = tokens[k]
+        if (
+          blocked(k) ||
+          t.waveCut ||
+          t.trim ||
+          t.keep !== undefined ||
+          t.text.length > 80 ||
+          /[?!！？“”「」:：]/u.test(t.text)
+        )
+          return
+        if (phrase.length < lead.length) last = k
+        phrase += t.text.trim()
+        if (/[，,。．.；;]/u.test(t.text)) break
+      }
+      if (!phrase.startsWith(lead)) continue
+      const tail = phrase.slice(lead.length)
+      if (
+        !/^\p{Script=Han}/u.test(tail) ||
+        tail.startsWith(lead) ||
+        negativeStart.test(tail) ||
+        /[吗嗎呢吧]/u.test(tail.slice(0, 10))
+      )
+        continue
+      if (
+        run &&
+        !/^(?:当[时時]|當時|[记記]得|喜[歡欢]|就[是要想]|其[实實]|原本|本[来來]|[觉覺]得|[认認][为為]|[计計][划劃]|以前|[现現]在|[经經]常|知道|希望|[准準][备備]|打算|[还還]是|[发發][现現]|比[较較]|之前|已[经經]|有[个個])/u.test(
+          tail,
+        )
+      )
+        continue
+      if (
+        !run &&
+        tokens
+          .slice(j + 1, last + 1)
+          .map((t) => t.text.trim())
+          .join('') === lead
+      )
+        continue
+      pairs.push({ first: i, end: j, last, width: opening.length, onlyFirst: true })
+      return
+    }
+  }
   const comma = (i: number) => /[,，]$/u.test(tokens[i].text.trim())
   for (let i = 0; i < parts.length - 1; i++) {
     if (!parts[i]) continue
+    firstOnly(i)
     let text = ''
     for (let j = i; parts[j] && (j === i || (!comma(j - 1) && follows(j))); j++) {
       text += parts[j]

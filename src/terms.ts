@@ -1,4 +1,5 @@
 import { needsSpace, type Token } from './edl'
+import { continuesOriginal, relinkOriginals } from './originals'
 import { tr } from './i18n'
 const key = 'wordcut:glossary:1'
 export type Term = { from: string; to: string }
@@ -58,12 +59,13 @@ type Trie = { children: Map<string, Trie>; to?: string }
 const node = (): Trie => ({ children: new Map() })
 const latin = (s: string | undefined) => !!s && /[\p{Script=Latin}\p{N}_]/u.test(s)
 const label = (t: Token) => t.kind === 'word' && !t.deleted && !t.protected && !t.mediaOnly
-function textOf(tokens: Token[], a: number, b: number, raw = false) {
+export function textOf(tokens: Token[], a: number, b: number, raw = false) {
   let text = ''
   for (let i = a; i <= b; i++) {
     const w = tokens[i]
+    if (raw && i > a && continuesOriginal(tokens, i)) continue
     const part = raw ? (w.originalText ?? w.text) : w.text
-    text += (needsSpace(text, part) ? ' ' : '') + part
+    text += (needsSpace(text, part, w.spaceBefore) ? ' ' : '') + part
   }
   return text
 }
@@ -94,7 +96,7 @@ export function suggestTerms(tokens: Token[], terms: Term[]): Correction[] {
     let text = ''
     do {
       const part = tokens[i].text
-      if (needsSpace(text, part)) text += ' '
+      if (needsSpace(text, part, tokens[i].spaceBefore)) text += ' '
       offsets.push(text.length)
       text += part
       ends.push(text.length)
@@ -177,9 +179,16 @@ export function applyTerms(tokens: Token[], changes: Correction[]): Token[] {
     while (cursor < first) result.push(tokens[cursor++])
     const originalText = textOf(tokens, first, last, true)
     const t = { ...tokens[first], end: tokens[last].end, text: to, originalText } as Token
-    if (originalText === to) delete t.originalText
+    if (first !== last) delete t.originalPart
+    if (originalText === to && t.originalPart === undefined) delete t.originalText
     result.push(t)
     cursor = last + 1
   }
-  return result.concat(tokens.slice(cursor))
+  const updated = result.concat(tokens.slice(cursor))
+  relinkOriginals(
+    tokens,
+    updated,
+    changes.filter((c) => c.first !== c.last).map(({ first, last }) => ({ first, last, count: 1 })),
+  )
+  return updated
 }

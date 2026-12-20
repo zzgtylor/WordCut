@@ -42,6 +42,141 @@ for (const locale of ['zh-CN', 'en-US']) {
   })
 }
 
+test('correction notices leave undo, redo, text and playback controls accessible immediately', async ({
+  page,
+}, info) => {
+  await openMovie(page)
+  const word = page.locator('.words .token').first()
+  await expect(word).toHaveText('Hello from Taipei!')
+  await word.dblclick()
+  const field = page.getByRole('textbox', { name: 'Correct transcript' })
+  await field.fill('Taipei')
+  await field.press('Enter')
+  const notice = page.locator('.toast')
+  await expect(notice).toContainText('Audio unchanged')
+  for (const [width, height] of [
+    [1366, 768],
+    [320, 645],
+    [390, 844],
+    [1024, 700],
+  ]) {
+    await page.setViewportSize({ width, height })
+    const blocked = await notice.evaluate((el) => {
+      const a = el.getBoundingClientRect()
+      const areas = document.querySelectorAll('header,.doc-top,.edit-bar,.page,.deck,.video-preview')
+      return Array.from(areas)
+        .filter((target) => {
+          const b = target.getBoundingClientRect()
+          return (
+            Math.min(a.right, b.right) > Math.max(a.left, b.left) + 1 &&
+            Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) + 1
+          )
+        })
+        .map((target) => target.className || target.tagName)
+    })
+    expect(blocked, 'notice at width ' + width).toEqual([])
+    await expect(button(page, 'Dismiss notification')).toBeInViewport()
+    if (width === 390 || width === 1366)
+      await page.screenshot({ path: info.outputPath('notice-' + width + '.png') })
+  }
+  await button(page, 'Undo').click({ timeout: 1500 })
+  await expect(word).toHaveText('Hello from Taipei!')
+  await expect(notice).toContainText('Undone')
+  await button(page, 'Redo').click({ timeout: 1500 })
+  await expect(word).toHaveText('Taipei')
+  await button(page, 'Dismiss notification').click()
+  await expect(notice).toHaveCount(0)
+})
+
+// Each size gets its own Playwright page and audio context, including on failure.
+for (const [width, height] of [
+  [667, 375],
+  [568, 320],
+  [320, 480],
+  [812, 375],
+]) {
+  test(`short windows keep editing and playback reachable at ${width} × ${height}`, async ({
+    page,
+  }, info) => {
+    await openMovie(page)
+    const first = page.locator('.words .token').first()
+    await expect(first).toHaveText('Hello from Taipei!')
+    await page.setViewportSize({ width, height })
+    await first.dblclick({ timeout: 2500 })
+    const field = page.getByRole('textbox', { name: 'Correct transcript' })
+    await field.fill('Opening')
+    await field.press('Enter')
+    const notice = page.locator('.toast')
+    await expect(notice).toContainText('Audio unchanged')
+    const fits = async (stage: string) => {
+      const box = await page.locator('.page').evaluate((el) => {
+        const app = el.closest('.studio')!
+        const doc = el.closest('.document')!
+        const bounds = doc.getBoundingClientRect()
+        const workspace = doc.closest('.workspace')!.getBoundingClientRect()
+        const bar = doc.querySelector('.selection')?.getBoundingClientRect()
+        const text = el.getBoundingClientRect()
+        return {
+          // The transcript has a minimum height even if its grid row collapses.
+          slack: Math.abs(workspace.bottom - bounds.bottom),
+          spill: Math.max(
+            bounds.top - text.top,
+            text.bottom - bounds.bottom,
+            (bar?.bottom ?? 0) - bounds.bottom,
+          ),
+          room: el.clientHeight,
+          overflow: app.scrollWidth - app.clientWidth,
+          canScroll:
+            app.scrollHeight <= app.clientHeight + 1 ||
+            ['auto', 'scroll'].includes(getComputedStyle(app).overflowY),
+        }
+      })
+      const context = width + '×' + height + ' ' + stage
+      expect(box.slack, context).toBeLessThanOrEqual(1)
+      expect(box.spill, context).toBeLessThanOrEqual(1)
+      expect(box.room, context).toBeGreaterThanOrEqual(80)
+      expect(box.overflow, context).toBeLessThanOrEqual(1)
+      expect(box.canScroll, context).toBe(true)
+    }
+    await fits('after correction')
+    // Dismiss the known correction notice here. The brief Undo notice can
+    // expire on its own without changing the playback check.
+    await notice.getByRole('button', { name: 'Dismiss notification' }).click({ timeout: 1800 })
+    await expect(notice).toBeHidden()
+    await first.scrollIntoViewIfNeeded()
+    await expect(first).toBeInViewport({ ratio: 0.95, timeout: 1500 })
+    await first.click({ timeout: 1500 })
+    await expect(page.locator('.selection')).toBeVisible()
+    await fits('with selection')
+    await button(page, 'Hide video preview').click()
+    const show = button(page, 'Show video preview')
+    await expect(show).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.locator('.workspace video')).toHaveCount(0)
+    await expect(first).toHaveAttribute('aria-pressed', 'true')
+    await fits('preview hidden with selection')
+    await page.keyboard.press('ControlOrMeta+f')
+    await expect(page.getByPlaceholder('Search the transcript')).toBeFocused()
+    await fits('preview hidden with search')
+    await show.click()
+    await expect(button(page, 'Hide video preview')).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.locator('.workspace video')).toBeVisible()
+    await fits('with search')
+    await button(page, 'Close search').click({ timeout: 1800 })
+    await button(page, 'Undo').click({ timeout: 1800 })
+    await expect(first).toHaveText('Hello from Taipei!')
+    const clock = async () => Number(await page.locator('.wave').getAttribute('aria-valuenow'))
+    const before = await clock()
+    await button(page, 'Play').click({ timeout: 2000 })
+    await expect
+      .poll(clock, {
+        timeout: 3500,
+      })
+      .toBeGreaterThan(before + 0.1)
+    await button(page, 'Pause').click()
+    if (width === 667) await page.screenshot({ path: info.outputPath('short-window.png') })
+  })
+}
+
 test('keyboard users can open a named dialog from the toolbar with Space and return with Escape', async ({
   page,
 }) => {

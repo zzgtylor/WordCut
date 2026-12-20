@@ -1,17 +1,43 @@
 import { test, expect } from '@playwright/test'
+import { recordUnexpectedRequests } from './browserRequests'
 import { readFile } from 'node:fs/promises'
 import { button, jsonFile } from './studioHelpers'
+test('applying unchanged speakers preserves redo and the playback position', async ({ page }) => {
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const d = page.getByRole('dialog'),
+    files = d.locator('input[type=file]')
+  await files.first().setInputFiles('public/demo-en.mp3')
+  await button(page, 'Project / JSON').click()
+  const words = JSON.parse(await readFile('src/demo-en.json', 'utf8'))
+  await files
+    .last()
+    .setInputFiles(jsonFile(words.map((t: { text: string }) => ({ ...t, speaker: 'Narrator' }))))
+  await button(page, 'Open project').click()
+  const word = page.locator('.words .token:not(.silence)').nth(30)
+  await word.click()
+  await page.keyboard.press('Backspace')
+  await button(page, 'Undo').click()
+  await expect(button(page, 'Redo')).toBeEnabled()
+  const wave = page.locator('.wave')
+  const before = await wave.getAttribute('aria-valuenow')
+  await button(page, 'Speakers').click()
+  await d.getByLabel('Speaker count').selectOption('1')
+  await button(page, 'Detect speakers').click()
+  await expect(d.locator('.speaker-fields input')).toHaveValue('Narrator')
+  await button(page, 'Apply speakers').click()
+  await expect(d).toHaveCount(0)
+  await expect(button(page, 'Redo')).toBeEnabled({ timeout: 1800 })
+  await expect(button(page, 'Undo')).toBeDisabled()
+  await expect(wave).toHaveAttribute('aria-valuenow', before!)
+  await button(page, 'Redo').click()
+  await expect(word).toHaveClass(/deleted/)
+})
 test('two local synthetic voices are separated without using the existing labels or a remote API, then corrected by hand', async ({
   page,
 }, info) => {
   const outside: string[] = []
-  page.on('request', (r) => {
-    if (
-      r.method() !== 'GET' ||
-      (r.url().startsWith('http') && !r.url().startsWith('http://127.0.0.1:4198/'))
-    )
-      outside.push(r.url())
-  })
+  page.on('request', recordUnexpectedRequests(test.info().project.use.baseURL, outside))
   const original = JSON.parse(await readFile('src/demo.json', 'utf8')) as {
     text: string
     speaker: string

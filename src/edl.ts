@@ -14,6 +14,10 @@ export interface Token extends Word {
   deleted: boolean
   /** Keep recognition and spelling corrections separate from media edits. */
   originalText?: string
+  /** Index within a split correction sharing one original spelling. */
+  originalPart?: number
+  /** A spacing exception from the exact phrase the user chose to split. */
+  spaceBefore?: boolean
   /** Offsets in ms, scoped to deletion or a particular shortened pause. */
   trim?: Trim
   /** Explicit waveform edges, not an automatic pause cut with speech padding. */
@@ -27,6 +31,8 @@ export interface Token extends Word {
   audible?: boolean
   /** Seconds left in a shortened gap. Original timestamps are never rewritten. */
   keep?: number
+  /** Which part of a shortened pause stays audible across sequence edits. */
+  keepSide?: 'start' | 'end' | 'both'
   /** Locked media includes overlapping speech and untranscribed tails. */
   protected?: boolean
 }
@@ -48,6 +54,11 @@ export function gapStatus(t: Token, threshold: number, keep: number) {
   )
     return 'skip'
   return needsGapReview(t) ? 'review' : 'ready'
+}
+
+// U+22EF is a math symbol in Unicode, but also a common Chinese ellipsis.
+export function punctuationOnly(text: string) {
+  return /^[\p{P}⋯]+$/u.test(text)
 }
 
 /** A single mixed track cannot cut overlapping voices independently. Preserve both labels and lock their shared audio. */
@@ -75,8 +86,7 @@ export function tokenize(words: readonly Word[], duration: number): Token[] {
     const text = word.text.trim()
     if (!text) continue
     if (end <= start) {
-      // U+22EF is a math symbol in Unicode, but also a common Chinese ellipsis.
-      if (out.length && /^[\p{P}⋯]+$/u.test(text)) out[out.length - 1].text += text
+      if (out.length && punctuationOnly(text)) out[out.length - 1].text += text
       continue
     }
     const speaker =
@@ -162,7 +172,8 @@ export function paragraphs(tokens: readonly Token[]): Paragraph[] {
   return rows
 }
 
-export function needsSpace(left: string, right: string) {
+export function needsSpace(left: string, right: string, explicit?: boolean) {
+  if (explicit !== undefined) return !!left && !!right && explicit
   return /[\p{Script=Latin}\d.!?,;:\u201d]$/u.test(left) && /^[\p{Script=Latin}\d]/u.test(right)
 }
 
@@ -180,7 +191,7 @@ export function transcript(tokens: readonly Token[]) {
     .map((row) => {
       const body = retained.slice(row.first, row.last + 1).reduce((s, t) => {
         if (t.kind !== 'word') return s
-        return s + (needsSpace(s, t.text) ? ' ' : '') + t.text
+        return s + (needsSpace(s, t.text, t.spaceBefore) ? ' ' : '') + t.text
       }, '')
       return body ? row.speaker + tr('　', ': ') + body : ''
     })
@@ -248,6 +259,10 @@ export type SplicePatch = {
   type: 'splice'
   indices: []
   at: number
+  /** The edit the user acted on can be later than the first changed metadata. */
+  focus?: number
+  /** Dragging or splitting text can move the focus relative to the old transcript. */
+  undoFocus?: number
   before: Token[]
   after: Token[]
   previous?: Span[]
@@ -263,7 +278,7 @@ export type Patch =
 export type History = { tokens: Token[]; undo: Patch[]; redo: Patch[]; sequence?: Span[] }
 export type Edit =
   | (RoughCut & { threshold?: number; confirmedGaps?: number[] })
-  | { type: 'compose'; document: Arrangement }
+  | { type: 'compose'; document: Arrangement; focus?: number; undoFocus?: number }
   | { type: 'reset'; tokens: Token[] }
   | { type: 'complete'; history: History }
   | { type: 'toggle'; indices: number[] }
@@ -346,7 +361,7 @@ function patchFor(
 }
 
 // Keep only the changed run, never PCM or files, in a history entry.
-function spliceFor(h: History, next: Arrangement): SplicePatch | null {
+function spliceFor(h: History, next: Arrangement, focus?: number, undoFocus?: number): SplicePatch | null {
   const a = h.tokens,
     b = next.tokens
   if (!b.length || !next.sequence.length) return null
@@ -360,6 +375,19 @@ function spliceFor(h: History, next: Arrangement): SplicePatch | null {
     type: 'splice',
     indices: [],
     at,
+    ...(focus !== undefined &&
+    Number.isSafeInteger(focus) &&
+    focus >= 0 &&
+    focus < Math.max(a.length, b.length)
+      ? { focus }
+      : {}),
+    ...(undoFocus !== undefined &&
+    undoFocus !== focus &&
+    Number.isSafeInteger(undoFocus) &&
+    undoFocus >= 0 &&
+    undoFocus < a.length
+      ? { undoFocus }
+      : {}),
     before: a.slice(at, a.length - tail),
     after: b.slice(at, b.length - tail),
     previous: h.sequence,
@@ -389,7 +417,10 @@ export function edit(h: History, action: Edit): History {
     redo = redo.slice(0, -1)
     undo = [...undo, patch]
   } else {
-    const next = action.type === 'compose' ? spliceFor(h, action.document) : patchFor(h.tokens, action)
+    const next =
+      action.type === 'compose'
+        ? spliceFor(h, action.document, action.focus, action.undoFocus)
+        : patchFor(h.tokens, action)
     if (!next) return h
     patch = next
     undo = [...undo.slice(-99), patch]
@@ -421,7 +452,7 @@ export function edit(h: History, action: Edit): History {
       const originalText = t.originalText ?? t.text
       const text = backwards ? patch.from : patch.to
       tokens[i] = { ...t, text, originalText }
-      if (text === originalText) delete tokens[i].originalText
+      if (text === originalText && t.originalPart === undefined) delete tokens[i].originalText
     } else if (patch.type === 'rename') {
       tokens[i] = { ...t, speaker: backwards ? patch.from : patch.to }
     } else if (!t.protected) {

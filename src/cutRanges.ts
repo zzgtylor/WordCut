@@ -22,6 +22,19 @@ export const trimKey = (token: Token) => (token.deleted ? 0 : token.keep)
 function active(t: Token) {
   return t.trim && validTrim(t.trim) && t.trim.keep === trimKey(t) ? t.trim : undefined
 }
+// Keep the edges next to speech. Freeze this choice before a structural
+// edit changes a gap's position in the document.
+function gapSide(tokens: readonly Token[], i: number): NonNullable<Token['keepSide']> {
+  if (tokens[i].keepSide) return tokens[i].keepSide!
+  if (i === 0) return 'end'
+  const next = tokens[i + 1]
+  return !next || (next.protected && next.kind === 'pause') ? 'start' : 'both'
+}
+export function anchorGap(tokens: readonly Token[], i: number) {
+  const token = tokens[i]
+  return token.keep !== undefined && !token.keepSide ? { ...token, keepSide: gapSide(tokens, i) } : token
+}
+
 // Merge nominal cuts before applying handles. If edits join or split a group,
 // only adjustments at the two currently exposed edges affect the result.
 export function cutDetails(tokens: readonly Token[], duration: number) {
@@ -56,15 +69,8 @@ export function cutDetails(tokens: readonly Token[], duration: number) {
     } else if (token.kind === 'pause' && token.keep !== undefined) {
       const span = token.end - token.start
       if (!Number.isFinite(token.keep) || token.keep <= 0 || token.keep >= span) continue
-      // Split the retained room tone around an internal cut. On the outside
-      // of the recording, retain the part immediately adjoining speech.
-      // A recovered untranscribed tail may follow a former end gap.
-      const left =
-        i === 0
-          ? 0
-          : i === tokens.length - 1 || (tokens[i + 1]?.protected && tokens[i + 1].kind === 'pause')
-            ? token.keep
-            : token.keep / 2
+      const side = gapSide(tokens, i)
+      const left = side === 'end' ? 0 : side === 'start' ? token.keep : token.keep / 2
       cut(token.start + left, token.end - (token.keep - left), i)
     }
   }

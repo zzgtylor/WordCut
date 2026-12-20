@@ -94,6 +94,7 @@ export function cutWave(doc: Arrangement, start: number, end: number) {
       delete part.leadIn
     }
     delete part.trim
+    delete part.keepSide
     delete part.waveCut
     if (remove) part.waveCut = true
     if (!part.mediaOnly) part.reviewBefore = true
