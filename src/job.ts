@@ -7,7 +7,8 @@ const label = z
   .string()
   .trim()
   .min(1)
-  .regex(/^[^\x00-\x1f\x7f]+$/u)
+  // JSON Schema cannot express trim(), so also require visible content in the pattern.
+  .regex(/^(?=[\s\S]*\S)[^\x00-\x1f\x7f]+$/u)
 const name = label.max(255)
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/)
 const word = z.strictObject({

@@ -101,6 +101,80 @@ test('a real MP4 and WebVTT produce a shorter synced H.264/AAC export', async (t
   for (const s of streams) assert.ok(Math.abs(Number(s.duration) - 3) < 0.05, s.duration)
 })
 
+test('standalone and batched audio renders remove source tags and chapters in every format', async (t) => {
+  const path = await temporary(t)
+  const words = path('script.json')
+  const chapters = path('chapters.txt')
+  await writeFile(
+    words,
+    JSON.stringify(
+      Array.from({ length: 25 }, (_, i) => ({ text: 'Hi ' + i, start: i / 25, end: (i + 1) / 25 })),
+    ),
+  )
+  await writeFile(
+    chapters,
+    ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=400\ntitle=Private chapter\n',
+  )
+  const probe = (file) => {
+    const out = spawnSync(
+      'ffprobe',
+      ['-v', 'error', '-show_streams', '-show_format', '-show_chapters', '-of', 'json', file],
+      { encoding: 'utf8' },
+    )
+    assert.equal(out.status, 0, out.stderr)
+    return JSON.parse(out.stdout)
+  }
+  for (const input of ['wav', 'm4a']) {
+    const source = path('take.' + input)
+    const init = spawnSync(
+      'ffmpeg',
+      [
+        '-v',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=330:duration=1:sample_rate=48000',
+        '-f',
+        'ffmetadata',
+        '-i',
+        chapters,
+        '-map',
+        '0:a',
+        '-map_chapters',
+        input === 'wav' ? '-1' : '1',
+        '-metadata',
+        'title=Private conversation',
+        '-metadata',
+        'artist=Private author',
+        '-metadata',
+        'comment=Private note',
+        '-metadata:s:a:0',
+        'handler_name=Private recorder',
+        source,
+      ],
+      { encoding: 'utf8' },
+    )
+    assert.equal(init.status, 0, init.stderr)
+    const original = probe(source)
+    assert.equal(original.format.tags.title, 'Private conversation')
+    if (input === 'm4a') assert.equal(original.chapters.length, 1)
+    const job = JSON.parse(run(['init', words, '--media', source]))
+    for (const split of [false, true]) {
+      job.edits = split ? [{ op: 'cut', indices: Array.from({ length: 12 }, (_, k) => k * 2 + 1) }] : []
+      assert.equal(plan(job).clips.length, split ? 13 : 1)
+      for (const ext of ['m4a', 'wav', 'mp3']) {
+        const target = path(input + '-' + Number(split) + '.' + ext)
+        run(['render', '-', '--media', source, '--out', target], job)
+        const actual = probe(target)
+        assert.equal(actual.streams.filter((s) => s.codec_type === 'audio').length, 1)
+        assert.equal(actual.chapters.length, 0)
+        assert.doesNotMatch(JSON.stringify(actual), /Private (conversation|author|note|chapter|recorder)/i)
+      }
+    }
+  }
+})
+
 test('fractional edits stay on the speech clock across multiple batches and preserve decoded picture', async (t) => {
   const path = await temporary(t)
   const media = 'public/examples/before.mp4'

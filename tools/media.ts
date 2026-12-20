@@ -8,6 +8,9 @@ import { promisify } from 'node:util'
 import { plan, type CutPlan, type Job } from '../src/sdk'
 
 const execute = promisify(execFile)
+// FFmpeg scopes these options to the next output. Strip private tags from
+// each track and container, including intermediate batches and the final mux.
+const stripTags = ['-map_metadata', '-1', '-map_metadata:s', '-1', '-map_chapters', '-1']
 type Stream = {
   index: number
   codec_type: string
@@ -231,14 +234,10 @@ async function batch(
       ...(video.rec709
         ? ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv']
         : []),
-      '-map_metadata',
-      '-1',
-      '-map_chapters',
-      '-1',
     )
-  if (intermediate && videoLabels.length) args.push(output + '.mkv')
+  if (intermediate && videoLabels.length) args.push(...stripTags, output + '.mkv')
   const sound = intermediate ? output + '.wav' : output
-  if (audioLabels.length) args.push('-map', '[audio]', ...encoding(sound), sound)
+  if (audioLabels.length) args.push('-map', '[audio]', ...encoding(sound), ...stripTags, sound)
   try {
     await execute('ffmpeg', args)
   } catch (error) {
@@ -349,7 +348,7 @@ export async function render(job: Job, paths: string[], out: string, fps?: numbe
           `setts=ts=N/(${video.fps}*TB):duration=1/(${video.fps}*TB)`,
         )
       }
-      args.push('-map', '0:a', '-af', 'asetpts=N/SR/TB', ...encoding(output), output)
+      args.push('-map', '0:a', '-af', 'asetpts=N/SR/TB', ...encoding(output), ...stripTags, output)
       await execute('ffmpeg', args)
     }
     const decoded = await probe(output)

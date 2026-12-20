@@ -4,6 +4,30 @@ import { readFile } from 'node:fs/promises'
 import { plan, exportEdit } from '../build/wordcut/index.js'
 import example from '../examples/two-takes.json' with { type: 'json' }
 
+test('published schemas and the SDK agree that labels require a non-whitespace character', async () => {
+  const schema = JSON.parse(await readFile('build/wordcut/job-v1.schema.json', 'utf8'))
+  const edl = JSON.parse(await readFile('build/wordcut/edl-v5.schema.json', 'utf8'))
+  const source = schema.properties.sources.items.properties
+  const word = source.words.items.properties
+  const labels = [
+    schema.properties.title,
+    source.name,
+    word.text,
+    word.speaker,
+    edl.properties.title,
+    edl.properties.tokens.items.properties.speaker,
+  ]
+  for (const text of [' ', '　', '\u00a0  ', ' Hi ', '你好', 'Go now']) {
+    const valid = !!text.trim()
+    const job = {
+      version: 1,
+      sources: [{ name: 'a.wav', duration: 1, words: [{ text, start: 0, end: 1 }] }],
+    }
+    if (valid) assert.doesNotThrow(() => plan(job))
+    else assert.throws(() => plan(job))
+    for (const field of labels) assert.equal(new RegExp(field.pattern, 'u').test(text), valid, text)
+  }
+})
 test('packaged module has no player and runs the documented example', async () => {
   const result = plan(example)
   assert.equal(result.duration, 3)
