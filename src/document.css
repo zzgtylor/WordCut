@@ -241,7 +241,8 @@
     grid-template: minmax(min-content, 1fr) / minmax(0, 1fr) minmax(375px, 65%);
   }
   .studio .workspace:has(> .video-preview.collapsed) {
-    grid-template-columns: 38px minmax(0, 1fr);
+    /* Replace the 34px stacked preview row as well as the columns. */
+    grid-template: minmax(min-content, 1fr) / 38px minmax(0, 1fr);
   }
   .workspace .vp-title .lucide-chevron-up {
     display: none;

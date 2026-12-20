@@ -111,7 +111,19 @@ for (const [width, height] of [
     const fits = async (stage: string) => {
       const box = await page.locator('.page').evaluate((el) => {
         const app = el.closest('.studio')!
+        const doc = el.closest('.document')!
+        const bounds = doc.getBoundingClientRect()
+        const workspace = doc.closest('.workspace')!.getBoundingClientRect()
+        const bar = doc.querySelector('.selection')?.getBoundingClientRect()
+        const text = el.getBoundingClientRect()
         return {
+          // The transcript has a minimum height even if its grid row collapses.
+          slack: Math.abs(workspace.bottom - bounds.bottom),
+          spill: Math.max(
+            bounds.top - text.top,
+            text.bottom - bounds.bottom,
+            (bar?.bottom ?? 0) - bounds.bottom,
+          ),
           room: el.clientHeight,
           overflow: app.scrollWidth - app.clientWidth,
           canScroll:
@@ -120,6 +132,8 @@ for (const [width, height] of [
         }
       })
       const context = width + '×' + height + ' ' + stage
+      expect(box.slack, context).toBeLessThanOrEqual(1)
+      expect(box.spill, context).toBeLessThanOrEqual(1)
       expect(box.room, context).toBeGreaterThanOrEqual(80)
       expect(box.overflow, context).toBeLessThanOrEqual(1)
       expect(box.canScroll, context).toBe(true)
@@ -134,8 +148,18 @@ for (const [width, height] of [
     await first.click({ timeout: 1500 })
     await expect(page.locator('.selection')).toBeVisible()
     await fits('with selection')
+    await button(page, 'Hide video preview').click()
+    const show = button(page, 'Show video preview')
+    await expect(show).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.locator('.workspace video')).toHaveCount(0)
+    await expect(first).toHaveAttribute('aria-pressed', 'true')
+    await fits('preview hidden with selection')
     await page.keyboard.press('ControlOrMeta+f')
     await expect(page.getByPlaceholder('Search the transcript')).toBeFocused()
+    await fits('preview hidden with search')
+    await show.click()
+    await expect(button(page, 'Hide video preview')).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.locator('.workspace video')).toBeVisible()
     await fits('with search')
     await button(page, 'Close search').click({ timeout: 1800 })
     await button(page, 'Undo').click({ timeout: 1800 })
