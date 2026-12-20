@@ -1,5 +1,6 @@
 import {
   paragraphs,
+  buildPlan,
   TAIL_LIMIT,
   lastBefore,
   type Token,
@@ -82,6 +83,7 @@ export function validateArrangement(doc: Arrangement, durations: number[]) {
         (!Number.isFinite(t.leadIn) || t.leadIn < 0 || t.start - t.leadIn < (furthest?.end ?? 0) - eps)) ||
       (t.trim !== undefined && (t.protected || !validTrim(t.trim))) ||
       (t.protected && (t.deleted || t.keep !== undefined)) ||
+      (t.originalPart !== undefined && (!t.originalText || !safeIndex(t.originalPart, 240))) ||
       (t.spaceBefore !== undefined && (t.kind !== 'word' || typeof t.spaceBefore !== 'boolean')) ||
       (t.originalText !== undefined &&
         (t.kind !== 'word' || typeof t.originalText !== 'string' || !t.originalText.trim())) ||
@@ -221,6 +223,37 @@ export function hasProtectedPause(doc: Arrangement) {
   return doc.tokens.some((t) => t.protected && t.kind === 'pause')
 }
 
+// A trim at a join belongs to a particular piece of source audio. Moving
+// its neighbour can change what gets cut without changing total length.
+// Balance interval endpoints per asset, counting repeated source spans.
+function checkReorder(doc: Arrangement, next: Arrangement) {
+  if (!doc.tokens.some((t) => t.deleted || t.keep !== undefined)) return next
+  const points: { asset: number; at: number; delta: number }[] = []
+  function add(d: Arrangement, delta: number) {
+    const plan = buildPlan(d.tokens, sequenceLength(d.sequence))
+    for (const { asset, start, end } of splitPlan(d.sequence, plan)) {
+      points.push({ asset, at: start, delta }, { asset, at: end, delta: -delta })
+    }
+  }
+  add(doc, 1)
+  add(next, -1)
+  points.sort((a, b) => a.asset - b.asset || a.at - b.at)
+  for (let i = 0; i < points.length;) {
+    const first = points[i++]
+    let balance = first.delta
+    while (i < points.length && points[i].asset === first.asset && points[i].at - first.at <= eps)
+      balance += points[i++].delta
+    if (balance !== 0)
+      throw new Error(
+        tr(
+          '移动会改变剪口保留的原声。请一起移动相邻剪口，或先复位微调与停顿。',
+          'This move would cut different audio. Include the adjacent cut or reset its trim or shortened gap first.',
+        ),
+      )
+  }
+  return next
+}
+
 export function reorderParagraphs(doc: Arrangement, order: number[]) {
   const rows = paragraphs(doc.tokens)
   if (
@@ -250,7 +283,7 @@ export function reorderParagraphs(doc: Arrangement, order: number[]) {
       first = order[pos + 1]
     }
   }
-  return join(groups)
+  return checkReorder(doc, join(groups))
 }
 
 export function removeSelection(doc: Arrangement, a: number, b: number) {
@@ -266,7 +299,7 @@ export function relocate(doc: Arrangement, a: number, b: number, at: number) {
   if (at >= a && at <= b + 1) return doc
   const part = capture(doc, a, b)
   const rest = removeSelection(doc, a, b)
-  return place(rest, at > b ? at - (b - a + 1) : at, part)
+  return checkReorder(doc, place(rest, at > b ? at - (b - a + 1) : at, part))
 }
 
 function audioView(sources: AudioSource[], sequence: Span[]): AudioSource {

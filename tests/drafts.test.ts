@@ -12,6 +12,9 @@ import {
   loadDraft,
   saveDraft,
 } from '../src/drafts'
+import { fromTrack } from '../src/sequence'
+import { textOf } from '../src/terms'
+import { fineTiming, applyTiming, replaceText } from '../src/textTiming'
 import { draftWriter } from '../src/useDrafts'
 import { fingerprint, openDocument, projectData, type Track } from '../src/project'
 import { setLanguage } from '../src/i18n'
@@ -62,6 +65,25 @@ async function decode(
 function open(id: string) {
   return loadDraft(id, undefined, undefined, decode)
 }
+
+test('timed mixed-script words and corrected units retain separators and spelling after autosave', async () => {
+  const asset = track()
+  for (const [i, label] of ['打开 WordCut 试一试。', 'Hello,world!', 'Привет мир', '新名字'].entries()) {
+    const raw = i === 3 ? 'test' : label
+    const tokens = tokenize([{ speaker: 'A', start: 0, end: 5, text: raw }], 5)
+    const base = fromTrack(tokens, 5)
+    const doc = raw === label ? base : replaceText(base, 0, 0, label)
+    const next = applyTiming(doc, 0, 0, fineTiming(doc, 0, 0))
+    const h = edit(initial(tokens), { type: 'compose', document: next })
+    const id = 'timing' + i
+    await saveDraft(id, 0, asset, h)
+    const opened = await open(id)
+    const got = opened.history!
+    assert.equal(textOf(got.tokens, 0, got.tokens.length - 1), label)
+    assert.equal(textOf(got.tokens, 0, got.tokens.length - 1, true), raw)
+    assert.equal(edit(got, { type: 'undo' }).tokens[0].text, raw)
+  }
+})
 
 async function rawStore(name: string): Promise<unknown[]> {
   return new Promise((resolve, reject) => {

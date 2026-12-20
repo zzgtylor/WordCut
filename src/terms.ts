@@ -62,6 +62,15 @@ export function textOf(tokens: Token[], a: number, b: number, raw = false) {
   let text = ''
   for (let i = a; i <= b; i++) {
     const w = tokens[i]
+    if (raw && i > a && w.originalPart !== undefined && !w.breakBefore) {
+      const prev = tokens[i - 1]
+      if (
+        prev.originalPart !== undefined &&
+        prev.originalPart + 1 === w.originalPart &&
+        w.originalText === prev.originalText
+      )
+        continue
+    }
     const part = raw ? (w.originalText ?? w.text) : w.text
     text += (needsSpace(text, part, w.spaceBefore) ? ' ' : '') + part
   }
@@ -177,7 +186,8 @@ export function applyTerms(tokens: Token[], changes: Correction[]): Token[] {
     while (cursor < first) result.push(tokens[cursor++])
     const originalText = textOf(tokens, first, last, true)
     const t = { ...tokens[first], end: tokens[last].end, text: to, originalText } as Token
-    if (originalText === to) delete t.originalText
+    if (first !== last) delete t.originalPart
+    if (originalText === to && t.originalPart === undefined) delete t.originalText
     result.push(t)
     cursor = last + 1
   }

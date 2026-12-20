@@ -6,14 +6,45 @@ import { textOf } from './terms'
 
 // Preserve grapheme clusters and apostrophes, decimal points and hyphens
 // inside Latin words. Punctuation belongs to its neighbour, never its own cut.
+function graphemes(text: string) {
+  if (typeof Intl.Segmenter === 'function')
+    return Array.from(
+      new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text),
+      (s) => s.segment,
+    )
+  const result: string[] = []
+  for (const c of text) {
+    const last = result.at(-1)
+    if (
+      last &&
+      (/^[\p{M}\p{Cf}\p{Emoji_Modifier}]$/u.test(c) ||
+        last.endsWith('\u200d') ||
+        (/^\p{Regional_Indicator}$/u.test(c) && /^\p{Regional_Indicator}$/u.test(last)))
+    )
+      result[result.length - 1] += c
+    else result.push(c)
+  }
+  return result
+}
+
 export function wordUnits(text: string) {
-  const chars =
-    typeof Intl.Segmenter === 'function'
-      ? Array.from(
-          new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text),
-          (s) => s.segment,
-        )
-      : Array.from(text)
+  const result: string[] = []
+  let prefix = ''
+  for (const phrase of text.match(/\S+/gu) ?? []) {
+    const units = splitRun(phrase)
+    if (!units.length) {
+      if (result.length) result[result.length - 1] += ' ' + phrase
+      else prefix += phrase + ' '
+      continue
+    }
+    units[0] = prefix + units[0]
+    prefix = ''
+    result.push(...units)
+  }
+  return result
+}
+function splitRun(text: string) {
+  const chars = graphemes(text)
   const result: string[] = []
   const runs = (c: string) =>
     /^[\p{L}\p{N}_]/u.test(c) && !/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(c)
@@ -22,10 +53,7 @@ export function wordUnits(text: string) {
   for (let i = 0; i < chars.length; i++) {
     const c = chars[i],
       next = chars[i + 1] ?? ''
-    if (/^\s+$/u.test(c)) {
-      join = false
-      continue
-    }
+
     if (
       /^[“‘「『《（(【[]/u.test(c) ||
       (/^['"]$/u.test(c) && (!i || /^\s+$/u.test(chars[i - 1])) && next)
@@ -43,7 +71,7 @@ export function wordUnits(text: string) {
       continue
     }
     if (/^[\p{P}\p{M}⋯]/u.test(c)) {
-      if (result.length) result[result.length - 1] += c
+      if (result.length && !prefix) result[result.length - 1] += c
       else prefix += c
       join = false
     } else {
@@ -134,14 +162,17 @@ export function replaceText(doc: Arrangement, a: number, b: number, value: strin
     const old = tokens[a + i]
     const originalText = same ? (old.originalText ?? old.text) : textOf(tokens, a, b, true)
     const t = { ...old, text: label, end: same ? old.end : tokens[b].end, originalText } as Token
-    if (originalText === label) delete t.originalText
+    if (!same && a !== b) delete t.originalPart
+    if (originalText === label && t.originalPart === undefined) delete t.originalText
     return t
   })
   // If the spacing rules would rewrite a corrected name, keep the exact
   // spelling as a single unit until the user chooses to retime it.
   if (same && textOf(replacements, 0, replacements.length - 1) !== text) {
     const originalText = textOf(tokens, a, b, true)
-    return replaceRange(doc, a, b, [{ ...tokens[a], text, end: tokens[b].end, originalText }])
+    const merged = { ...tokens[a], text, end: tokens[b].end, originalText }
+    delete merged.originalPart
+    return replaceRange(doc, a, b, [merged])
   }
   return replaceRange(doc, a, b, replacements)
 }
@@ -152,6 +183,7 @@ export type Part = {
   end: number
   spaceBefore?: boolean
   originalText?: string
+  originalPart?: number
 }
 const badTiming = () =>
   new Error(
@@ -166,19 +198,17 @@ export function fineTiming(doc: Arrangement, a: number, b: number) {
   const parts: Part[] = []
   for (const t of doc.tokens.slice(a, b + 1)) {
     if (t.text.length > 1200) throw badTiming()
-    const units = wordUnits(t.text)
+    const label = t.text.trim().replace(/\s+/gu, ' ')
+    const units = wordUnits(label)
+    if ((t.originalText?.length ?? 0) > 1200 && units.length > 1) throw badTiming()
     if (!units.length || parts.length + units.length > 240) throw badTiming()
     // A long Latin word usually needs more speech than one character.
     const weights = units.map((u) =>
       Math.min(4, Math.max(1, (u.match(/[\p{Script=Latin}\p{N}]/gu)?.length ?? 0) / 3)),
     )
     const total = weights.reduce((n, w) => n + w, 0)
-    const original =
-      t.originalText && t.originalText.length <= 1200
-        ? units.length === 1
-          ? [t.originalText]
-          : wordUnits(t.originalText)
-        : []
+    const original = t.originalText ? wordUnits(t.originalText) : []
+    const firstIndex = parts.length
     let start = t.start,
       cursor = 0,
       sum = 0
@@ -189,16 +219,34 @@ export function fineTiming(doc: Arrangement, a: number, b: number) {
       // Only store exceptions to the normal join rule. Leave untouched
       // spellings intact when two existing words are just retimed.
       const part: Part = { text, start, end }
-      const offset = t.text.indexOf(text, cursor)
+      const offset = label.indexOf(text, cursor)
+      if (offset < 0 || label.slice(cursor, offset).trim()) throw badTiming()
       if (!j && t.spaceBefore !== undefined) part.spaceBefore = t.spaceBefore
       if (j && offset >= cursor) {
-        const space = /\s/u.test(t.text.slice(cursor, offset))
+        const space = /\s/u.test(label.slice(cursor, offset))
         if (space !== needsSpace(units[j - 1], text)) part.spaceBefore = space
       }
-      cursor = offset < 0 ? cursor + text.length : offset + text.length
+      cursor = offset + text.length
       if (original.length === units.length && original[j] !== text) part.originalText = original[j]
       parts.push(part)
       start = end
+    }
+    if (cursor !== label.length) throw badTiming()
+    if (t.originalText) {
+      const range = parts.slice(firstIndex)
+      const raw = range.reduce((s, p) => {
+        const label = p.originalText ?? p.text
+        return s + (needsSpace(s, label, p.spaceBefore) ? ' ' : '') + label
+      }, '')
+      if (t.originalPart !== undefined || raw !== t.originalText) {
+        // Without a one-to-one mapping each child retains the shared
+        // pre-correction spelling. Reading the whole group emits it once.
+        range.forEach((p, j) => {
+          p.originalText = t.originalText
+          if (range.length > 1) p.originalPart = j
+          else if (t.originalPart !== undefined) p.originalPart = t.originalPart
+        })
+      }
     }
   }
   return parts
@@ -285,6 +333,7 @@ export function applyTiming(doc: Arrangement, a: number, b: number, parts: Part[
       speaker: first.speaker,
       ...(initial[i].spaceBefore !== undefined ? { spaceBefore: initial[i].spaceBefore } : {}),
       ...(initial[i].originalText ? { originalText: initial[i].originalText } : {}),
+      ...(initial[i].originalPart !== undefined ? { originalPart: initial[i].originalPart } : {}),
       ...(!i && first.breakBefore ? { breakBefore: true } : {}),
       ...(!i && first.leadIn ? { leadIn: first.leadIn } : {}),
     }

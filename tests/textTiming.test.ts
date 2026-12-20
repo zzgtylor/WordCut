@@ -6,6 +6,8 @@ import { textOf } from '../src/terms'
 
 test('mixed-script timing retains spaces, exact punctuation and spelling on captions and reopened projects', () => {
   for (const label of [
+    '这是一个 A / B 测试。',
+    'AB & CD',
     '文件 A320，第3期。',
     '打开 WordCut 试一试。',
     'Hello,world!',
@@ -42,7 +44,7 @@ test('retiming neighbouring words preserves their earlier spelling and original 
 })
 
 import assert from 'node:assert/strict'
-import { fromTrack, validateArrangement, join } from '../src/sequence'
+import { fromTrack, validateArrangement, join, reorderParagraphs } from '../src/sequence'
 import { initial, edit, buildPlan, tokenize, transcript, type Token } from '../src/edl'
 import { tuneCut } from '../src/trim'
 import { roughItems } from '../src/rough'
@@ -195,6 +197,45 @@ test('inline corrections preserve outer clocks, word spacing and undo together w
     later.tokens.map((t) => t.text),
     ['北', '京', '丙'],
   )
+})
+test('a move cannot transfer a trim into different retained speech', () => {
+  const doc = make('A', 'B', 'C', 'D')
+  doc.tokens[1].deleted = true
+  doc.tokens = tuneCut(doc.tokens, 4, 0, 0, 200)
+  assert.throws(() => clipMove(doc, 2, 2, 4))
+  assert.throws(() => clipMove(doc, 3, 3, 2))
+  doc.tokens.forEach((t, i) => {
+    t.speaker = 'Voice ' + i
+  })
+  assert.throws(() => reorderParagraphs(doc, [0, 1, 3, 2]))
+  assert.deepEqual(
+    clipMove(doc, 1, 2, 4).doc.tokens.map((t) => t.text),
+    ['A', 'D', 'B', 'C'],
+  )
+})
+test('raw spelling survives a split even with incompatible unit counts or punctuation', () => {
+  for (const [raw, value] of [
+    ['text', '测评'],
+    ['短', 'a long transcription'],
+    ['Hello world', 'Hello,world'],
+    ['hello,world', 'hello world'],
+    ['旧名', '新名'],
+  ]) {
+    const corrected = replaceText(make(raw), 0, 0, value)
+    const next = applyTiming(corrected, 0, 0, fineTiming(corrected, 0, 0))
+    validateArrangement(next, [1])
+    assert.equal(textOf(next.tokens, 0, next.tokens.length - 1), value)
+    assert.equal(textOf(next.tokens, 0, next.tokens.length - 1, true), raw)
+  }
+})
+test('a missing native grapheme splitter never creates invisible joiner cuts', () => {
+  const original = Object.getOwnPropertyDescriptor(Intl, 'Segmenter')
+  try {
+    Object.defineProperty(Intl, 'Segmenter', { value: undefined, configurable: true })
+    assert.deepEqual(wordUnits('👩‍💻工作🇨🇳'), ['👩‍💻', '工', '作', '🇨🇳'])
+  } finally {
+    if (original) Object.defineProperty(Intl, 'Segmenter', original)
+  }
 })
 test('direct drag uses the original timeline, stops at locked tails and preserves source order', () => {
   const doc = make('one', 'two', 'three', 'four')

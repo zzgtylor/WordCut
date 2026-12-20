@@ -153,8 +153,8 @@ export function CutReviewDialog({
     <Modal className="studio-panel cut-review" title={tr('复核剪口', 'Review cuts')} close={close}>
       <p className="studio-hint">
         {tr(
-          '连播会顺序试听剪口前后。逐条接受或恢复，应用后一起生效。跳过的剪口保持原状。',
-          'Play each transition in order. Accept or restore individual cuts, then apply together. Skipped cuts stay as they were.',
+          '连播试听各剪口和微调建议。应用后可在主界面听到所有恢复和已接受的调整。跳过的剪口保持原状。',
+          'Play through cuts and proposed edges. Apply to hear restorations and accepted changes together in the editor. Skipped cuts stay as they were.',
         )}
       </p>
       <div className="review-top">
@@ -217,7 +217,8 @@ export function CutReviewDialog({
                 const next = new Map(tips)
                 next.delete(index)
                 setTips(next)
-                decide()
+                if (action === 'accept') decide()
+                else navigate(index)
               }}
             >
               {tr('撤回建议', 'Discard suggestion')}

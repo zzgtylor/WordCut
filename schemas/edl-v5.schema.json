@@ -136,6 +136,11 @@
           "originalText": {
             "type": "string"
           },
+          "originalPart": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 239
+          },
           "spaceBefore": {
             "type": "boolean"
           },

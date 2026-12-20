@@ -14,6 +14,8 @@ export interface Token extends Word {
   deleted: boolean
   /** Keep recognition and spelling corrections separate from media edits. */
   originalText?: string
+  /** Index within a split correction sharing one original spelling. */
+  originalPart?: number
   /** A spacing exception from the exact phrase the user chose to split. */
   spaceBefore?: boolean
   /** Offsets in ms, scoped to deletion or a particular shortened pause. */
@@ -424,7 +426,7 @@ export function edit(h: History, action: Edit): History {
       const originalText = t.originalText ?? t.text
       const text = backwards ? patch.from : patch.to
       tokens[i] = { ...t, text, originalText }
-      if (text === originalText) delete tokens[i].originalText
+      if (text === originalText && t.originalPart === undefined) delete tokens[i].originalText
     } else if (patch.type === 'rename') {
       tokens[i] = { ...t, speaker: backwards ? patch.from : patch.to }
     } else if (!t.protected) {
