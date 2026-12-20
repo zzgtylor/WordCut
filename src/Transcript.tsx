@@ -256,6 +256,7 @@ interface Props {
   suggestions: Suggestion[]
   review: (s: Suggestion, a: 'apply' | 'dismiss' | 'jump') => void
   repair?: () => void
+  align?: () => void
   correct: () => void
   rename: (s: string) => void
   jump: { idx: number } | null
@@ -284,6 +285,7 @@ export function Transcript({
   review,
   rename,
   repair,
+  align,
   correct,
   jump,
   resetGap,
@@ -693,6 +695,7 @@ export function Transcript({
               <Pencil size={14} /> {tr('校正文字', 'Correct word')}
             </button>
           )}
+          {align && !focusSuggestion && <button onClick={align}>{tr('逐字对齐', 'Align words')}</button>}
           {repair && !focusSuggestion && !(onlyGuarded && tokens[a].kind === 'word') && (
             <button onClick={repair} aria-label={tr('重新转写选区', 'Retranscribe selection')}>
               <AudioLines size={15} />

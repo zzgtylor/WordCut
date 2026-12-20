@@ -47,6 +47,7 @@ export type DialogName =
   | 'arrange'
   | 'repair'
   | 'trim'
+  | 'timing'
   | 'wave'
   | 'terms'
   | 'voices'

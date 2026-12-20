@@ -29,7 +29,16 @@ import {
 } from './edl'
 import { readKey, message } from './Dialogs'
 import { tr } from './i18n'
-import { otherTake, roughAction, roughItems, selectRows, refreshSelection, type RoughItem } from './rough'
+import { alignmentHints } from './mandarinRepairs'
+import {
+  quotationMask,
+  otherTake,
+  roughAction,
+  roughItems,
+  selectRows,
+  refreshSelection,
+  type RoughItem,
+} from './rough'
 import { usePlayer } from './player'
 import { VideoPreview } from './VideoPreview'
 import type { Track } from './project'
@@ -43,6 +52,7 @@ type Props = {
   track: Track
   demo: boolean
   initialSuggestions: Suggestion[]
+  align?: (i: number) => string
   close: () => void
   apply: (action: Edit, count: number) => void
 }
@@ -79,12 +89,18 @@ export function RoughDialog({
   track,
   demo,
   initialSuggestions,
+  align,
   close,
   apply,
 }: Props) {
   const { tokens } = history
   const [suggestions, setSuggestions] = useState(initialSuggestions)
   const gapsOnly = !!options.reviewGaps
+  const hints = useMemo(
+    () => (gapsOnly || !align ? [] : alignmentHints(tokens, quotationMask(tokens))),
+    [tokens, gapsOnly, !!align],
+  )
+  const [hint, setHint] = useState(0)
   const [swapped, setSwapped] = useState(new Set<string>())
   const [extra, setExtra] = useState(false)
   const standard = !gapsOnly && !extra
@@ -229,6 +245,37 @@ export function RoughDialog({
       title={gapsOnly ? tr('试听停顿', 'Review gaps') : tr('AI Rough Cut · 一键智能粗剪', 'AI Rough Cut')}
       close={close}
     >
+      {!!align && hints.length > 0 && (
+        <div className="timing-hint">
+          <span>
+            {tr(
+              '疑似改口或重复词共用一段时间，已保留。进入逐字对齐会离开粗剪，当前勾选不会应用。',
+              'Possible corrections or repeats share one timestamp. Kept for safety. Aligning leaves this preview without applying its choices.',
+            )}
+          </span>
+          <select
+            aria-label={tr('共用时间的文字', 'Shared timing')}
+            value={hint}
+            onChange={(e) => setHint(Number(e.target.value))}
+          >
+            {hints.map((n, k) => (
+              <option key={n} value={k}>
+                {fmt(tokens[n].start, true)} · {tokens[n].text.slice(0, 60)}
+              </option>
+            ))}
+          </select>
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={() => {
+              const issue = align(hints[hint])
+              if (issue) setError(issue)
+            }}
+          >
+            {tr('逐字对齐', 'Align shared timing')}
+          </button>
+        </div>
+      )}
       <div className="rough-summary">
         <div className="rough-time">
           <div>

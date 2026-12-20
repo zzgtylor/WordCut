@@ -17,6 +17,8 @@ import { HighlightsDialog } from './HighlightsDialog'
 import { SpeakerDialog } from './SpeakerDialog'
 import { TermsDialog } from './TermsDialog'
 import { WaveDialog } from './WaveDialog'
+import { TimingDialog } from './TimingDialog'
+import { fineTiming, selectionIssue, wordUnits, type Part } from './textTiming'
 import { TrimDialog } from './TrimDialog'
 import { RepairDialog } from './RepairDialog'
 import { ArrangeDialog } from './ArrangeDialog'
@@ -52,6 +54,7 @@ import './v2.css'
 import './rough.css'
 import './onDevice.css'
 import './studio.css'
+import './document.css'
 import { tr, language, setLanguage, type Language } from './i18n'
 import { ExportDialog } from './ExportDialog'
 import { Modal } from './Modal'
@@ -226,6 +229,25 @@ function Editor({
     lastBefore(tokens, (t) => t.start <= p.source),
   )
   const [a, b] = sel ? bounds(sel) : [-1, -1]
+  const [alignment, setAlignment] = useState<{ first: number; last: number; parts: Part[] }>()
+  const canEditText = useMemo(() => !locked && a >= 0 && !selectionIssue(doc, a, b), [doc, a, b, locked])
+  const canAlign = useMemo(
+    () =>
+      canEditText && (a !== b || (tokens[a].text.length <= 1200 && wordUnits(tokens[a].text).length > 1)),
+    [tokens, canEditText, a, b],
+  )
+  function align(first: number, last: number) {
+    try {
+      const parts = fineTiming(doc, first, last)
+      if (parts.length < 2) return tr('请再选相邻的字词。', 'Include another word to adjust timing.')
+      setAlignment({ first, last, parts })
+      setSel({ anchor: first, edge: last })
+      open('timing')
+      return ''
+    } catch (e) {
+      return e instanceof Error ? e.message : tr('无法对齐。', 'Cannot align this selection.')
+    }
+  }
   const [loadingDemo, setLoadingDemo] = useState<AbortController>()
   useEffect(() => () => loadingDemo?.abort(), [loadingDemo])
   async function switchLanguage(next: Language) {
@@ -770,6 +792,14 @@ function Editor({
             />
           }
           repair={locked ? undefined : () => open('repair')}
+          align={
+            canAlign
+              ? () => {
+                  const issue = align(a, b)
+                  if (issue) notify(issue)
+                }
+              : undefined
+          }
           correct={() => open('correct')}
           rename={(name) => {
             setSpeaker(name)
@@ -916,6 +946,7 @@ function Editor({
           track={track}
           demo={!!preset}
           initialSuggestions={preset?.suggestions ?? suggestions}
+          align={locked ? undefined : (i) => align(i, i)}
           close={close}
           apply={(action, count) => {
             p.pause()
@@ -963,6 +994,24 @@ function Editor({
           at={sel ? tokens[a].start : p.source}
           close={close}
           apply={(d, i) => compose(d, [], i)}
+        />
+      )}
+      {modal === 'timing' && alignment && (
+        <TimingDialog
+          initial={alignment.parts}
+          a={alignment.first}
+          b={alignment.last}
+          doc={doc}
+          buffer={track.buffer}
+          close={close}
+          apply={(d) =>
+            compose(
+              d,
+              [],
+              alignment.first,
+              tr('已更新字词时间，可单独选择剪辑。', 'Timing updated. Select individual units to cut.'),
+            )
+          }
         />
       )}
       {modal === 'trim' && edited.cuts.length > 0 && (
