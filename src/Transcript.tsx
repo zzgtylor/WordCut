@@ -498,7 +498,7 @@ export function Transcript({
   })
   useEffect(() => {
     const lines = scroller.current!.querySelector('.lines')!
-    let width = lines.getBoundingClientRect().width
+    let width = lines.clientWidth
     let frame = 0
     const observer = new ResizeObserver(([{ contentRect }]) => {
       if (width !== contentRect.width) {

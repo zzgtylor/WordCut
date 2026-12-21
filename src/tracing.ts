@@ -3,7 +3,7 @@
  * and VITE_LANGSMITH_API_KEY (self-hosted/dev builds — never ship a key in
  * the public GitHub Pages build). Metadata only: model, language, duration,
  * word count, success/failure. Never audio, transcript text, or file names. */
-const env = (import.meta as unknown as { env: Record<string, string | undefined> }).env
+const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {}
 
 export function tracingEnabled(): boolean {
   return env.VITE_LANGSMITH_TRACING === 'true' && Boolean(env.VITE_LANGSMITH_API_KEY)

@@ -511,7 +511,9 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
           digitEnd.test(before)
         )
           continue
-        const particle = particleContinuations[text]?.exec(after)
+        const particle = Object.hasOwn(particleContinuations, text)
+          ? particleContinuations[text].exec(after)
+          : null
         if (particle) {
           // 给 can belong to the previous word (自给, 补给, 交给).
           if (/[给給]/u.test(text) && /[自供补補交留送还還付分移转轉]/u.test(before.slice(-1))) continue
