@@ -2,6 +2,10 @@
 
 [Try WordCut](https://zzgtylor.github.io/WordCut/) · [Issues](https://github.com/zzgtylor/WordCut/issues) · [Discussions](https://github.com/zzgtylor/WordCut/discussions) · [How to contribute](./CONTRIBUTING.md)
 
+## In v0.6.1
+
+Long transcripts keep the playing word in view after a resize or a change to visible paragraphs. [Mandarin retake review](./docs/evaluate-retakes.md) still needs more independent examples. If you spot a miss, share an invented sentence with the word boundaries and the take you would keep.
+
 ## In v0.6.0
 
 [Cut part of a sentence](./docs/studio-preview.md#cut-part-of-a-sentence), correct the transcript in place, drag a selection or listen through the joins. Local transcription checks the audio for missed pauses. Mandarin corrections and quieter cut points stay under your control. A useful next test is to time a shared subtitle by hand and report which word, if any, sounded clipped.
@@ -31,6 +35,8 @@ We prioritize loss of edits, incorrect timing, missing words and failed recovery
 Try [the blind listening page](https://zzgtylor.github.io/WordCut/listening.html) or pick a [good first issue](https://github.com/zzgtylor/WordCut/labels/good%20first%20issue). For larger ideas, describe the editing workflow in [Discussions](https://github.com/zzgtylor/WordCut/discussions). We use these results to choose changes. There is no fixed delivery date.
 
 ## 中文
+
+0.6.1 改进长文稿定位和本地转写缓存。中文补查仍有漏检，欢迎用虚构例句标明时间边界和应保留的那一遍。
 
 0.6.0 加入[逐字对齐、原位改字和拖动片段](./docs/studio-preview.md#精剪一句话)，也支持补查停顿、中文改口与剪口连播。欢迎报告哪一个字在试听或导出时听起来被截短。
 

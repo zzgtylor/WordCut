@@ -2,7 +2,7 @@ import { env, pipeline, Tensor, type AutomaticSpeechRecognitionPipeline } from '
 import { whisperSamples, quietSplit, activeTail, decodingLoop, type Chunk } from './localAsrAudio'
 import type { AsrRequest, AsrResponse } from './localAsr'
 import { modelPath, isModelCached, runtimeUrl, trackModel } from './localModel'
-import manifest from './localModels.json'
+import manifest from './localModels.json' with { type: 'json' }
 
 const send = (msg: AsrResponse) => self.postMessage(msg)
 let engine: AutomaticSpeechRecognitionPipeline
@@ -60,7 +60,7 @@ async function load(args: Extract<AsrRequest, { type: 'load' }>) {
     env.useBrowserCache = false
   }
   const wasm = env.backends.onnx.wasm!
-  wasm.wasmPaths = new URL('./ort/', base).href
+  wasm.wasmPaths = new URL('.', runtimeUrl(args.base)).href
   wasm.numThreads = 1
   type Adapter = {
     isFallbackAdapter?: boolean

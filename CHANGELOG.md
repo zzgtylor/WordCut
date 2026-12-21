@@ -2,6 +2,23 @@
 
 See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versioned downloads. Changes on `main` can precede a release.
 
+## v0.6.1 · 2026-12-21
+
+- Keep the playing word visible when a long transcript reflows or whole deleted paragraphs are hidden. Search and seek now align the word after its paragraph appears. A manual scroll or a newer jump takes priority.
+- Load the ONNX WebAssembly runtime and its JavaScript loader from one content-versioned directory. Self-hosters should deploy the entire `dist/` together. The first local transcription after upgrading may fetch the runtime again.
+- Optional Mandarin review catches more repeated function words and interrupted openings. Each suggestion still needs individual approval. [CS2W results](./docs/evaluate-retakes.md#public-mandarin-conversations): three more exact validation matches, no change on the test split.
+- Extended MCP discovery and call tests for `fps`. It remains optional and valid only for `xml` and `fcpxml`.
+
+Job v1 and EDL v5 are unchanged. Keep the original media and a JSON backup. To roll back, use [v0.6.0](https://github.com/zzgtylor/WordCut/releases/tag/v0.6.0) with the backup made before upgrading.
+
+Thanks for the detailed feedback in [TanStack Virtual](https://github.com/TanStack/virtual/discussions/1477), [Vite](https://github.com/vitejs/vite/discussions/24521) and [Zod](https://github.com/colinhacks/zod/discussions/6850).
+
+### 中文
+
+长文稿改变宽度或隐藏已删段落时，跟随播放会重新定位到当前词。搜索或跳转到未显示的段落时，先显示段落，再定位到词。手动滚动可以暂停跟随。
+
+本地转写的 WASM 和加载器使用同一个版本目录。自托管请整体更新 `dist/`，升级后首次转写可能重新下载运行时。中文补查能提示更多重复虚词和中断开头，仍需逐条试听确认。验证集多命中 3 处，测试集仍为 145/553。MCP 帧率参数保持可选，仅适用于 XML 和 FCPXML。工程格式不变，升级前请保留原片及 JSON 备份，回退时用 v0.6.0 打开旧备份。
+
 ## v0.6.0 · 2026-12-20
 
 - Split a subtitle into Chinese characters or words. Listen to neighboring units, move a boundary to the millisecond or estimate boundaries from quieter points. Check the result by ear, especially on translations.

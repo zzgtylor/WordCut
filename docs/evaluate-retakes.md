@@ -51,6 +51,10 @@ Only new local Mandarin transcriptions can adjust the edges of an explicit resta
 | Validation, v0.6.0 with extra review | 588 | 359 | 268 | 172 | 55 | 41 | 416 |
 | Test, v0.6.0 default | 553 | 280 | 53 | 23 | 19 | 11 | 530 |
 | Test, v0.6.0 with extra review | 553 | 280 | 209 | 145 | 22 | 42 | 408 |
+| Validation, v0.6.1 with extra review | 588 | 359 | 271 | 175 | 55 | 41 | 413 |
+| Test, v0.6.1 with extra review | 553 | 280 | 209 | 145 | 22 | 42 | 408 |
+
+**v0.6.1, Node.js 26.15.1.** Rerunning v0.6.0 on this runtime reproduced both splits. The optional pass now considers repeated function words in context (他｜被｜被｜选中了) and a separately timed pronoun before a joined restart (我｜我当时还在北京). The latter can only offer the isolated pronoun and is covered by [handwritten tests](../tests/moreRepeats.test.ts), not the character-timed scorer. After development on training and validation examples, validation gained three exact matches; the test split showed no aggregate improvement. Default counts were unchanged. All proposals on these splits still required individual confirmation.
 
 The [baseline](https://github.com/zzgtylor/WordCut/commit/d3b7e5d81e396674cf56f4b5123ad7116d5513d5) is a development build immediately before the short repeat rule. We used training and validation data for development and then fetched the test split to measure the default rule. Its low aggregate match count prompted an extra review option. We developed that pass with training and validation text and handwritten cases before rerunning the same test split. Both results use the same transcripts. An independent replication still needs new data.
 
@@ -97,4 +101,6 @@ Only the transcript enters detection. Each Unicode code point gets 0.25 seconds 
 
 在「AI Rough Cut · 一键智能粗剪」里，如果出现「补查短重复」，可以打开独立列表试听。两遍都要有明确的时间边界。切换要剪的一遍后请重新确认。v0.6.0 新增部分主语重复、未说完的开头和明确的更正提示。复测同一批文字，补查后的验证集精确命中从 168 增至 172，测试集从 144 增至 145，仍漏掉 408 处。测试集 209 条建议都需要单独勾选。补查仅应用当前列表里的选择，返回常规粗剪会清空补查勾选并保留原选择。此评估不衡量真实录音的转写准确率或剪口听感。
 
-例如“经｜经｜济方面”中的两个“经”都有独立时间戳时，补查会检查剪掉一个字后“经济”是否完整。“读读书”这类正常叠词会跳过。表格使用 Node.js 24.18.1，浏览器的中文分词结果可能不同。即使浏览器无法判断词界，也会阻止模型建议同时剪掉这两个相邻的字。
+例如“经｜经｜济方面”中的两个“经”都有独立时间戳时，补查会检查剪掉一个字后“经济”是否完整。“读读书”这类正常叠词会跳过。已发布版本的表格使用 Node.js 24.18.1，浏览器的中文分词结果可能不同。即使浏览器无法判断词界，也会阻止模型建议同时剪掉这两个相邻的字。
+
+**v0.6.1（Node.js 26.15.1）**：在同一环境复测 v0.6.0，结果与表格一致。补查结合后文识别“他｜被｜被｜选中了”一类重复。遇到“我｜我当时还在北京”，只提示试听单独的第一个“我”，不剪后面共用时间戳的整句。后者由手写样例验证，逐字计时的语料不能衡量这种情况。补查在验证集多命中 3 处，测试集仍为 145/553，未匹配建议仍为 42 条；默认模式的统计没有变化。

@@ -53,7 +53,19 @@ test('MCP rejects an ignored subtitle fps like the CLI and supports XML fps', as
   const schema = tools.find((tool) => tool.name === 'wordcut_export').inputSchema
   assert.deepEqual(schema.if, { required: ['fps'] })
   assert.deepEqual(schema.then.properties.format.enum, ['xml', 'fcpxml'])
-  const run = (format, fps) => client.callTool({ name: 'wordcut_export', arguments: { job, format, fps } })
+  // A tool host may only forward properties and required to a model.
+  const { properties, required } = schema
+  assert.match(properties.fps.description, /xml and fcpxml only/i)
+  assert.equal(properties.fps.type, 'number')
+  assert.equal(properties.fps.exclusiveMinimum, 0)
+  assert.equal(properties.fps.maximum, 240)
+  assert.ok(!required.includes('fps'))
+  const withHash = { ...job, sources: job.sources.map((s) => ({ ...s, sha256: 'a'.repeat(64) })) }
+  const run = (format, fps) =>
+    client.callTool({ name: 'wordcut_export', arguments: { job: withHash, format, fps } })
+  for (const format of ['txt', 'srt', 'vtt', 'edl', 'plan', 'xml', 'fcpxml']) {
+    assert.ok(!(await run(format)).isError, format)
+  }
   for (const format of ['txt', 'srt', 'vtt', 'edl', 'plan']) {
     const bad = await run(format, 25)
     assert.ok(bad.isError)
@@ -61,7 +73,8 @@ test('MCP rejects an ignored subtitle fps like the CLI and supports XML fps', as
   }
   for (const format of ['xml', 'fcpxml']) {
     assert.match((await run(format, 240)).content[0].text, /<(xmeml|fcpxml)/)
-    assert.ok((await run(format, 241)).isError)
+    assert.match((await run(format, 29.97)).content[0].text, /<(xmeml|fcpxml)/)
+    for (const fps of [0, -1, 241, '25', null]) assert.ok((await run(format, fps)).isError)
   }
   assert.equal((await run('srt')).content[0].text, exportEdit(job, 'srt'))
 })

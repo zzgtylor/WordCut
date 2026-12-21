@@ -284,6 +284,18 @@ const lexicalWords = (() => {
   const words = new Intl.Segmenter('zh-Hans', { granularity: 'word' })
   return typeof words.segment('').containing === 'function' ? words : null
 })()
+// These particles need a grammatical continuation: neither a bare
+// doubled character nor a repeated verb (看看, 走走) is enough.
+const particleContinuations: Record<string, RegExp> = {
+  又: /^(?:[开開]始|重新|回到|[发發][现現]|[变變]成|比[较較]|出[现現]|想起|[会會把要是有在能去来來])/u,
+  被: /^(?:[选選]中|要求|安排|邀请|邀請|通知|重新|[称稱][作為为]|[发發][现現]|[认認][为為]|[这這那他她人])/u,
+  把: /^[这這那它他她]/u,
+  才: /^(?:知道|[发發][现現]|[开開]始|[准準][备備]|明白|看到)/u,
+  所: /^(?:知道|[说說做想需提指謂谓])/u,
+  像: /^(?:[现現]在|[我你他她][们們]|[这這那][样樣])/u,
+  给: /^[我你他她它][们們]?\p{Script=Han}/u,
+  給: /^[我你他她它][们們]?\p{Script=Han}/u,
+}
 const clipped =
   /^(?:所[以有]|自[己身]|每[个個次天年周月]|反正|另外|特[别別]|[当當][然时時初]|可[能以]|只[有是要]|[虽雖]然|[应應][该該]|其[实實]|[现現]在|[然以][后後]|比[较較]|因[为為]|如果|而且|包括|或[者是]|[总總]之)/u
 const protectedText = /[不勿未没沒别別無无非莫甭禁唔零〇一二三四五六七八九十百千万萬亿億两兩]/u
@@ -405,7 +417,13 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
         /^[我你他她咱][们們]?(?:本[来來]|原本|打算|[准準][备備]|[计計][划劃]|希望|[决決]定|[发發][现現]|[觉覺]得|知道|[记記]得)$/u.test(
           opening,
         )
-      if (!run && !restart) continue
+      // A single clipped pronoun can precede a joined timestamp such
+      // as 我 | 我当时… . Never offer the joined take as an alternative.
+      const joined =
+        opening === subject &&
+        tokens[j + 1]?.text.trim().startsWith(subject) &&
+        tokens[j + 1].text.trim().length > 1
+      if (!run && !restart && !joined) continue
       const lead = run ? subject : opening
       let phrase = '',
         last = j
@@ -413,6 +431,7 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
         const t = tokens[k]
         if (
           blocked(k) ||
+          !(t.end > t.start) ||
           t.waveCut ||
           t.trim ||
           t.keep !== undefined ||
@@ -426,6 +445,15 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
       }
       if (!phrase.startsWith(lead)) continue
       const tail = phrase.slice(lead.length)
+      if (
+        joined &&
+        (!/^(?:[当當][时時]|[现現]在|之前|以前|已[经經]|本[来來]|原本|[刚剛]才)\p{Script=Han}/u.test(
+          tail,
+        ) ||
+          /[不未勿没沒别別無无非莫甭禁唔]/u.test(tail) ||
+          tail.slice(2).startsWith(phrase.slice(0, 3)))
+      )
+        continue
       if (
         !/^\p{Script=Han}/u.test(tail) ||
         tail.startsWith(lead) ||
@@ -483,11 +511,31 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
           digitEnd.test(before)
         )
           continue
-        if (!clipped.test(text + after) && !repeatsWordStart(before, text, after)) continue
-        // The same syllable may complete the previous word (原因 | 因为).
-        // If no segmenter can confirm a boundary, skip this extra hint.
+        const particle = particleContinuations[text]?.exec(after)
+        if (particle) {
+          // 给 can belong to the previous word (自给, 补给, 交给).
+          if (/[给給]/u.test(text) && /[自供补補交留送还還付分移转轉]/u.test(before.slice(-1))) continue
+          if (
+            /[吗嗎呢吧不未勿没沒别別無无非莫甭禁唔]/u.test(after) ||
+            (text === '又' && after.includes('又'))
+          )
+            continue
+          // A two-character cue may span two ASR timestamps. Both must
+          // be usable; an edited or locked suffix is not evidence.
+          let n = 0
+          for (let k = last + 1; n < particle[0].length && follows(k); k++) {
+            const t = tokens[k]
+            if (blocked(k) || t.trim || t.waveCut || t.keep !== undefined || !(t.end > t.start)) break
+            n += t.text.trim().length
+          }
+          if (n < particle[0].length) continue
+        } else if (!clipped.test(text + after) && !repeatsWordStart(before, text, after)) continue
+        // Some segmenters join 我把 and 我又. A stand-alone subject
+        // is already a boundary, unlike the end of a noun (人才, 棉被).
+        const subjectBoundary = particle && /^[我你他她它咱][们們]?$/u.test(before)
         if (
           before &&
+          !subjectBoundary &&
           lexicalWords?.segment(before + text).containing(before.length)?.index !== before.length
         )
           continue

@@ -1,11 +1,12 @@
 // Fetch public model assets at build time. The shipped app only reads its own
 // static files. Do not change the path prefix without also invalidating old caches.
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile, rm, copyFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, writeFile, rm, readdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import manifest from '../src/localModels.json' with { type: 'json' }
+import { runtimeDir, loaderName } from '../src/runtimePath.ts'
 
 const { models, runtime } = manifest
 
@@ -37,15 +38,32 @@ async function prepare({ name: model, revision }, [name, sha]) {
     }
   }
 }
-const ort = join(root, 'public/ort')
-await mkdir(ort, { recursive: true })
-for (const extension of ['mjs', 'wasm']) {
-  const name = 'ort-wasm-simd-threaded.jsep.' + extension
-  await copyFile(join(root, 'node_modules/@huggingface/transformers/dist', name), join(ort, name))
-}
-const wasm = await readFile(join(ort, runtime.name))
-if (wasm.length !== runtime.bytes || digest(wasm) !== runtime.sha256)
+// Only prune our two generated files, not arbitrary files under public/.
+const dist = join(root, 'node_modules/@huggingface/transformers/dist')
+const wasm = await readFile(join(dist, runtime.name))
+const loader = await readFile(join(dist, loaderName))
+if (
+  wasm.length !== runtime.bytes ||
+  digest(wasm) !== runtime.sha256 ||
+  digest(loader) !== runtime.loaderSha256
+)
   throw new Error('Update the pinned ONNX runtime in src/localModels.json')
+const ort = join(root, 'public', runtimeDir)
+await mkdir(ort, { recursive: true })
+for (const [file, data] of [
+  [runtime.name, wasm],
+  [loaderName, loader],
+]) {
+  await writeFile(join(ort, file), data)
+  // Remove the former unversioned location and old generated pairs so
+  // Vite cannot copy stale runtimes into subsequent production builds.
+  const parent = join(root, 'public/ort')
+  await rm(join(parent, file), { force: true })
+  for (const entry of await readdir(parent, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !/^[a-f0-9]{12}-[a-f0-9]{12}$/.test(entry.name)) continue
+    if (`ort/${entry.name}/` !== runtimeDir) await rm(join(parent, entry.name, file), { force: true })
+  }
+}
 for (const model of Object.values(models)) {
   const lengths = await Promise.all(Object.entries(model.files).map((file) => prepare(model, file)))
   if (lengths.reduce((sum, n) => sum + n, 0) !== model.bytes)

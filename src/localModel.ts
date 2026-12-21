@@ -1,5 +1,6 @@
 import { tr } from './i18n'
-import manifest from './localModels.json'
+import manifest from './localModels.json' with { type: 'json' }
+import { runtimeDir } from './runtimePath'
 
 export type LocalModel = keyof typeof manifest.models
 const { models, runtime } = manifest
@@ -7,8 +8,7 @@ const modelBytes = (model: LocalModel) => models[model].bytes + runtime.bytes
 export const modelMB = (model: LocalModel) => Math.round(modelBytes(model) / 1e6)
 export const modelPath = (model: LocalModel, base: string) =>
   new URL('./models/' + models[model].revision.slice(0, 8) + '/', base).href
-export const runtimeUrl = (base: string) =>
-  new URL('./ort/' + runtime.name + '?v=' + runtime.sha256.slice(0, 12), base).href
+export const runtimeUrl = (base: string) => new URL(runtimeDir + runtime.name, base).href
 
 // Only inspect request metadata. A preflight must not read large ONNX blobs or
 // start a download when the user is still choosing a model.

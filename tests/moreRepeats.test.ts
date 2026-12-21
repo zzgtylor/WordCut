@@ -557,6 +557,148 @@ test('extra clause hints protect deliberate repetition, quotes, negation and unc
     assert.deepEqual(extra(list), [])
   }
 })
+test('an isolated subject before a joined time phrase leaves the entire second timestamp intact', () => {
+  for (const source of [
+    '我|我当时还在北京。',
+    '我，|我已经准备好了。',
+    '她|她現在開始錄音。',
+    '你|你之前|也来过。',
+    '我|我当|时还在北京。',
+  ]) {
+    const tokens = timed(source.split('|'))
+    const rows = extra(tokens)
+    assert.deepEqual(
+      rows.map((r) => [r.start, r.end, r.reviewFirst, r.alternate]),
+      [[0, 0, true, undefined]],
+      source,
+    )
+    assert.deepEqual(roughItems(tokens), [])
+    assert.equal(selectRows(new Set(), rows, true).size, 0)
+    const h = initial(tokens)
+    assert.equal(edit(h, roughAction(rows)), h)
+    const cut = edit(h, roughAction(rows, 0.3, { confirmedRepeats: [rows[0].id] }))
+    assert.deepEqual(
+      cut.tokens.filter((t) => !t.deleted),
+      tokens.slice(1),
+    )
+    assert.deepEqual(edit(cut, { type: 'undo' }).tokens, tokens)
+    assert.deepEqual(roughItems(tokens, [{ start: 1, end: 1, reason: 'model' }], options), rows)
+  }
+  for (const source of [
+    '他|他当时没去。',
+    '我|我当时去了吗？',
+    '她说，|我|我当时在家。',
+    '给|我|我之前的录音。',
+    '我|我们已经准备好了。',
+    '我|我的同事已经来了。',
+    '我|我现在。',
+    '我|我之前我之前说过。',
+    '我|我之前|不去。',
+    '我我当时在北京。',
+    '“我|我之前见过。”',
+  ])
+    assert.deepEqual(extra(timed(source.split('|'))), [], source)
+  for (const change of [
+    { speaker: 'B' },
+    { reviewBefore: true },
+    { breakBefore: true },
+    { waveCut: true },
+    { deleted: true },
+    { protected: true },
+    { keep: 0.1 },
+    { start: 0.1 },
+    { end: 0.3 },
+  ]) {
+    const tokens = timed(['我', '我当时还在北京。'])
+    Object.assign(tokens[1], change)
+    assert.deepEqual(extra(tokens), [], JSON.stringify(change))
+  }
+})
+
+test('repeated function words need a grammatical continuation and separate consent', () => {
+  for (const source of [
+    '我们|又|又|开始录了。',
+    '项目|又|又|重新启动了。',
+    '他|被|被|选中了。',
+    '我|把|把|这段剪掉。',
+    '他|才|才|知道这件事。',
+    '我们|所|所|说的内容。',
+    '像|像|我们这样。',
+    '她|被|被|要|求|签字。',
+    '我|给|给|他们发邮件。',
+    '你|被|被|邀请参加节目。',
+    '预算|又|又|比较紧张。',
+    '我们|所|所|知道的内容。',
+  ]) {
+    const tokens = timed(source.split('|'))
+    const start = source.startsWith('像') ? 0 : 1
+    const rows = extra(tokens)
+    assert.deepEqual(
+      rows.map((r) => [r.start, r.end, r.reviewFirst]),
+      [[start, start, true]],
+      source,
+    )
+    assert.deepEqual(roughItems(tokens), [])
+    assert.equal(selectRows(new Set(), rows, true).size, 0)
+    const h = initial(tokens)
+    assert.equal(edit(h, roughAction(rows)), h)
+    const cut = edit(h, roughAction(rows, 0.3, { confirmedRepeats: [rows[0].id] }))
+    assert.deepEqual(
+      cut.tokens.filter((t) => !t.deleted),
+      tokens.filter((_, i) => i !== start),
+    )
+    assert.deepEqual(edit(cut, { type: 'undo' }).tokens, tokens)
+    const model = [{ start, end: start + 1, reason: 'model' }]
+    assert.deepEqual(roughItems(tokens, model, options), rows)
+  }
+})
+
+test('short function word checks avoid emphasis, word boundaries, and unsafe completions', () => {
+  for (const source of [
+    '他|又|又|高又瘦。',
+    '这|把|把|手很贵。',
+    '一|把|把|这些书分好。',
+    '他|被|被|子盖住了。',
+    '这张照|像|像|我们吗？',
+    '人|才|才|知道这件事。',
+    '诊|所|所|说的内容。',
+    '洁白的棉|被|被|选中了。',
+    '老师说，|又|又|开始录了。',
+    '我|又|又|不去了。',
+    '我|把|把|这件事忘了吗？',
+    '“被|被|要求签字。”',
+    '昨天|又|又|又|开始了。',
+    '我|又又|开始录了。',
+    '我|又|又开始录了。',
+    '我|又|又|开始|不|想说了。',
+    '他|被|被|要求|别走。',
+    '他|被|被|选|中|吗？',
+    '给|给|给|他们。',
+    '自|给|给|我带来安慰。',
+    '他|被|被|告知下周再来。',
+  ])
+    assert.deepEqual(extra(timed(source.split('|'))), [], source)
+  for (const change of [
+    { speaker: 'B' },
+    { breakBefore: true },
+    { reviewBefore: true },
+    { protected: true },
+    { deleted: true },
+    { waveCut: true },
+    { keep: 0.1 },
+    { trim: { left: 0, right: 0, keep: 0 } },
+  ]) {
+    for (const index of [1, 2, 3]) {
+      const t = timed(['他', '被', '被', '选中了。'])
+      Object.assign(t[index], change)
+      assert.deepEqual(extra(t), [], JSON.stringify([index, change]))
+    }
+    const split = timed(['他', '被', '被', '要', '求', '签字。'])
+    Object.assign(split[4], change)
+    assert.deepEqual(extra(split), [], JSON.stringify(change))
+  }
+})
+
 test('a familiar connective needs a short context and an untouched completion too', () => {
   for (const patch of [{ trim: { left: 0, right: 0, keep: 0 } }, { waveCut: true }, { keep: 0.2 }]) {
     const t = timed(['请先，', '所', '所', '有文件。'])

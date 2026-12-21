@@ -2,6 +2,8 @@ import { test, expect, type Locator, type Page, type TestInfo } from '@playwrigh
 import { recordUnexpectedRequests } from './browserRequests'
 import { readFile } from 'node:fs/promises'
 import { Input, BlobSource, MP4 } from 'mediabunny'
+import manifest from '../src/localModels.json' with { type: 'json' }
+import { runtimeDir, loaderName } from '../src/runtimePath'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const dialog = (page: Page) => page.getByRole('dialog')
@@ -68,6 +70,17 @@ for (const model of ['base', 'tiny'] as const) {
   test(`LibriSpeech WER and private on-device transcription with ${model}`, async ({ page }, info) => {
     test.setTimeout(330000)
     const { unexpected, models } = await enter(page)
+    const runtimeRequests: string[] = []
+    page.context().on('request', (request) => {
+      const url = new URL(request.url())
+      if (url.pathname.includes('/ort/')) runtimeRequests.push(url.href)
+    })
+    // A returning visitor still has the previous cache key. Even a stale
+    // response with the right byte count must not win over the new pair.
+    await page.evaluate(async ({ name, bytes, sha256 }) => {
+      const cache = await caches.open('transformers-cache')
+      await cache.put(`./ort/${name}?v=${sha256.slice(0, 12)}`, new Response(new Uint8Array(bytes)))
+    }, manifest.runtime)
     const select = page.getByLabel('Local model')
     await expect(select).toHaveValue('base')
     if (model === 'tiny') await select.selectOption('tiny')
@@ -95,6 +108,12 @@ for (const model of ['base', 'tiny'] as const) {
     expect(wer).toBeLessThanOrEqual(model === 'base' ? 0.2 : 0.65)
     expect(models.filter((url) => url.endsWith('.onnx'))).toHaveLength(2)
     expect(models.every((url) => url.includes('whisper-' + model + '/'))).toBe(true)
+    const dir = new URL(runtimeDir, info.project.use.baseURL)
+    expect(runtimeRequests.filter((url) => url.endsWith('.wasm'))).toEqual([
+      new URL(manifest.runtime.name, dir).href,
+    ])
+    expect(runtimeRequests).toContain(new URL(loaderName, dir).href)
+    expect(runtimeRequests.every((url) => url.startsWith(dir.href))).toBe(true)
     await page.screenshot({ path: info.outputPath('speech.png') })
     await button(page, 'Import').click()
     await select.selectOption(model)

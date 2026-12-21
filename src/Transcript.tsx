@@ -11,6 +11,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useCallback,
   useEffectEvent,
   type PointerEvent,
 } from 'react'
@@ -355,7 +356,10 @@ export function Transcript({
   const large = rows.length > 110
   const editingRow =
     large && inline?.tokens === tokens ? lastBefore(rows, (row) => row.first <= inline.first) : -1
+  // Filtering whole rows must not transfer their measured heights to survivors.
+  const getItemKey = useCallback((i: number) => rows[i].first, [rows])
   const virtual = useVirtualizer({
+    getItemKey,
     count: large ? rows.length : 0,
     getScrollElement: () => scroller.current,
     estimateSize: () => 151,
@@ -424,21 +428,45 @@ export function Transcript({
     if (large) reveal(a, true)
   }
   const onlyGuarded = !!sel && a === b && tokens[a].protected
-  function reveal(i: number, force = false) {
+  // A virtual scroll targets a paragraph, not the word inside it. A newer
+  // request or user gesture must win even if the old callback is queued.
+  const revealId = useRef(0)
+  function cancelReveal() {
+    revealId.current++
+    virtual.cancelScroll()
+  }
+  useLayoutEffect(() => cancelReveal, [rows, search, q])
+  function reveal(i: number, force = false, behavior: ScrollBehavior = 'smooth') {
     const sc = scroller.current
     if (!sc) return
-    const el = sc.querySelector<HTMLElement>('[data-idx="' + i + '"]')
-    if (!el) {
-      if (large) {
-        const row = lastBefore(rows, (r) => r.first <= i)
-        if (row >= 0) virtual.scrollToIndex(row, { align: 'center' })
-      }
-      return
+    cancelReveal()
+    if (!tokens[i] || (!show && tokens[i].deleted)) return
+    const id = revealId.current
+    const selector = `[data-idx="${i}"]`
+    function position(el: HTMLElement, view: HTMLElement, motion: ScrollBehavior) {
+      const r = el.getBoundingClientRect(),
+        v = view.getBoundingClientRect()
+      if (force || r.top < v.top + 8 || r.bottom > v.bottom - 42)
+        view.scrollTo({ top: view.scrollTop + r.top - v.top - v.height * 0.34, behavior: motion })
     }
-    const r = el.getBoundingClientRect(),
-      v = sc.getBoundingClientRect()
-    if (force || r.top < v.top + 8 || r.bottom > v.bottom - 42)
-      sc.scrollTo({ top: sc.scrollTop + r.top - v.top - v.height * 0.34, behavior: 'smooth' })
+    const el = sc.querySelector<HTMLElement>(selector)
+    // During a width change the virtualizer may still compensate for
+    // remeasured rows above us. Let it settle before aligning the word.
+    if (el && (!large || behavior !== 'instant')) return position(el, sc, behavior)
+    if (!large) return
+    const row = lastBefore(rows, (r) => r.first <= i)
+    if (row < 0 || rows[row].last < i) return
+    virtual.scrollToIndex(row, {
+      align: 'center',
+      onSettled(reached) {
+        if (!reached || id !== revealId.current) return
+        requestAnimationFrame(() => {
+          if (id !== revealId.current || drag.current || scroller.current !== sc) return
+          const word = sc.querySelector<HTMLElement>(selector)
+          if (word) position(word, sc, 'instant')
+        })
+      },
+    })
   }
   useLayoutEffect(() => {
     // Make room for the selection bar only after the pointer is released.
@@ -463,8 +491,28 @@ export function Transcript({
     }
   }, [jump])
   useEffect(() => {
-    if (follow && !drag.current && (playing || !sel)) reveal(current)
-  }, [current, playing, follow])
+    if (follow && !drag.current && (playing || !sel) && !search) reveal(current)
+  }, [current, playing, follow, show])
+  const refollow = useEffectEvent(() => {
+    if (playing && follow && !drag.current && !search && !inline) reveal(current, false, 'instant')
+  })
+  useEffect(() => {
+    const lines = scroller.current!.querySelector('.lines')!
+    let width = lines.getBoundingClientRect().width
+    let frame = 0
+    const observer = new ResizeObserver(([{ contentRect }]) => {
+      if (width !== contentRect.width) {
+        cancelAnimationFrame(frame)
+        frame = requestAnimationFrame(() => refollow())
+      }
+      width = contentRect.width
+    })
+    observer.observe(lines)
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
+  }, [])
   function selectMatch(index: number) {
     setMatch(index)
     const hit = matches[index]
@@ -500,6 +548,7 @@ export function Transcript({
   }
   function startDrag(e: PointerEvent<HTMLDivElement>) {
     if (!e.isPrimary || e.button !== 0) return
+    cancelReveal()
     const target = e.target as Element
     if (target.closest('.inline-correction')) return
     setInline(null)
@@ -748,9 +797,11 @@ export function Transcript({
           }
         }}
         onWheel={() => {
+          cancelReveal()
           if (playing) setFollow(false)
         }}
         onTouchMove={() => {
+          cancelReveal()
           if (playing) setFollow(false)
         }}
         onClick={(e) => {
