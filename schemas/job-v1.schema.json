@@ -357,5 +357,5 @@
     "sources"
   ],
   "additionalProperties": false,
-  "$id": "https://raw.githubusercontent.com/zzgtylor/WordCut/v0.6.0/schemas/job-v1.schema.json"
+  "$id": "https://raw.githubusercontent.com/zzgtylor/WordCut/v0.6.1/schemas/job-v1.schema.json"
 }

@@ -11,7 +11,12 @@ test('both multilingual q8 options use pinned, distinct, same-origin models with
   assert.equal(modelMB('tiny'), 65)
   assert.equal(modelMB('base'), 101)
   assert.notEqual(modelPath('tiny', base), modelPath('base', base))
-  assert.ok(runtimeUrl(base).startsWith(base + 'ort/'))
+  // HTTP caches may ignore the query. The URL path must version both
+  // the binary and its sibling JS loader, including on a subpath.
+  const url = new URL(runtimeUrl(base))
+  assert.match(url.pathname, /^\/WordCut\/ort\/[^/]+\/ort-wasm-simd-threaded\.jsep\.wasm$/)
+  assert.equal(url.search, '')
+  assert.equal(runtimeUrl(base + 'index.html'), url.href)
   for (const id of ['tiny', 'base'] as const) {
     const model = models[id]
     assert.equal(model.name, 'Xenova/whisper-' + id)
@@ -69,6 +74,9 @@ test('cache hints require all selected files and work with blocked CacheStorage'
       },
     },
   })
+  assert.equal(await isModelCached('base', base), false)
+  keys.push({ url: base + 'ort/' + runtime.name + '?v=' + runtime.sha256.slice(0, 12) })
+  keys.push({ url: base + 'ort/previous/' + runtime.name })
   assert.equal(await isModelCached('base', base), false)
   keys.push({ url: runtimeUrl(base) })
   assert.equal(await isModelCached('base', base), true)

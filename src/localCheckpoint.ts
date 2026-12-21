@@ -1,6 +1,6 @@
 import type { Word } from './edl'
 import { mergeWindow, windows, type AsrWindow } from './localAsrAudio'
-import models from './localModels.json'
+import models from './localModels.json' with { type: 'json' }
 import type { LocalModel } from './localModel'
 
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000

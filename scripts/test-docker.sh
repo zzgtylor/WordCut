@@ -33,7 +33,10 @@ curl -fsS "$url/voice/before.wav" -o "$temp/voice.wav"
 cmp "$temp/voice.wav" public/voice/before.wav
 curl -fsS "$url/demo-en.mp3" -o "$temp/demo.mp3"
 cmp "$temp/demo.mp3" public/demo-en.mp3
-curl -fsSI "$url/ort/ort-wasm-simd-threaded.jsep.wasm" | grep -i 'application/wasm'
+# Check the actual versioned pair in the image, without needing Node on the host.
+wasm="$(docker exec "$server" sh -c 'cd /srv/wordcut && set -- ort/*/*.wasm && test "$#" = 1 && test -f "$1" && echo "$1"')"
+curl -fsSI "$url/$wasm" | grep -i 'application/wasm'
+curl -fsSI "$url/${wasm%.wasm}.mjs" | grep -Ei '(java|ecma)script'
 curl -fsS -r 0-31 "$url/examples/before.mp4" > "$temp/range"
 test "$(wc -c < "$temp/range")" -eq 32
 curl -fsS "$url/models/5332fcc3/Xenova/whisper-tiny/config.json" | grep '"whisper"'
