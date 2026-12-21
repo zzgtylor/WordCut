@@ -7,6 +7,7 @@ import type { Word } from './edl'
 import { language, tr, type Language } from './i18n'
 import { decodingLoop, alignedWords, mergeWindow, readMono, windows, type Chunk } from './localAsrAudio'
 import type { AudioSource } from './source'
+import { traceRun } from './tracing'
 
 export type LocalLanguage = 'auto' | Language
 export type DeviceChoice = 'cpu' | 'auto'
@@ -94,6 +95,19 @@ function localError(loading: boolean) {
 /** Sequential local inference. Only a bounded mono window enters the worker.
  * Termination also cancels in-flight model downloads or synchronous WASM inference. */
 export async function transcribeLocal(source: AudioSource, options: LocalAsrOptions = {}): Promise<Word[]> {
+  const startTime = new Date()
+  const inputs = { model: options.model ?? 'tiny', language: options.language ?? 'auto', duration_s: Math.round(source.duration) }
+  try {
+    const words = await transcribeLocalInner(source, options)
+    void traceRun('wordcut.transcribe_local', inputs, { word_count: words.length }, startTime)
+    return words
+  } catch (err) {
+    void traceRun('wordcut.transcribe_local', inputs, {}, startTime, err)
+    throw err
+  }
+}
+
+async function transcribeLocalInner(source: AudioSource, options: LocalAsrOptions = {}): Promise<Word[]> {
   const { signal, startSeconds = 0, maxSeconds = Infinity, onProgress } = options
   signal?.throwIfAborted()
   const end = Math.min(source.duration, startSeconds + maxSeconds)
