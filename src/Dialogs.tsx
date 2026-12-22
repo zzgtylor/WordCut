@@ -18,6 +18,7 @@ import {
   LoaderCircle,
 } from 'lucide-react'
 import { groupImports, readGroups, resolveAssets, isScript } from './materials'
+import { isPackage, unpackProject } from './projectPackage'
 import { join, renderTrack, splitPlan, validateArrangement } from './sequence'
 import { type Track, openDocument } from './project'
 import { initial, type Token, type History, type Plan, tokenize } from './edl'
@@ -30,6 +31,7 @@ import {
   modelName,
   isModelCached,
 } from './localModel'
+import { useEarlyDownload } from './earlyDownload'
 import { recognitionText } from './recognitionText'
 import { diskAvailable, mediaNote, movieAdvice, useVideoCheck } from './videoCheck'
 import { transcribeLocal, preferredDevice, rememberDevice, type DeviceChoice } from './localAsr'
@@ -415,7 +417,7 @@ export function ImportDialog({
   current?: Track
   currentPlan?: Plan
 }) {
-  const [recordings, setRecordings] = useState(() => files.filter((f) => !isScript(f)))
+  const [recordings, setRecordings] = useState(() => files.filter((f) => !isScript(f) && !isPackage(f)))
   const [scripts, setScripts] = useState(() => files.filter(isScript))
   const media = recordings[0],
     data = scripts[0]
@@ -437,6 +439,7 @@ export function ImportDialog({
       active = false
     }
   }, [model])
+  const early = useEarlyDownload(media && mode === 'device' && cached !== model ? model : undefined)
   const [rough, setRough] = useState(true)
   const [key, setKey] = useState(readKey)
   const [error, setError] = useState('')
@@ -446,9 +449,19 @@ export function ImportDialog({
   const sound = useRef<HTMLInputElement>(null),
     json = useRef<HTMLInputElement>(null)
   useEffect(() => () => ab.current?.abort(), [])
-  function accept(list: File[]) {
+  async function accept(list: File[]) {
     if (ab.current) return
     setError('')
+    const packed = list.find(isPackage)
+    if (packed) {
+      try {
+        list = await unpackProject(packed)
+      } catch (e) {
+        setError(message(e))
+        return
+      }
+      if (ab.current) return
+    }
     const audio = list.filter((f) => !isScript(f)),
       docs = list.filter(isScript)
     if (audio.length) setRecordings(audio)
@@ -457,6 +470,13 @@ export function ImportDialog({
       setMode('json')
     }
   }
+  // A package that was dropped on the page before this dialog opened.
+  const dropped = useRef(files.some(isPackage) ? files : undefined)
+  useEffect(() => {
+    const list = dropped.current
+    dropped.current = undefined
+    if (list) void accept(list)
+  })
   function cancel() {
     ab.current?.abort()
     ab.current = null
@@ -606,6 +626,7 @@ export function ImportDialog({
         track = await makeTrack(media, false, signal, progress, undefined, trial)
         const seconds = trial && track.duration > 60 ? 60 : undefined
         signal.throwIfAborted()
+        await early.wait(progress, signal)
         const raw = await transcribeLocal(track.buffer, {
           signal,
           device,
@@ -698,7 +719,7 @@ export function ImportDialog({
         onDrop={(e) => {
           e.preventDefault()
           setOver(false)
-          accept([...e.dataTransfer.files])
+          void accept([...e.dataTransfer.files])
         }}
         onDragLeave={() => setOver(false)}
       >
@@ -724,22 +745,22 @@ export function ImportDialog({
         <input
           hidden
           type="file"
-          accept="audio/*,video/mp4,video/quicktime,.mp4,.mov,.wav,.m4a,.flac,.mp3,.ogg,.aac,.webm,.opus"
+          accept="audio/*,video/mp4,video/quicktime,.mp4,.mov,.wav,.m4a,.flac,.mp3,.ogg,.aac,.webm,.opus,.zip"
           multiple
           ref={sound}
           onChange={(e) => {
-            accept([...(e.target.files || [])])
+            void accept([...(e.target.files || [])])
             e.target.value = ''
           }}
         />
         <input
           hidden
           type="file"
-          accept=".json,application/json,.srt,.vtt,text/vtt,application/x-subrip"
+          accept=".json,application/json,.srt,.vtt,text/vtt,application/x-subrip,.zip"
           multiple
           ref={json}
           onChange={(e) => {
-            accept([...(e.target.files || [])])
+            void accept([...(e.target.files || [])])
             e.target.value = ''
           }}
         />
@@ -831,7 +852,7 @@ export function ImportDialog({
               <LockKeyhole size={16} />
               <span>
                 {tr('素材不上传。', 'Media stays local. ')}
-                {cached === model
+                {cached === model || early.done
                   ? tr(`${modelName(model)} 已缓存。`, `${modelName(model)} is cached. `)
                   : tr(
                       `首次加载 ${modelName(model)} 约 ${modelMB(model)} MB，将尽量缓存。`,
@@ -877,7 +898,10 @@ export function ImportDialog({
               <FileJson size={19} />
               {data
                 ? data.name
-                : tr('选择项目、逐词 JSON 或 SRT / VTT 字幕', 'Choose a project, timed JSON or SRT / VTT')}
+                : tr(
+                    '选择项目、工程包、逐词 JSON 或字幕',
+                    'Choose a project, package, timed JSON or SRT / VTT',
+                  )}
               <ChevronRight size={16} />
             </button>
             <p className="privacy">
@@ -938,6 +962,18 @@ export function ImportDialog({
             '当前剪辑尚未保存，打开新项目之前请先导出 JSON。',
             'Unsaved edits may be lost. Export your current project as JSON before switching.',
           )}
+        </p>
+      )}
+      {early.text && !status && (
+        <p className="early-download">
+          <LoaderCircle className="spin" size={15} />
+          <span>
+            {tr('正在提前下载识别模型：', 'Downloading the speech model in advance: ')}
+            {early.text}
+          </span>
+          <button className="link" onClick={early.stop}>
+            {tr('停止下载', 'Stop download')}
+          </button>
         </p>
       )}
       <ErrorNote error={error} />

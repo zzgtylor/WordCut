@@ -9,7 +9,7 @@ from typing import Any, Iterable, Optional, Union
 
 PathLike = Union[str, os.PathLike]
 Job = dict[str, Any]
-__all__ = ["WordCutError", "init", "plan", "validate", "export", "render"]
+__all__ = ["WordCutError", "init", "plan", "validate", "rough_cut", "export", "render"]
 
 
 class WordCutError(RuntimeError):
@@ -55,14 +55,24 @@ def validate(job: Job) -> dict[str, Any]:
     return json.loads(_run(["validate", "-"], job))
 
 
+def rough_cut(job: Job) -> dict[str, Any]:
+    """Apply the suggestions that need no listening. Return the job and what is left to review."""
+    return json.loads(_run(["rough", "-"], job))
+
+
 def export(job: Job, format: str, *, fps: Optional[float] = None) -> str:
     """Return text, SRT, VTT, XML, FCPXML, plan or Studio EDL as a string."""
     return _run(["export", "-", "--format", format, *_fps(fps)], job)
 
 
 def render(
-    job: Job, media: Iterable[PathLike], output: PathLike, *, fps: Optional[float] = None
+    job: Job, media: Iterable[PathLike], output: PathLike, *, fps: Optional[float] = None, clean: bool = False
 ) -> dict[str, Any]:
-    """Render verified media locally with FFmpeg. Existing files are never replaced."""
+    """Render verified media locally with FFmpeg. Existing files are never replaced.
+
+    Use clean=True to lower steady background noise and set the loudness to -16 LUFS.
+    """
     args = ["render", "-", *_media(media), "--out", str(Path(output).absolute()), *_fps(fps)]
+    if clean:
+        args.append("--clean")
     return json.loads(_run(args, job))

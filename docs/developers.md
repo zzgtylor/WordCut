@@ -90,11 +90,27 @@ node build/wordcut/cli.js render cut.json --media public/demo-en.mp3 --out edite
 node build/wordcut/cli.js init interview.wordcut.json --media public/demo-en.mp3 --out reopened.json
 ```
 
-Use `-` for a job on stdin. Use `--media` once per original for rendering or relinking a project. File names in the job never select a local input. Media are matched by SHA-256. Outputs must use new paths. `render` supports WAV, MP3, M4A and MP4 with H.264/AAC. It uses 48 kHz stereo, short fades and, for video, a constant output frame rate. The first video sets the output size. Use `--fps` to specify the output rate. Larger plans use temporary media batches in the destination directory. Allow extra disk space. The CLI uses the same clip decisions as Studio, with FFmpeg as its own encoder. It requires an audio stream and does not transcribe files.
+Use `-` for a job on stdin. Use `--media` once per original for rendering or relinking a project. File names in the job never select a local input. Media are matched by SHA-256. Outputs must use new paths. `render` supports WAV, MP3, M4A and MP4 with H.264/AAC. It uses 48 kHz stereo, short fades and, for video, a constant output frame rate. The first video sets the output size. Use `--fps` to specify the output rate. Larger plans use temporary media batches in the destination directory. Allow extra disk space. The CLI uses the same clip decisions and the same sound mixer as Studio, with FFmpeg as its own encoder. Add `--clean` to lower steady background noise and set the loudness to −16 LUFS. The result then reports `noiseKept`, the number of recordings with too few pauses to measure their noise. It requires an audio stream and does not transcribe files.
 
 For HLG and PQ recordings the CLI needs FFmpeg with both `zscale` and `tonemap`. Check `ffmpeg -hide_banner -filters` before a long export. Rendered MP4 is 8-bit SDR. To keep the HDR originals for grading, export XML and reconnect the files in your editor. The toolkit always writes an SDR timeline. Only Studio writes an HDR one. [Reproduce the phone checks](./benchmarks.md#phone-recordings).
 
 The CLI drops source metadata and chapters on each output, including intermediate batches. It still renders everything audible and visible in the retained intervals. Review the result before sharing. The editors use the same rounding rules near whole-number and NTSC rates. Where an arbitrary variable rate cannot be expressed in XML, select a supported constant rate for both outputs.
+
+### Rough cut a folder
+
+`rough` applies the suggestions that need no listening and lists the others under `review`. It returns a new job and does not touch the media.
+
+```sh
+node build/wordcut/cli.js rough interview.json --out rough.json
+```
+
+`batch` does the same for every recording in a folder that has a JSON, SRT or VTT file with the same name. It listens to the pauses first, so a pause with a voice in it is not shortened. Each recording gets a `.wordcut.json` project to check in Studio.
+
+```sh
+node build/wordcut/cli.js batch recordings --out cut --format srt --format fcpxml --render mp3 --clean
+```
+
+The report lists seconds before and after, the applied suggestions and the number left for review. A failure does not stop the other recordings, and the exit code is 1. Run the command again to continue. Finished recordings are skipped and no file is replaced. The CLI does not transcribe. Subtitle files are cut by whole cues, so use word timings to remove single fillers.
 
 ## Python
 
@@ -106,7 +122,9 @@ job = wordcut.init("src/demo-en.json", ["public/demo-en.mp3"])
 print(wordcut.plan(job)["suggestions"])
 job["edits"] = [{"op": "cut", "indices": [21]}]
 print(wordcut.export(job, "srt"))
-wordcut.render(job, ["public/demo-en.mp3"], "edited.mp3")
+wordcut.render(job, ["public/demo-en.mp3"], "edited.mp3", clean=True)
+rough = wordcut.rough_cut(job)
+print(len(rough["applied"]), "applied,", len(rough["review"]), "to review")
 ```
 
 ## Local MCP server
@@ -124,7 +142,7 @@ Configure a stdio client with `node` as the command and the absolute path to `bu
 }
 ```
 
-`wordcut_plan` and `wordcut_suggest` accept `{job}`. `wordcut_export` accepts `{job, format, fps?}`. Only supply `fps` for `xml` and `fcpxml` exports (up to 240). Other formats reject this option across the SDK, MCP, Python and CLI. The server works on supplied JSON over stdio. It does not read local media, render files or listen on a network port. Your client may share inputs and outputs with its model provider. Only supply material you are allowed to share.
+`wordcut_plan`, `wordcut_suggest` and `wordcut_rough_cut` accept `{job}`. `wordcut_rough_cut` returns `{job, applied, review}`. [Prompts and a complete example](./agents.md). `wordcut_export` accepts `{job, format, fps?}`. Only supply `fps` for `xml` and `fcpxml` exports (up to 240). Other formats reject this option across the SDK, MCP, Python and CLI. The server works on supplied JSON over stdio. It does not read local media, render files or listen on a network port. Your client may share inputs and outputs with its model provider. Only supply material you are allowed to share.
 
 ## Docker
 
@@ -150,4 +168,4 @@ docker run --rm --network none -i wordcut-cli export - --format srt < examples/t
 1. 把逐词 JSON、SRT 或 WebVTT 和原片交给 `init`。它会读取本机文件、计算 SHA-256 并创建任务。导入真实原片和渲染还需要本机安装 FFmpeg 与 ffprobe。
 2. 先检查 `plan` 返回的词和停顿。序号从 0 开始，停顿也占序号。时间以秒计。`cut` 删除片段，`restore` 恢复，`correct` 仅改文字，`reorder` 按段落重排。长停顿需要单独试听确认。重叠发言和未转写尾段受保护。
 3. 用 `export` 导出文稿、字幕或时间线。选择 `edl` 会得到网页端可打开的 v5 工程。工程、任务和计划保留已删除文字，分享前请使用净稿或成片。用 `render` 将核验过的原片剪成音视频，不会覆盖已有文件。命令行导出会去掉原片的元数据标签和章节。分享前仍须检查保留的画面与声音。
-4. [发行页](https://github.com/zzgtylor/WordCut/releases) 提供 npm 压缩包与 Python wheel。Python 仍需要 Node.js。MCP 服务只接收调用方传入的 JSON，请留意客户端模型的数据处理方式。自托管网页和离线命令行的 Docker 命令见上方。
+4. [发行页](https://github.com/zzgtylor/WordCut/releases) 提供 npm 压缩包与 Python wheel。Python 仍需要 Node.js。MCP 服务只接收调用方传入的 JSON，请留意客户端模型的数据处理方式。批量粗剪用 `batch`，录音和文稿需要同名，[用法和示例](./agents.md#中文)。自托管网页和离线命令行的 Docker 命令见上方。

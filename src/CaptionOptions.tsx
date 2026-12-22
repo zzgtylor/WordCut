@@ -1,42 +1,49 @@
 import { useEffect, useRef, useState } from 'react'
 import { tr } from './i18n'
-import { paintCaption, activeCues, type CaptionStyle } from './captionStyle'
+import { activeCues, captionTemplates, paintCaption, templateOf, type CaptionStyle } from './captionStyle'
 import { sourceAt, type Plan } from './edl'
 import type { Cue } from './exports'
+import { coverBox, framedVideo, type Framing } from './framing'
 import type { Track } from './project'
 import { mappedCue } from './videoSync'
 import { videoSettings } from './videoSettings'
 
-export function CaptionOptions({
+const templateNames: Record<string, () => string> = {
+  subtitle: () => tr('常规字幕', 'Subtitles'),
+  interview: () => tr('访谈', 'Interview'),
+  short: () => tr('短视频', 'Short video'),
+  highlight: () => tr('金色重点', 'Highlight'),
+}
+
+/** A frame of the export with its crop and captions. */
+export function PicturePreview({
   track,
   plan,
   rows,
-  burn,
-  setBurn,
+  framing,
   style,
-  setStyle,
-  busy,
 }: {
   track: Track
   plan: Plan
   rows: Cue[]
-  burn: boolean
-  setBurn: (v: boolean) => void
-  style: CaptionStyle
-  setStyle: (v: CaptionStyle) => void
-  busy: boolean
+  framing: Framing
+  /** Without a style there are no captions in the picture. */
+  style?: CaptionStyle
 }) {
   const target = useRef<HTMLCanvasElement>(null)
   const [sample, setSample] = useState(0)
   const row = rows[sample] ?? rows[0]
-  const ms = (row.start + row.end) / 2
-  const text = activeCues(rows, ms, style.names)
+  const ms = row ? (row.start + row.end) / 2 : plan.total * 500
+  const text = style ? activeCues(rows, ms, style.names) : ''
+  const { shape, focus } = framing
+  const latest = useRef(focus)
+  const redraw = useRef<() => void>(undefined)
   useEffect(() => {
     const canvas = target.current
-    if (!canvas || !burn) return
+    if (!canvas) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
-    const size = videoSettings(track.video!, 480)
+    const size = videoSettings(framedVideo(track.video!, { shape, focus: 0.5 }), 480)
     canvas.width = size.width
     canvas.height = size.height
     const draw = (video?: HTMLVideoElement) => {
@@ -45,13 +52,19 @@ export function CaptionOptions({
       ctx.fillStyle = '#232334'
       ctx.fillRect(0, 0, w, h)
       if (video && video.videoWidth) {
-        const k = Math.min(w / video.videoWidth, h / video.videoHeight)
-        const width = video.videoWidth * k,
-          height = video.videoHeight * k
-        ctx.drawImage(video, (w - width) / 2, (h - height) / 2, width, height)
+        const picture = { width: video.videoWidth, height: video.videoHeight }
+        const k = Math.min(w / picture.width, h / picture.height)
+        const width = picture.width * k,
+          height = picture.height * k
+        const box =
+          shape === 'source'
+            ? { x: (w - width) / 2, y: (h - height) / 2, width, height }
+            : coverBox(picture, { width: w, height: h }, latest.current)
+        ctx.drawImage(video, box.x, box.y, box.width, box.height)
       }
-      paintCaption(ctx, text, style)
+      if (style) paintCaption(ctx, text, style)
     }
+    redraw.current = draw
     draw()
     const cue = mappedCue(track, plan, sourceAt(plan, ms / 1000))
     if (!cue || cue.audioOnly) return
@@ -62,7 +75,10 @@ export function CaptionOptions({
     v.onloadedmetadata = () => {
       v.currentTime = cue.target
     }
-    v.onseeked = () => draw(v)
+    v.onseeked = () => {
+      redraw.current = () => draw(v)
+      draw(v)
+    }
     v.src = url
     return () => {
       v.onloadedmetadata = v.onseeked = null
@@ -70,7 +86,50 @@ export function CaptionOptions({
       v.load()
       URL.revokeObjectURL(url)
     }
-  }, [burn, ms, track, plan, text, style])
+  }, [ms, track, plan, text, style, shape])
+  // Moving the crop must not load the recording again.
+  useEffect(() => {
+    latest.current = focus
+    redraw.current?.()
+  }, [focus])
+  return (
+    <div className="caption-preview">
+      <canvas
+        ref={target}
+        aria-label={text || tr('导出画面预览', 'Preview of the exported picture')}
+        role="img"
+      />
+      {rows.length > 1 && (
+        <input
+          type="range"
+          min={0}
+          max={rows.length - 1}
+          value={sample}
+          onChange={(e) => setSample(+e.target.value)}
+          aria-label={
+            style ? tr('预览其他字幕', 'Preview caption') : tr('预览其他时间', 'Preview another moment')
+          }
+        />
+      )}
+    </div>
+  )
+}
+
+export function CaptionOptions({
+  burn,
+  setBurn,
+  style,
+  setStyle,
+  upright,
+  busy,
+}: {
+  burn: boolean
+  setBurn: (v: boolean) => void
+  style: CaptionStyle
+  setStyle: (v: CaptionStyle) => void
+  upright: boolean
+  busy: boolean
+}) {
   function control(field: 'size' | 'theme' | 'position', label: string, options: Record<string, string>) {
     return (
       <label>
@@ -104,18 +163,18 @@ export function CaptionOptions({
       </legend>
       {burn && (
         <>
-          <div className="caption-preview">
-            <canvas ref={target} aria-label={text} role="img" />
-            {rows.length > 1 && (
-              <input
-                type="range"
-                min={0}
-                max={rows.length - 1}
-                value={sample}
-                onChange={(e) => setSample(+e.target.value)}
-                aria-label={tr('预览其他字幕', 'Preview caption')}
-              />
-            )}
+          <div className="caption-templates" role="group" aria-label={tr('字幕模板', 'Caption templates')}>
+            {captionTemplates.map(({ id, style: look }) => (
+              <button
+                key={id}
+                type="button"
+                className="btn"
+                aria-pressed={templateOf(style) === id}
+                onClick={() => setStyle({ ...style, ...look })}
+              >
+                {templateNames[id]()}
+              </button>
+            ))}
           </div>
           <div className="caption-controls">
             {control('theme', tr('字幕样式', 'Caption style'), {
@@ -141,6 +200,16 @@ export function CaptionOptions({
               />
               {tr('显示说话人姓名', 'Show speaker names')}
             </label>
+            {upright && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!!style.safe}
+                  onChange={(e) => setStyle({ ...style, safe: e.target.checked })}
+                />
+                {tr('避开短视频平台的按钮', 'Keep clear of short-video buttons')}
+              </label>
+            )}
           </div>
         </>
       )}

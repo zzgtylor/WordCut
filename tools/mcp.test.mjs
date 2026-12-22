@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { Client } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
-import { plan, exportEdit } from '../build/wordcut/index.js'
+import { plan, exportEdit, roughCut } from '../build/wordcut/index.js'
 import job from '../examples/two-takes.json' with { type: 'json' }
 
 test(
@@ -19,7 +19,12 @@ test(
     t.after(() => client.close())
     await client.connect(transport)
     const { tools } = await client.listTools()
-    assert.deepEqual(tools.map((t) => t.name).sort(), ['wordcut_export', 'wordcut_plan', 'wordcut_suggest'])
+    assert.deepEqual(tools.map((t) => t.name).sort(), [
+      'wordcut_export',
+      'wordcut_plan',
+      'wordcut_rough_cut',
+      'wordcut_suggest',
+    ])
     for (const tool of tools) {
       assert.ok(tool.inputSchema.properties.job)
       assert.ok(tool.annotations.readOnlyHint)
@@ -30,6 +35,8 @@ test(
     assert.deepEqual(JSON.parse(checked.content[0].text), plan(job))
     const suggestions = await call('wordcut_suggest', { job: { ...job, edits: [] } })
     assert.deepEqual(JSON.parse(suggestions.content[0].text), plan({ ...job, edits: [] }).suggestions)
+    const rough = await call('wordcut_rough_cut', { job: { ...job, edits: [] } })
+    assert.deepEqual(JSON.parse(rough.content[0].text), roughCut({ ...job, edits: [] }))
     const exported = await call('wordcut_export', { job, format: 'vtt' })
     assert.equal(exported.content[0].text, exportEdit(job, 'vtt'))
     const bad = await call('wordcut_plan', { job: { ...job, edits: [{ op: 'cut', indices: [100] }] } })

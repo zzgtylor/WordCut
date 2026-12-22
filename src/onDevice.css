@@ -82,6 +82,18 @@
   line-height: 1.45;
   margin-top: 12px;
 }
+.early-download {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #6b7080;
+  font-size: 0.79rem;
+  margin-top: 12px;
+}
+.early-download span {
+  flex: 1;
+  font-variant-numeric: tabular-nums;
+}
 .import-actions {
   margin-top: 20px;
   flex-wrap: wrap;

@@ -1066,6 +1066,20 @@ dialog::backdrop {
   height: 16px;
   margin: 0;
 }
+.sound-compare {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 9px;
+}
+.sound-compare .btn {
+  padding: 5px 10px;
+  font-size: 0.8rem;
+}
+.sound-compare small {
+  flex-basis: 100%;
+}
 .audio-choice small {
   display: block;
   color: #5d5b71;

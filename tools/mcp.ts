@@ -2,7 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { z } from 'zod'
-import { plan, exportEdit } from '../src/sdk'
+import { plan, exportEdit, roughCut } from '../src/sdk'
 import { jobSchema, formats } from '../src/job'
 import pkg from '../package.json'
 
@@ -65,6 +65,16 @@ serveStdio(() => {
       inputSchema,
     },
     ({ job }) => respond(() => JSON.stringify(plan(job).suggestions)),
+  )
+  server.registerTool(
+    'wordcut_rough_cut',
+    {
+      description:
+        'Return the job with all suggestions applied that need no listening, plus the ones left for a person to review. Undo by dropping the added edits.',
+      annotations,
+      inputSchema,
+    },
+    ({ job }) => respond(() => JSON.stringify(roughCut(job))),
   )
   server.registerTool(
     'wordcut_export',

@@ -24,6 +24,7 @@ import { hdrCodec, type HdrFormat } from './hdr'
 import { captionLayer, drawLayer, toEightBits, toTenBits } from './hdrPicture'
 import { canDecodeVideo, readHevcPixels } from './hevc'
 import { paintCaption, activeCues, type BurnIn } from './captionStyle'
+import { coverBox, framedVideo, wholePicture, type Framing } from './framing'
 import { sourceFrames } from './exports'
 import { movieDurationPatches } from './movieTiming'
 import { readOptions } from './source'
@@ -180,6 +181,8 @@ export async function encodeMp4(
   burn?: BurnIn,
   /** Keep the HDR colors of one source at its own size. */
   keepHdr?: HdrFormat,
+  /** HDR frames never touch a canvas, so they cannot be cropped. */
+  framing: Framing = wholePicture,
 ): Promise<Blob> {
   const writer = stream?.getWriter()
   const download = movieDownload()
@@ -198,7 +201,8 @@ export async function encodeMp4(
     if (!plan.total || !plan.clips.length)
       throw new MovieError(tr('请保留至少一帧画面。', 'Keep at least one video frame.'))
     onProgress?.(0)
-    const settings = videoSettings(track.video, resolution)
+    const crop = !keepHdr && framing.shape !== 'source'
+    const settings = videoSettings(crop ? framedVideo(track.video, framing) : track.video, resolution)
     const { fps } = settings
     let { width, height, bitrate } = settings
     const audioQuality = new Quality({ bitrate: AUDIO_BITRATE })
@@ -262,7 +266,7 @@ export async function encodeMp4(
     // A 10-bit phone frame must not be passed through unchanged to an
     // 8-bit H.264 encoder. Draw through the browser's standard SDR canvas.
     const canvas =
-      !keepHdr && (burn || track.sequence || hdr) ? document.createElement('canvas') : undefined
+      !keepHdr && (burn || crop || track.sequence || hdr) ? document.createElement('canvas') : undefined
     if (canvas) {
       canvas.width = width
       canvas.height = height
@@ -409,7 +413,11 @@ export async function encodeMp4(
         if (context && canvas) {
           context.fillStyle = 'black'
           context.fillRect(0, 0, width, height)
-          frame?.drawWithFit(context, { fit: 'contain' })
+          if (frame && crop) {
+            const shown = { width: frame.displayWidth, height: frame.displayHeight }
+            const box = coverBox(shown, { width, height }, framing.focus)
+            frame.draw(context, box.x, box.y, box.width, box.height)
+          } else frame?.drawWithFit(context, { fit: 'contain' })
           if (burn)
             paintCaption(
               context,

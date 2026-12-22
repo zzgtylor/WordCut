@@ -315,3 +315,37 @@ test('transcribes a video, checks the suggested edits and exports it without JSO
   expect(models.filter((url) => url.endsWith('.onnx'))).toHaveLength(3)
   expect(unexpected).toEqual([])
 })
+
+test('the model downloads while the options are open, once, and only until it is stopped', async ({
+  page,
+}) => {
+  const { unexpected, models } = await enter(page)
+  await page.getByLabel('Local model').selectOption('tiny')
+  // Nothing before there is a recording, and nothing for a finished transcript.
+  await page.waitForTimeout(500)
+  expect(models).toEqual([])
+  const early = dialog(page).locator('.early-download')
+  let release = () => {}
+  const hold = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/onnx/decoder_model_merged_quantized.onnx', async (route) => {
+    await hold
+    await route.continue().catch(() => {})
+  })
+  await file(page).setInputFiles('public/voice/before.wav')
+  await expect(early).toContainText(/Whisper Tiny · \d+%/)
+  await button(page, 'Stop download').click()
+  await expect(early).toHaveCount(0)
+  await expect(dialog(page)).toContainText('65 MB')
+  release()
+  await page.unroute('**/onnx/decoder_model_merged_quantized.onnx')
+  await button(page, 'Gemini').click()
+  await button(page, 'On device').click()
+  await expect(dialog(page)).toContainText('Whisper Tiny is cached', { timeout: 60000 })
+  await expect(early).toHaveCount(0)
+  const before = models.length
+  await button(page, 'Transcribe locally').click()
+  await waitForRecognition(page, dialog(page).getByRole('heading', { name: 'AI Rough Cut' }))
+  // Only the small voice detector was still missing.
+  expect(models.slice(before).filter((url) => !url.includes('/silero-vad/'))).toEqual([])
+  expect(unexpected).toEqual([])
+})

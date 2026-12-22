@@ -87,13 +87,13 @@ On your own recording, **Find retakes locally** identifies repeated phrases and 
 
 | Output | Use |
 | --- | --- |
-| MP4 | A finished H.264 / AAC video with audio crossfades and optional styled, burned-in captions. Requires a video source. |
-| WAV / MP3 | 16-bit PCM or 128 kbps MP3 with the same crossfades as preview. Playback speed does not affect exports. |
+| MP4 | A finished H.264 / AAC video with audio crossfades and optional burned-in captions. Keep the original shape or crop to 9:16, 4:5, 1:1 or 16:9. Requires a video source. |
+| WAV / MP3 | 16-bit PCM or 128 kbps MP3 with the same crossfades as preview. Playback speed does not affect exports. Like MP4, they can have less steady noise and an even loudness of −16 LUFS. |
 | SRT / WebVTT | Speaker names and cues timed to the edited audio. |
 | FCPXML | Cuts referencing original files for Final Cut Pro and DaVinci Resolve. Version 1.10, or 1.11 for an HDR project (Final Cut Pro 10.6.6 or later). |
 | FCP 7 XML | Separate interchange file for [Premiere](https://helpx.adobe.com/premiere/desktop/organize-media/import-files/migrate-from-final-cut-pro-x.html). |
 | TXT / Show notes | Clean transcript or a timestamped chapter list. |
-| JSON | An edit backup including deletions, timings, source hashes and sequence order. Keep every original file alongside it. |
+| JSON | An edit backup including deletions, timings, source hashes and sequence order. Keep every original file alongside it, or include them in one `.wordcut.zip` package. |
 
 ### Export a finished MP4
 
@@ -148,6 +148,8 @@ Use the [JavaScript SDK, Python package, CLI or local MCP tools](./docs/develope
 npm run build:tools
 node build/wordcut/cli.js export examples/two-takes.json --format srt
 ```
+
+To rough cut a whole folder, or to let an assistant prepare a cut, see [batch cuts and assistants](./docs/agents.md).
 
 The resulting subtitles run for three seconds. Use [Docker](./docs/developers.md#docker) to self-host Studio or render local files with FFmpeg. Keep the original files and [Studio EDL](./schemas/edl-v5.schema.json) together to reopen an edit.
 
@@ -235,7 +237,7 @@ Can you test a short timeline in your video editor, or share a case where a fill
 
 欢迎参加[随机盲听](https://zzgtylor.github.io/WordCut/listening.html)，或在[两分钟试剪讨论](https://github.com/zzgtylor/WordCut/discussions/21)中分享结果，无需上传录音。[桌面实测](./docs/benchmarks.md)覆盖 Safari 和 Chrome 中 1、3、8 小时的 WAV、MP3，以及 iPhone 12 Pro、Pixel 6 Pro、Galaxy A3 和 Redmi S2 拍摄的 5 份横竖屏原片。手机浏览器和更多机型仍需验证。[Final Cut Pro 实测](./docs/edit-safety.md#final-cut-pro-round-trip)使用合成固定帧率竖屏视频，重连后 270 帧逐帧匹配。
 
-[开发者指南](./docs/developers.md#中文快速上手) 提供 JS/TS、Python、命令行、MCP 和 Docker 示例。用同一份 [JSON 任务](./examples/two-takes.json) 可复现剪点、生成字幕、在本机渲染成片，并将工程带回网页继续剪辑。
+[开发者指南](./docs/developers.md#中文快速上手) 提供 JS/TS、Python、命令行、MCP 和 Docker 示例。用同一份 [JSON 任务](./examples/two-takes.json) 可复现剪点、生成字幕、在本机渲染成片，并将工程带回网页继续剪辑。批量粗剪和配合 AI 助手的用法见[这份说明](./docs/agents.md#中文)。
 
 ### 本地启动与试剪
 
@@ -250,11 +252,13 @@ Can you test a short timeline in your video editor, or share a case where a fill
 
 ### 交付与备份
 
-- 播客可导出含交叉淡化的 WAV、128 kbps MP3、净稿和带时间戳的章节。SRT、WebVTT 字幕均使用剪辑后的时间。
+- 播客可导出含交叉淡化的 WAV、128 kbps MP3、净稿和带时间戳的章节。SRT、WebVTT 字幕均使用剪辑后的时间。导出音视频时可以降低持续的底噪，把响度统一到 −16 LUFS。
+- MP4 可以裁成 9:16、4:5、1:1 或 16:9，字幕有现成模板。裁切位置对整段视频生效，不会自动跟随人物。
+- 换电脑继续剪时，在「导出 → JSON」勾选「把原片一起打包」，再到另一台电脑的「导入」里选这个 `.wordcut.zip`。包里有完整原片和已删内容，请当作私人文件。
 - 直接导出的 MP4 采用最高 60 fps 的恒定帧率。需要在桌面软件里继续精剪时，可导出 FCPXML，Premiere 请另选 XML。请核对帧率，导入后按需重新链接原片。时间轴按恒定帧率、零起始时码处理，包含剪点。想保留相同的淡化效果，可将导出的 WAV 放在时间轴起点并静音原轨。变帧率、相机时码和不同剪辑软件版本都需要用短片复核。剪映专业版的时间轴直导尚未验证。
 - 草稿通常在当前浏览器中保存原片、文稿与最多 100 步撤销记录。看到「剪辑已保存」时，有原片尚未缓存，请保留所有原片，重开草稿时重新选择，编辑器会核对大小和 SHA-256。浏览器清掉原片缓存时也用同样方式恢复剪辑。空间充足时会重新存下选好的原片，下次不必再选。草稿箱会显示估计的剩余空间，以及浏览器是否可能自动清理。保存超时时结果尚未确认，请先备份 `.wordcut.json` 再刷新。关闭临时会话或跨设备前也要备份。JSON 含已删文字，不含媒体和密钥。常规项目用 v2，试剪用 v3，部分恢复过尾段的项目用 v4。重排和多素材工程使用 v5。请用本预览版打开 v5 和包含剪口微调的工程，保留每份原始素材。预览版兼容 v1 至 v4。
 - 复制文稿仅包含保留词。保存失败时可取消切换、重试或导出当前修改的 JSON 备份。旧项目若少了 MP3 尾段，请参考 [0.4.1 恢复步骤](./docs/v0.4.1.md#旧版-mp3-项目恢复)。
-- 超过 0.4 秒的停顿可单独选择。保留词前最多保护 30 毫秒，剪口两侧各借最多 15 毫秒做等功率交叉淡化。末词距结尾超过 120 秒时，尾段会弹窗提示并锁定，请定位试听后单独补转写。
+- 超过 0.4 秒的停顿可单独选择。保留词前最多保护 30 毫秒，剪口两侧各借最多 15 毫秒做等功率交叉淡化，剪在停顿里时最多 80 毫秒。末词距结尾超过 120 秒时，尾段会弹窗提示并锁定，请定位试听后单独补转写。
 - 大文件分段解码并流式计算 SHA-256。一小时以上的素材用 24 kHz 单声道试听，导出时可从兼容的单声道和双声道原片读取，面板会显示实际采样率和声道数。内存下载上限为 400 MB。大音频可直接写盘或暂存到浏览器，空间不足时可在「WAV → 导出范围」按顺序逐段下载。
 - 手机视频导出前会检查成片中用到的素材。浏览器不支持 HEVC 时会改用内置解码器，速度较慢，长视频请先试一小段或用[命令行](./docs/developers.md)。MP4 默认输出 SDR。只用一个 HDR 原片时，浏览器支持的话可在「色彩」中选 HDR：HEVC 版能在 QuickTime 和苹果设备上播放，每种颜色存为 8 位；VP9 版为 10 位，适合 Chrome，QuickTime 不能播放。两种都保留原尺寸，也能烧录字幕。HDR 调色请导出 FCPXML，时间线会设为 HDR，需要 Final Cut Pro 10.6.6 或更高版本。大型视频请用支持直接写盘的桌面浏览器独立标签页。
 - 新密钥默认保存在当前标签页的 sessionStorage。勾选「在这台设备上记住密钥」后使用 localStorage。旧版已保存的密钥会继续生效，可清除或取消勾选后重新保存。同源脚本可以读取相应存储。使用真实密钥和私人素材时，推荐在本机或可信的独立域名部署。同一 GitHub Pages 域名下的其他项目也能访问相同的浏览器存储。选择 Gemini 转写并确认后，音轨会发给 Google，视频画面留在本地。应用结束转写时会请求删除远端文件，中断或失败时可能留有副本。Gemini 重录分析和章节生成仅发送保留文字与编号。精彩片段默认本地推荐，主动选择云端复选才会发送候选文稿和编号。长文稿可能分批请求，按 Google 的实际条款、配额与计费规则执行。

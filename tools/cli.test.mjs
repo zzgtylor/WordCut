@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
 import test from 'node:test'
-import { plan, exportEdit } from '../build/wordcut/index.js'
+import { plan, exportEdit, roughCut } from '../build/wordcut/index.js'
 import example from '../examples/two-takes.json' with { type: 'json' }
 import pkg from '../package.json' with { type: 'json' }
 
 const cli = resolve('build/wordcut/cli.js')
-function run(args, job, ok = true) {
+function run(args, job, ok = true, env = process.env) {
   const r = spawnSync(process.execPath, [cli, ...args], {
+    env,
     input: job ? JSON.stringify(job) : '',
     encoding: 'utf8',
     timeout: 60000,
@@ -438,4 +439,191 @@ test('export help lists every format including plan and explains fps', () => {
   assert.match(run(['--help']), /--format [^\n]*\bplan\b/)
   assert.deepEqual(JSON.parse(run(['export', '-', '--format', 'plan'], example)), plan(example))
   assert.match(run(['export', '-', '--format', 'srt', '--fps', '25'], example, false), /fps/)
+})
+
+test('the room noise continues through every cut and moved paragraph of a render', async (t) => {
+  const path = await temporary(t)
+  const file = path('room.wav')
+  const made = spawnSync('ffmpeg', [
+    ...['-v', 'error', '-f', 'lavfi', '-i', 'anoisesrc=d=62:a=0.05:c=white:r=48000:seed=4'],
+    ...['-ac', '2', file],
+  ])
+  assert.equal(made.status, 0, String(made.stderr))
+  const script = path('words.json')
+  const names = ['One', 'two', 'three.']
+  await writeFile(
+    script,
+    JSON.stringify(
+      Array.from({ length: 60 }, (_, i) => ({
+        text: names[i % 3],
+        start: i + 0.1,
+        end: i + 0.7,
+        speaker: 'Speaker ' + Math.floor(i / 3),
+      })),
+    ),
+  )
+  const job = JSON.parse(run(['init', script, '--media', file]))
+  const before = plan(job)
+  const indices = before.tokens.flatMap((w, i) => (w.text === 'two' ? [i] : []))
+  job.edits = [
+    { op: 'cut', indices },
+    { op: 'reorder', order: before.paragraphs.map((_, i) => i ^ 1) },
+  ]
+  const { clips, duration } = plan(job)
+  assert.ok(clips.length > 30)
+  const target = path('result.wav')
+  run(['render', '-', '--media', file, '--out', target], job)
+  const { stdout } = spawnSync('ffmpeg', ['-v', 'error', '-i', target, '-ac', '1', '-f', 'f32le', '-'], {
+    maxBuffer: 1e8,
+  })
+  const pcm = new Float32Array(stdout.buffer.slice(stdout.byteOffset, stdout.byteOffset + stdout.length))
+  assert.equal(pcm.length, Math.round(duration * 48000))
+  const level = (ms) => {
+    let sum = 0
+    const half = 24
+    for (const { offset } of clips.slice(1)) {
+      const at = Math.round((offset + ms / 1000) * 48000)
+      for (let i = at - half; i < at + half; i++) sum += pcm[i] ** 2
+    }
+    return 10 * Math.log10(sum / (2 * half * (clips.length - 1)))
+  }
+  for (const ms of [-8, -2, 0, 2, 8]) assert.ok(Math.abs(level(ms) - level(120)) < 1, ms + ': ' + level(ms))
+})
+
+/** Loudness and noise level of a finished file, measured by FFmpeg. */
+function measured(file, from, to) {
+  const { stderr } = spawnSync(
+    'ffmpeg',
+    [
+      ...['-hide_banner', '-nostats', '-i', file],
+      ...['-af', `ebur128,atrim=${from}:${to},astats=measure_perchannel=none`, '-f', 'null', '-'],
+    ],
+    { encoding: 'utf8' },
+  )
+  return {
+    lufs: Number(/I:\s+(-?[\d.]+) LUFS\s+Threshold/.exec(stderr)?.[1]),
+    rms: Number(/RMS level dB: (-?[\d.]+)/.exec(stderr)?.[1]),
+  }
+}
+
+test('render --clean lowers the noise and evens out the loudness in one pass over the recording', async (t) => {
+  const path = await temporary(t)
+  const file = path('talk.mp3')
+  // Three seconds of tone, one second of pause, over steady noise.
+  const made = spawnSync('ffmpeg', [
+    ...['-v', 'error', '-f', 'lavfi', '-i', 'sine=f=500:d=80:r=48000'],
+    ...['-f', 'lavfi', '-i', 'anoisesrc=d=80:a=0.01:c=white:r=48000:seed=4'],
+    ...['-filter_complex', "[0]volume='0.4*lt(mod(t,4),3)':eval=frame[a];[a][1]amix=normalize=0"],
+    ...['-b:a', '192k', file],
+  ])
+  assert.equal(made.status, 0, String(made.stderr))
+  const script = path('words.json')
+  const words = Array.from({ length: 20 }, (_, i) => ({ text: 'Word' + i, start: 4 * i, end: 4 * i + 3 }))
+  await writeFile(script, JSON.stringify(words))
+  const job = JSON.parse(run(['init', script, '--media', file]))
+  // Count how often the recording is opened.
+  const log = path('ffmpeg.log')
+  const real = spawnSync('which', ['ffmpeg'], { encoding: 'utf8' }).stdout.trim()
+  await writeFile(path('ffmpeg'), `#!/bin/sh\necho start >> "${log}"\nexec "${real}" "$@"\n`)
+  await chmod(path('ffmpeg'), 0o755)
+  const env = { ...process.env, PATH: path('.') + delimiter + process.env.PATH }
+  const plain = path('plain.wav')
+  const clean = path('clean.wav')
+  run(['render', '-', '--media', file, '--out', plain], job)
+  const report = JSON.parse(
+    run(['render', '-', '--media', file, '--out', clean, '--clean'], job, true, env),
+  )
+  assert.equal(report.noiseKept, 0)
+  const [before, after] = [plain, clean].map((f) => ({
+    word: measured(f, 40.5, 42.5),
+    gap: measured(f, 43.3, 43.8),
+  }))
+  assert.ok(Math.abs(after.word.lufs + 16) < 0.6, String(after.word.lufs))
+  const lowered = before.gap.rms - before.word.rms - (after.gap.rms - after.word.rms)
+  assert.ok(lowered > 9, String(lowered))
+  // 20 pauses and 8 windows are measured first. The rest is one pass and the encoder.
+  const starts = (await readFile(log, 'utf8')).trim().split('\n').length
+  assert.ok(starts < 40, 'FFmpeg was started ' + starts + ' times')
+  assert.match(run(['plan', '-', '--clean'], job, false), /--clean/)
+})
+
+test('rough prints the same job as the SDK', () => {
+  assert.deepEqual(JSON.parse(run(['rough', '-'], example)), roughCut(example))
+})
+
+test('batch cuts a folder of recordings, leaves doubtful pauses alone and continues after a failure', async (t) => {
+  const path = await temporary(t)
+  const folder = path('in')
+  const out = path('out')
+  await mkdir(folder)
+  const words = [
+    { text: 'Um,', start: 0, end: 0.5 },
+    { text: 'hello', start: 0.6, end: 1 },
+    { text: 'everyone.', start: 1, end: 2 },
+    { text: 'We', start: 5, end: 5.4 },
+    { text: 'begin.', start: 5.4, end: 6 },
+    { text: 'Bye.', start: 9, end: 10 },
+  ]
+  // Speech is a tone. Somebody talks from 7 to 8.5 s, but the transcript has no words there.
+  const speech = 'between(t,0,2)+between(t,5,6)+between(t,7,8.5)+between(t,9,10)'
+  const make = (name) =>
+    spawnSync('ffmpeg', [
+      ...['-v', 'error', '-f', 'lavfi', '-i', 'sine=f=300:d=10:r=48000'],
+      ...['-af', `volume='${speech}':eval=frame`, join(folder, name)],
+    ])
+  for (const name of ['one.wav', 'Two 第二集.mp3']) assert.equal(make(name).status, 0)
+  await writeFile(join(folder, 'one.json'), JSON.stringify(words))
+  await writeFile(join(folder, 'Two 第二集.json'), JSON.stringify(words))
+  await writeFile(join(folder, 'three.srt'), '1\n00:00:00,000 --> 00:00:01,000\nNo recording\n')
+  await writeFile(join(folder, 'notes.txt'), 'Not a transcript')
+  const args = ['batch', folder, '--out', out, '--format', 'srt', '--format', 'fcpxml', '--render', 'mp3']
+  const first = spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', timeout: 60000 })
+  assert.equal(first.status, 1)
+  const { done, failed, items } = JSON.parse(first.stdout)
+  assert.deepEqual([done, failed], [2, 1])
+  assert.deepEqual(
+    items.map((i) => i.name),
+    ['Two 第二集', 'one', 'three'],
+  )
+  assert.match(items[2].error, /recording/i)
+  const [, one] = items
+  assert.equal(one.before, 10)
+  // The filler and the empty pause are cut. The pause with a voice is not.
+  assert.ok(one.after < 7.6 && one.after > 6.5, String(one.after))
+  assert.equal(one.review, 1)
+  assert.deepEqual((await readdir(out)).sort(), [
+    'Two 第二集.fcpxml',
+    'Two 第二集.mp3',
+    'Two 第二集.srt',
+    'Two 第二集.wordcut.json',
+    'one.fcpxml',
+    'one.mp3',
+    'one.srt',
+    'one.wordcut.json',
+  ])
+  assert.doesNotMatch(await readFile(join(out, 'one.srt'), 'utf8'), /Um/)
+  assert.match(await readFile(join(out, 'one.fcpxml'), 'utf8'), /one\.wav/)
+  // The project keeps the warning for the person who checks it in Studio.
+  const project = await readFile(join(out, 'one.wordcut.json'), 'utf8')
+  const flagged = JSON.parse(project).tokens.filter((w) => w.audible)
+  assert.deepEqual(
+    flagged.map((w) => [w.start, w.deleted, w.keep]),
+    [[6, false, undefined]],
+  )
+  const reopened = JSON.parse(
+    run(['init', join(out, 'one.wordcut.json'), '--media', join(folder, 'one.wav')]),
+  )
+  assert.equal(plan(reopened).duration, one.after)
+  // Running it again only does what is missing, and never replaces a file.
+  await writeFile(join(out, 'one.srt'), 'edited by hand')
+  await rm(join(out, 'Two 第二集.wordcut.json'))
+  const second = spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', timeout: 60000 })
+  const again = JSON.parse(second.stdout)
+  assert.equal(again.items[1].skipped, true)
+  assert.match(again.items[0].error, /exist/i)
+  assert.equal(await readFile(join(out, 'one.srt'), 'utf8'), 'edited by hand')
+  assert.ok((await readdir(out)).includes('Two 第二集.mp3'))
+  assert.match(run(['batch', folder, '--out', folder], undefined, false), /another folder/i)
+  assert.match(run(['batch', folder], undefined, false), /--out/)
+  assert.match(run(['batch', folder, '--out', out, '--format', 'edl'], undefined, false), /--format txt/)
 })

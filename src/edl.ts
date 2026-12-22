@@ -42,7 +42,12 @@ export interface Token extends Word {
   protected?: boolean
 }
 export type Range = { start: number; end: number }
-export type Clip = Range & { offset: number }
+export type Clip = Range & {
+  offset: number
+  /** Nobody speaks around the cut before this clip, so the sound may change
+   * slowly: from this many seconds before the cut until as many after it. */
+  soft?: number
+}
 export const MIN_PAUSE = 0.4
 export { PRE_ROLL } from './cutRanges'
 export const TAIL_LIMIT = 120
@@ -225,21 +230,39 @@ export function transcript(tokens: readonly Token[]) {
  * Source time and edit time share one set of nominal, non-overlapping clips.
  * Audio crossfades borrow handles across each cut without shifting these times.
  */
+const LONG_FADE = 0.08
+const BESIDE_SPEECH = 0.04
+/** How far the nearest voice is from a time, before or after it. */
+function silenceAround(tokens: readonly Token[]) {
+  const voices: { start: number; until: number }[] = []
+  for (const t of tokens) {
+    if (t.kind === 'pause' && !t.audible && !t.reviewBefore && !t.protected && !t.waveCut) continue
+    voices.push({ start: t.start, until: Math.max(t.end, voices.at(-1)?.until ?? 0) })
+  }
+  return (at: number) => {
+    const i = lastBefore(voices, (v) => v.start <= at)
+    return Math.min(i < 0 ? Infinity : at - voices[i].until, (voices[i + 1]?.start ?? Infinity) - at)
+  }
+}
+
 export function buildPlan(tokens: readonly Token[], duration: number, original = false) {
   const cuts: Range[] = original
       ? []
       : cutDetails(tokens, duration).map(({ start, end }) => ({ start, end })),
     clips: Clip[] = []
   let total = 0,
-    cursor = 0
+    cursor = 0,
+    soft = 0
+  const silence = silenceAround(cuts.length ? tokens : [])
   function keepUntil(end: number) {
     if (end <= cursor) return
-    clips.push({ start: cursor, end, offset: total })
+    clips.push({ start: cursor, end, offset: total, ...(soft > 0.015 ? { soft } : {}) })
     total += end - cursor
   }
   for (const gap of cuts) {
     keepUntil(gap.start)
     cursor = gap.end
+    soft = Math.min(LONG_FADE, silence(gap.start) - BESIDE_SPEECH, silence(gap.end) - BESIDE_SPEECH)
   }
   keepUntil(duration)
   return { clips, cuts, total }

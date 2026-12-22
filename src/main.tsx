@@ -1354,9 +1354,9 @@ function Editor({
           backup={backup}
           openNotes={() => open('notes')}
           close={close}
-          done={() => {
+          done={(_backup, note) => {
             close()
-            notify(tr('已生成导出文件', 'Export ready'))
+            notify([tr('已生成导出文件', 'Export ready'), note].filter(Boolean).join(' · '))
           }}
         />
       )}

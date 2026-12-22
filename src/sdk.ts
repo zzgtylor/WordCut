@@ -22,7 +22,7 @@ import {
   validateArrangement,
 } from './sequence'
 import { captions, cues, timelineXml } from './exports'
-import { roughItems } from './rough'
+import { roughAction, roughItems } from './rough'
 import {
   jobSchema,
   edlSchema,
@@ -226,6 +226,38 @@ export function exportEdit(input: Job, format: Format, options: ExportOptions = 
       }
       default:
         throw new Error('Unknown export format')
+    }
+  })
+}
+
+/** Apply the suggestions that need no human ear, as in Studio's rough cut.
+ * Everything else is returned for review and stays in the recording. */
+export function roughCut(input: Job) {
+  const job = jobSchema.parse(input)
+  return withLanguage(job.locale ?? 'en', () => {
+    const { tokens } = prepare(job)
+    const rows = roughItems(tokens)
+    const safe = rows.filter((row) => !row.reviewFirst)
+    const before = initial(tokens)
+    let after = edit(before, roughAction(safe))
+    // One proposal that cannot be applied must not stop the others.
+    if (after === before) after = safe.reduce((h, row) => edit(h, roughAction([row])), before)
+    const cut: number[] = []
+    const edits: Operation[] = []
+    after.tokens.forEach((t, index) => {
+      if (t.deleted && !tokens[index].deleted) cut.push(index)
+      if (t.keep !== undefined && t.keep !== tokens[index].keep)
+        edits.push({ op: 'shorten', index, keep: t.keep })
+    })
+    if (cut.length) edits.unshift({ op: 'cut', indices: cut })
+    const changed = new Set(
+      edits.flatMap((e) => (e.op === 'cut' ? e.indices : e.op === 'shorten' ? [e.index] : [])),
+    )
+    const done = new Set(safe.filter((row) => changed.has(row.start)))
+    return {
+      job: { ...job, edits: [...(job.edits ?? []), ...edits] } as Job,
+      applied: rows.filter((row) => done.has(row)),
+      review: rows.filter((row) => !done.has(row)),
     }
   })
 }

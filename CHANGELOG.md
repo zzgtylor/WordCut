@@ -4,6 +4,14 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 
 ## Unreleased
 
+- **Quieter joins.** A cut in a pause now fades over up to 80 ms, so the room noise of both sides runs into each other. Moved paragraphs, joined recordings and CLI renders use the same crossfade. In a test with steady noise, CLI renders used to drop by about 16 dB for a moment at every cut.
+- **Less noise and even loudness** in WAV, MP3 and MP4 exports, on the device. Studio measures the background in the pauses of each recording and lowers it by up to 12 dB. A second option sets the loudness to −16 LUFS. Compare before and after in the export window. Fans, air conditioning and hum get quieter. Echo, typing and other voices stay. In 18 synthetic mixtures the speech stood out more in all of them, but SenseVoice did not make fewer mistakes, so transcription always uses the original sound. Real rooms have not been measured.
+- **Vertical video.** MP4 exports can be cropped to 9:16, 4:5, 1:1 or 16:9 with a preview. One position applies to the whole video. It does not follow a person. Four caption templates set size, position and color together. In upright videos the captions stay clear of the buttons of short-video apps.
+- **Project package.** A JSON backup can include the original recordings in one `.wordcut.zip`. Choose it under **Import** on another computer to continue. Any ZIP program can take the unchanged recordings out.
+- **Batch rough cut.** `wordcut batch` cuts every recording of a folder that has a transcript with the same name, and writes a Studio project next to the exports. Pauses with voices and other doubtful suggestions are left for you. `wordcut rough`, the SDK, Python and a new MCP tool do the same for one job. [Work with an assistant](./docs/agents.md).
+- Steady room noise no longer marks every pause as possible speech. A pause is marked if something in it is clearly louder than the quietest moments of the other pauses.
+- Edits are written to disk before WordCut reports them as saved. In a test, Chrome was killed four times right after a save and lost nothing.
+- The speech model starts to download as soon as you choose a recording, not only when you start the transcription. This is skipped on phones, slow or metered connections, and can be stopped.
 - Local transcription no longer discards a whole recording when one passage cannot be read. The rest is kept and the gap is marked for listening, also after a resumed job or a 60-second trial. A recording with nothing usable still reports an error. Two of three public Mandarin meetings failed completely in the previous build. Its rule would also have stopped two of three others. [Measurements](./docs/evaluate-asr.md).
 - Quiet speech is raised to a usable level before recognition. Steady noise is left alone. If part of it stays unreadable, the original volume is tried too. A voiced stretch without words is read once more, and words timed after the end of the audio are no longer dropped without notice. If there is no pause where voice was missed, the closest pause is marked.
 - **SenseVoice** is a new local model for Chinese, Cantonese, Japanese, Korean and English. On public Mandarin recordings its character error rate was 3.6% for read sentences and about 10% to 12% for distant meetings, where Whisper Base had 17% and about 50%. It took less than half the time in the same browser. It is the default on computers when the interface is Chinese. The first use downloads about 261 MB. The model has [its own license](./public/licenses/FunASR-model-license.txt). [Measurements](./docs/evaluate-asr.md).
@@ -32,6 +40,18 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 - Optional LangSmith metrics for local development go through a loopback relay. The key stays in the server process. Production builds exclude the integration.
 
 ### 中文
+
+剪在停顿里的剪口，淡化最长 80 毫秒，让两边的底噪自然衔接。移动段落、拼接素材和命令行渲染也用同样的交叉淡化。在带稳定底噪的测试里，旧版命令行成片每个剪口会瞬间下降约 16 dB。
+
+导出 WAV、MP3、MP4 时可以在本机降底噪、统一响度。底噪按每个素材的停顿来测量，最多降 12 dB，响度统一到 −16 LUFS，导出窗口里可以对比试听。风扇、空调和电流声会变轻，回声、键盘声和别人说话去不掉。18 组合成混音里，人声都更突出，但 SenseVoice 的错字没有减少，所以转写始终用原声。真实房间的录音还没有测过。
+
+MP4 可以裁成 9:16、4:5、1:1 或 16:9，带预览。整段视频用同一个位置，不会自动跟随人物。字幕有四个模板，竖屏视频的字幕会避开短视频平台的按钮。
+
+JSON 备份可以连原片一起打包成一个 `.wordcut.zip`，换电脑后在「导入」里选它就能继续剪。原片没有压缩，任何解压软件都能取出。
+
+命令行新增 `wordcut batch`，给一个文件夹里的录音批量粗剪，需要同名文稿，成片旁边会附上可在网页打开的工程。停顿里有人声等拿不准的建议不会自动剪。单个任务可用 `wordcut rough`、SDK、Python 或新的 MCP 工具。[配合 AI 助手使用](./docs/agents.md#中文)。
+
+稳定的底噪不再让每个停顿都被标成「可能有人声」，只标明显比其他停顿最安静处更响的地方。剪辑写入磁盘后才显示已保存，测试中保存后立刻强制结束 Chrome 四次，没有丢失剪辑。选好录音后就开始下载识别模型，不必等到点转写。手机、慢速或计费网络不会提前下载，也可以随时停止。
 
 本地转写遇到个别无法识别的片段时，不再让整段录音作废。其余文稿会保留，空白处标为需要试听，续转或试剪后继续转写时标记也会保留。整段都没有可用文字时仍会报错。三场公开的中文会议录音中，旧版有两场完全失败。另外三场没有用旧版实测，按旧规则对照识别记录，也有两场会中止。声音偏小的录音会先放大，仍读不全时再用原音量试一次。漏掉的人声会再识别一次，时间戳落在录音之外的文字也不再被悄悄丢弃。漏掉人声的地方若没有停顿，会标在最近的停顿上。
 

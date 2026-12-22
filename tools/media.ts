@@ -6,7 +6,13 @@ import { basename, dirname, extname, join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { plan, type CutPlan, type Job } from '../src/sdk'
+import { createMixer } from '../src/mix'
+import type { Track } from '../src/project'
+import { renderTrack, sequenceLength } from '../src/sequence'
+import { buildPlan, exportEdit, plan, type CutPlan, type Job } from '../src/sdk'
+import { cleanTrack } from '../src/cleanTrack'
+import { inspectGaps } from '../src/intake'
+import { decodeSound, encodeSound, remembered } from './sound'
 
 const execute = promisify(execFile)
 // FFmpeg scopes these options to the next output. Strip private tags from
@@ -122,6 +128,21 @@ export async function initialize(script: string, paths: string[]): Promise<Job> 
   return job
 }
 
+/** Listen for voices in pauses, as Studio does when it opens a recording.
+ * The result is a project, because a word list has no place for the marks. */
+export async function markVoices(job: Job, paths: string[]): Promise<Job> {
+  const files = await originals(paths, job.sources)
+  const project = JSON.parse(exportEdit(job, 'edl'))
+  const sources = files.map((f) => decodeSound(f.file, f.audio.index, f.metadata.duration))
+  try {
+    const tracks = sources.map((s) => ({ buffer: remembered(s), duration: s.duration }) as Track)
+    project.tokens = await inspectGaps(project.tokens, renderTrack(tracks, project.sequence).buffer)
+  } finally {
+    sources.forEach((s) => s.dispose?.())
+  }
+  return { version: 1, sources: files.map((f) => f.metadata), project }
+}
+
 const seconds = (time: number) => time.toFixed(9)
 const even = (n: number) => Math.ceil(n / 2) * 2
 type Clip = CutPlan['clips'][number] & { frames: number; samples: number }
@@ -134,20 +155,12 @@ const toSDR =
 
 // Decode bounded batches. Every input seeks independently, so a late cut does
 // not require buffering the preceding hours or decoding intervening speech.
-async function batch(
-  files: Original[],
-  clips: Clip[],
-  video: Picture | undefined,
-  output: string,
-  intermediate: boolean,
-) {
+async function renderPictures(files: Original[], clips: Clip[], video: Picture, output: string) {
   const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-n', '-filter_complex_threads', '2']
   const filters: string[] = [],
     labels: string[] = []
   for (const [i, clip] of clips.entries()) {
     const file = files[clip.asset]
-    const len = clip.samples / 48000
-    const fade = Math.min(0.004, len / 4)
     args.push(
       '-threads',
       '1',
@@ -156,94 +169,73 @@ async function batch(
       '-ss',
       seconds(clip.start),
       '-t',
-      seconds(len + 0.1),
+      seconds(clip.samples / 48000 + 0.1),
       '-i',
       file.file,
     )
     // Preserve the speech clock and synthesize only the uncovered picture.
-    if (video && clip.frames) {
-      const { width, height, fps } = video
-      const frame = 'black' + i
-      const duration = seconds((clip.frames + 1) / fps)
-      filters.push(`color=c=black:s=${width}x${height}:r=${fps}:d=${duration},format=yuv420p[${frame}]`)
-      let v = `[${frame}]`
-      const picture = file.metadata.picture
-      if (file.picture && picture && clip.end > picture.start && clip.start < picture.end) {
-        // Seek timestamps retain the time between the cut and the next real
-        // frame. Cover that leading fraction only. Resetting all PTS to the
-        // first packet can advance an entire VFR take by a missing frame.
-        const delay = seconds(Math.max(0, picture.start - clip.start))
-        // Compensate for the rounding of this clip’s output offset. Leave
-        // the final picture in place until its actual presentation end.
-        const phase = seconds(clip.offset - frameAt(clip.offset, video.rate) / fps)
-        const pts = `if(eq(N,0),${delay}/TB,max(${delay}/TB,PTS+${phase}/TB))`
-        const tone = hdr(file.picture) ? toSDR : ''
-        const color = video.rec709 ? ':out_color_matrix=bt709:out_range=tv' : ''
-        filters.push(
-          `[${i}:${file.picture.index}]setpts='${pts}',${tone}scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2${color},setsar=1,format=yuv420p[fg${i}]`,
-        )
-        v += `[fg${i}]overlay=eof_action=pass:repeatlast=0:x=(W-w)/2:y=(H-h)/2,`
-      }
-      filters.push(v + `trim=end_frame=${clip.frames},setpts=N/(${fps}*TB)[v${i}]`)
-      labels.push(`[v${i}]`)
-    }
-    if (clip.samples) {
-      // Keep short packet gaps (e.g. the second AAC packet on Android)
-      // on the same clock as later -ss seeks. The default ignores up to 100 ms.
+    const { width, height, fps } = video
+    const frame = 'black' + i
+    const duration = seconds((clip.frames + 1) / fps)
+    filters.push(`color=c=black:s=${width}x${height}:r=${fps}:d=${duration},format=yuv420p[${frame}]`)
+    let v = `[${frame}]`
+    const picture = file.metadata.picture
+    if (file.picture && picture && clip.end > picture.start && clip.start < picture.end) {
+      // Seek timestamps retain the time between the cut and the next real
+      // frame. Cover that leading fraction only. Resetting all PTS to the
+      // first packet can advance an entire VFR take by a missing frame.
+      const delay = seconds(Math.max(0, picture.start - clip.start))
+      // Compensate for the rounding of this clip’s output offset. Leave
+      // the final picture in place until its actual presentation end.
+      const phase = seconds(clip.offset - frameAt(clip.offset, video.rate) / fps)
+      const pts = `if(eq(N,0),${delay}/TB,max(${delay}/TB,PTS+${phase}/TB))`
+      const tone = hdr(file.picture) ? toSDR : ''
+      const color = video.rec709 ? ':out_color_matrix=bt709:out_range=tv' : ''
       filters.push(
-        `[${i}:${file.audio.index}]aresample=48000:async=1:first_pts=0:min_hard_comp=0.001,aformat=channel_layouts=stereo,` +
-          `apad=whole_len=${clip.samples},atrim=end_sample=${clip.samples},asetpts=N/SR/TB,` +
-          `afade=t=in:d=${seconds(fade)},afade=t=out:st=${seconds(len - fade)}:d=${seconds(fade)}[a${i}]`,
+        `[${i}:${file.picture.index}]setpts='${pts}',${tone}scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2${color},setsar=1,format=yuv420p[fg${i}]`,
       )
-      labels.push(`[a${i}]`)
+      v += `[fg${i}]overlay=eof_action=pass:repeatlast=0:x=(W-w)/2:y=(H-h)/2,`
     }
+    filters.push(v + `trim=end_frame=${clip.frames},setpts=N/(${fps}*TB)[v${i}]`)
+    labels.push(`[v${i}]`)
   }
-  const videoLabels = labels.filter((l) => l.startsWith('[v'))
-  const audioLabels = labels.filter((l) => l.startsWith('[a'))
-  if (video && videoLabels.length) {
-    // The black overlay base has no transfer or primaries. Attach those to
-    // the converted frames as well as the encoder, including after concat.
-    const color = video.rec709
-      ? ',setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=limited'
-      : ''
-    filters.push(
-      videoLabels.join('') +
-        `concat=n=${videoLabels.length}:v=1:a=0,settb=expr=1/${video.fps},setpts=N${color}[video]`,
-    )
-  }
-  if (audioLabels.length)
-    filters.push(audioLabels.join('') + `concat=n=${audioLabels.length}:v=0:a=1,asetpts=N/SR/TB[audio]`)
-  args.push('-filter_complex', filters.join(';'))
-  if (video && videoLabels.length)
-    args.push(
-      '-map',
-      '[video]',
-      '-r',
-      String(video.fps),
-      '-bf',
-      '0',
-      '-c:v',
-      'libx264',
-      '-threads',
-      '2',
-      '-preset',
-      'veryfast',
-      '-crf',
-      '18',
-      '-pix_fmt',
-      'yuv420p',
-      ...(video.rec709
-        ? ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv']
-        : []),
-    )
-  if (intermediate && videoLabels.length) args.push(...stripTags, output + '.mkv')
-  const sound = intermediate ? output + '.wav' : output
-  if (audioLabels.length) args.push('-map', '[audio]', ...encoding(sound), ...stripTags, sound)
+  // The black overlay base has no transfer or primaries. Attach those to
+  // the converted frames as well as the encoder, including after concat.
+  const color = video.rec709
+    ? ',setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=limited'
+    : ''
+  filters.push(
+    labels.join('') + `concat=n=${labels.length}:v=1:a=0,settb=expr=1/${video.fps},setpts=N${color}[video]`,
+  )
+  args.push(
+    '-filter_complex',
+    filters.join(';'),
+    '-map',
+    '[video]',
+    '-r',
+    String(video.fps),
+    '-bf',
+    '0',
+    '-c:v',
+    'libx264',
+    '-threads',
+    '2',
+    '-preset',
+    'veryfast',
+    '-crf',
+    '18',
+    '-pix_fmt',
+    'yuv420p',
+    ...(video.rec709
+      ? ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv']
+      : []),
+    ...stripTags,
+    output,
+  )
   try {
     await execute('ffmpeg', args)
   } catch (error) {
     if (
-      video &&
       clips.some((c) => hdr(files[c.asset].picture)) &&
       error instanceof Error &&
       /No such filter.*(?:zscale|tonemap)/i.test(error.message)
@@ -253,6 +245,30 @@ async function batch(
       )
     throw error
   }
+}
+/** The same mixer as in Studio. FFmpeg only decodes and encodes. */
+async function soundtrack(files: Original[], { sequence, tokens }: CutPlan, clean: boolean) {
+  const sources = files.map((f) => decodeSound(f.file, f.audio.index, f.metadata.duration))
+  const close = () => sources.forEach((s) => s.dispose?.())
+  const tracks = sources.map(
+    (source) => ({ buffer: clean ? remembered(source) : source, duration: source.duration }) as Track,
+  )
+  const cuts = buildPlan(tokens, sequenceLength(sequence))
+  let { buffer } = renderTrack(tracks, sequence)
+  let noisy = 0
+  if (clean) {
+    try {
+      // Somebody who talks in a pause without words is not background noise.
+      const all = tokens.map((t) => ({ ...t, deleted: false }))
+      const checked = await inspectGaps(all, buffer)
+      const how = { noise: true, loudness: true }
+      ;({ buffer, noisy } = await cleanTrack(tracks, { tokens: checked, sequence, plan: cuts }, how))
+    } catch (error) {
+      close()
+      throw error
+    }
+  }
+  return { mix: createMixer(buffer, cuts.clips), noisy, close }
 }
 function encoding(out: string) {
   switch (extname(out).toLowerCase()) {
@@ -265,7 +281,12 @@ function encoding(out: string) {
   }
 }
 
-export async function render(job: Job, paths: string[], out: string, fps?: number) {
+export async function render(
+  job: Job,
+  paths: string[],
+  out: string,
+  { fps, clean = false }: { fps?: number; clean?: boolean } = {},
+) {
   const target = resolve(out),
     ext = extname(out).toLowerCase()
   if (!['.wav', '.mp3', '.m4a', '.mp4'].includes(ext)) throw new Error('Choose WAV, MP3, M4A or MP4')
@@ -316,44 +337,29 @@ export async function render(job: Job, paths: string[], out: string, fps?: numbe
     })
     if (!clips.some((c) => c.samples)) throw new Error('Keep at least one audio sample at 48 kHz')
     if (video && !clips.some((c) => c.frames)) throw new Error('Keep at least one video frame')
-    const size = 12
-    if (clips.length <= size) await batch(files, clips, video, output, false)
-    else {
-      // A sub-frame group still owns audio. Use separate concat lists so a
-      // group with no picture never drops sound or adds a fabricated frame.
-      const audioParts: string[] = [],
-        videoParts: string[] = []
-      for (let start = 0; start < clips.length; start += size) {
-        const name = 'part' + start
-        const part = clips.slice(start, start + size)
-        // A tiny group can cross a rounding boundary for just one stream.
-        const hasAudio = part.some((c) => c.samples)
-        const hasVideo = part.some((c) => c.frames)
-        if (!hasAudio && !hasVideo) continue
-        await batch(files, part, video, join(dir, name), true)
-        if (hasAudio) audioParts.push(name + '.wav')
-        if (hasVideo) videoParts.push(name + '.mkv')
-      }
-      const input = async (name: string, parts: string[]) => {
-        const path = join(dir, name)
-        await writeFile(path, ['ffconcat version 1.0', ...parts.map((p) => 'file ' + p), ''].join('\n'))
-        return ['-f', 'concat', '-safe', '1', '-i', path]
-      }
-      const args = ['-v', 'error', '-nostdin', '-n', ...(await input('sound.txt', audioParts))]
-      if (video) {
-        // No B-frames in the intermediates. Restore a single frame clock.
-        args.push(
-          ...(await input('picture.txt', videoParts)),
-          '-map',
-          '1:v',
-          '-c:v',
-          'copy',
-          '-bsf:v',
-          `setts=ts=N/(${video.fps}*TB):duration=1/(${video.fps}*TB)`,
-        )
-      }
-      args.push('-map', '0:a', '-af', 'asetpts=N/SR/TB', ...encoding(output), ...stripTags, output)
-      await execute('ffmpeg', args)
+    const parts: string[] = []
+    const visible = video ? clips.filter((c) => c.frames) : []
+    for (let start = 0; start < visible.length; start += 12) {
+      const name = 'part' + start + '.mkv'
+      await renderPictures(files, visible.slice(start, start + 12), video!, join(dir, name))
+      parts.push(name)
+    }
+    const args: string[] = []
+    if (video) {
+      const list = join(dir, 'picture.txt')
+      await writeFile(list, ['ffconcat version 1.0', ...parts.map((p) => 'file ' + p), ''].join('\n'))
+      // No B-frames in the intermediates. Restore a single frame clock.
+      args.push(
+        ...['-f', 'concat', '-safe', '1', '-i', list, '-map', '1:v', '-c:v', 'copy', '-bsf:v'],
+        `setts=ts=N/(${video.fps}*TB):duration=1/(${video.fps}*TB)`,
+      )
+    }
+    args.push('-map', '0:a', ...encoding(output), ...stripTags, output)
+    const { mix, noisy, close } = await soundtrack(files, result, clean)
+    try {
+      await encodeSound(mix, args)
+    } finally {
+      close()
     }
     const decoded = await probe(output)
     const durations = [Number(decoded.audio.duration ?? decoded.metadata.duration)]
@@ -371,7 +377,13 @@ export async function render(job: Job, paths: string[], out: string, fps?: numbe
     // Link in the destination directory so an interrupted render cannot publish
     // a partial file, or replace an existing output created during rendering.
     await link(output, target)
-    return { file: target, duration: decoded.metadata.duration, clips: result.clips.length }
+    return {
+      file: target,
+      duration: decoded.metadata.duration,
+      clips: result.clips.length,
+      // Recordings without enough silence to measure their background.
+      ...(clean ? { noiseKept: noisy } : {}),
+    }
   } finally {
     await rm(dir, { force: true, recursive: true })
   }

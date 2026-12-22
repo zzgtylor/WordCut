@@ -215,7 +215,7 @@ export function useVideoCheck(
   known?: Meta,
   duration?: number,
 ): { loading: boolean; check?: Check; failed?: boolean } {
-  const [result, setResult] = useState<{ file: Sources; check?: Check; failed?: boolean }>()
+  const [result, setResult] = useState<{ file: Sources; known?: Meta; check?: Check; failed?: boolean }>()
   const active =
     !!file &&
     (!!known ||
@@ -226,15 +226,16 @@ export function useVideoCheck(
     const control = new AbortController()
     void inspectVideos(Array.isArray(file) ? file : [file], known, duration, control.signal).then(
       (check) => {
-        if (!control.signal.aborted) setResult({ file, check })
+        if (!control.signal.aborted) setResult({ file, known, check })
       },
       () => {
-        if (!control.signal.aborted) setResult({ file, failed: true })
+        if (!control.signal.aborted) setResult({ file, known, failed: true })
       },
     )
     return () => control.abort()
   }, [active, file, known, duration])
   if (!file || !active) return { loading: false }
-  if (file !== result?.file) return { loading: true }
+  // Another crop needs another size, which the encoder may not support.
+  if (file !== result?.file || known !== result.known) return { loading: true }
   return { ...result, loading: false }
 }

@@ -17,11 +17,14 @@ import { Modal } from './Modal'
 import { ErrorNote, FeedbackLink, message, safeName, saveAs } from './Dialogs'
 import { projectData, type Track } from './project'
 import { transcript, fmt, type Plan, type Token } from './edl'
-import { CaptionOptions } from './CaptionOptions'
+import { CaptionOptions, PicturePreview } from './CaptionOptions'
 import { defaultStyle } from './captionStyle'
+import { cropAxis, framedVideo, wholePicture, type Framing, type Shape } from './framing'
+import { packProject, usedRecordings } from './projectPackage'
 import { splitPlan } from './sequence'
 import { audioSaveHint, canStageAudio, stageAudio, wavParts } from './audioDownload'
-import { qualityFor, renderAudio } from './exportAudio'
+import { finishedAudio, qualityFor } from './exportAudio'
+import { noPause, SoundOptions } from './SoundOptions'
 import { timelineXml, cues, captions, timelineRates } from './exports'
 import { videoSettings, DOWNLOAD_LIMIT_MB, AUDIO_BITRATE, type Resolution } from './videoSettings'
 import { diskAvailable, exportVideoFiles, mediaNote, movieAdvice, useVideoCheck } from './videoCheck'
@@ -50,7 +53,7 @@ export function ExportDialog({
   tokens: Token[]
   plan: Plan
   close: () => void
-  done: (p: boolean) => void
+  done: (backup: boolean, note?: string) => void
   sample: boolean
   openNotes?: () => void
   backup?: boolean
@@ -59,13 +62,20 @@ export function ExportDialog({
   const [progress, setProgress] = useState<number | null>(null)
   const [error, setError] = useState('')
   const [section, setSection] = useState(0)
+  const [packed, setPacked] = useState(false)
   const [fps, setFps] = useState(nearest(track.video?.fps))
   const [burn, setBurn] = useState(false)
-  const [style, setStyle] = useState(defaultStyle)
+  const [chosenStyle, setStyle] = useState(defaultStyle)
   const timed = useMemo(() => cues(tokens, plan), [tokens, plan])
   const movieFiles = useMemo(() => exportVideoFiles(track, plan), [track, plan])
-  const { check, loading, failed } = useVideoCheck(movieFiles, track.video, plan.total)
-  const advice = track.video && movieAdvice(track.video, plan.total, diskAvailable(), check?.codecs)
+  const [chosenFraming, setFraming] = useState<Framing>(wholePicture)
+  const { shape } = chosenFraming
+  const framed = useMemo(
+    () => track.video && framedVideo(track.video, { shape, focus: 0.5 }),
+    [track.video, shape],
+  )
+  const { check, loading, failed } = useVideoCheck(movieFiles, framed, plan.total)
+  const advice = framed && movieAdvice(framed, plan.total, diskAvailable(), check?.codecs)
   const [choice, setResolution] = useState<Resolution>()
   const [color, setColor] = useState<'sdr' | HdrFormat>('sdr')
   const format = kind === 'mp4' && check?.hdrVideo?.formats.find((f) => f === color)
@@ -101,12 +111,21 @@ export function ExportDialog({
   const xml = kind === 'fcpxml' || kind === 'xml'
   const audio = kind === 'wav' || kind === 'mp3'
   const text = useMemo(() => transcript(tokens), [tokens])
-  const movie = kind === 'mp4' && track.video
+  const movie = kind === 'mp4' && framed
   const settings = movie && videoSettings(hdr ?? movie, resolution)
+  const framing = hdr ? wholePicture : chosenFraming
+  const axis = track.video && cropAxis(track.video, framing.shape)
+  // Upright videos are usually meant for the apps that cover their lower part.
+  const upright = !!settings && settings.height > 1.6 * settings.width
+  const style = useMemo(
+    () => ({ ...chosenStyle, safe: upright && (chosenStyle.safe ?? true) }),
+    [chosenStyle, upright],
+  )
   const resolutions = hdr ? [{ ...hdr, value: 'source' as const }] : (advice?.rows ?? [])
   const incompatible = !!movie && !!check && !hdr && !check.codecs.includes(resolution)
   const original = useMemo(() => qualityFor(track), [track])
   const [restore, setRestore] = useState(true)
+  const [cleanup, setCleanup] = useState({ noise: false, loudness: false })
   const quality = restore && original ? original : track.buffer
   const channels = movie ? Math.min(2, quality.numberOfChannels) : quality.numberOfChannels
   const [large, unsupportedMix] = useMemo(() => {
@@ -173,10 +192,17 @@ export function ExportDialog({
     const filename =
       safeName(track.title) +
       suffix +
-      (kind === 'json' ? '.wordcut.json' : movie || audio ? '-edited.' + kind : '.' + kind)
+      (kind === 'json'
+        ? packed
+          ? '.wordcut.zip'
+          : '.wordcut.json'
+        : movie || audio
+          ? '-edited.' + kind
+          : '.' + kind)
     setError('')
     setProgress(0)
-    let rendered: ReturnType<typeof renderAudio> | undefined
+    const note = () => (rendered?.noisy ? noPause(rendered.noisy) : undefined)
+    let rendered: Awaited<ReturnType<typeof finishedAudio>> | undefined
     try {
       let blob: Blob
       if (audio || movie) {
@@ -215,8 +241,8 @@ export function ExportDialog({
             ),
           )
         ac.signal.throwIfAborted()
-        if (restore && original) rendered = renderAudio(track)
-        const buffer = rendered?.buffer ?? track.buffer
+        rendered = await finishedAudio(track, { tokens, plan }, restore && !!original, cleanup, ac.signal)
+        const { buffer } = rendered
         if (movie) {
           const { encodeMp4 } = await import('./videoExport')
           ac.signal.throwIfAborted()
@@ -229,6 +255,7 @@ export function ExportDialog({
             resolution,
             burn && timed.length ? { rows: timed, style } : undefined,
             format || undefined,
+            framing,
           )
         } else {
           const encode =
@@ -240,14 +267,14 @@ export function ExportDialog({
             await stageAudio(kind === 'wav' ? 'wav' : 'mp3', ac.signal, render, (file) =>
               saveAs(file, filename),
             )
-            done(false)
+            done(false, note())
             return
           }
           blob = await render(await handle?.createWritable())
         }
         ac.signal.throwIfAborted()
         if (handle) {
-          done(false)
+          done(false, note())
           return
         }
       } else if (xml) {
@@ -262,12 +289,20 @@ export function ExportDialog({
         blob = new Blob([out], {
           type: kind === 'srt' ? 'application/x-subrip;charset=utf-8' : 'text/vtt;charset=utf-8',
         })
-      } else if (kind === 'json')
-        blob = new Blob([projectData(track, tokens)], { type: 'application/json' })
-      else blob = new Blob(['\ufeff', text], { type: 'text/plain;charset=utf-8' })
+      } else if (kind === 'json') {
+        const project = projectData(track, tokens)
+        blob = packed
+          ? await packProject(
+              project,
+              usedRecordings(track).map((t) => t.file),
+              ac.signal,
+              setProgress,
+            )
+          : new Blob([project], { type: 'application/json' })
+      } else blob = new Blob(['\ufeff', text], { type: 'text/plain;charset=utf-8' })
       if (!blob.size) throw new Error(tr('没有可导出的内容。', 'Nothing to export.'))
       saveAs(blob, filename)
-      done(kind === 'json')
+      done(kind === 'json', note())
     } catch (e) {
       if (!ac.signal.aborted) {
         if (audio && !part && (direct || stage)) setError(audioSaveHint(e, stage) ?? message(e))
@@ -346,6 +381,12 @@ export function ExportDialog({
               {tr('从原片重新读取音频', 'Render from original audio')}
             </label>
           )}
+          <SoundOptions
+            {...{ track, tokens, plan, busy }}
+            original={restore && !!original}
+            how={cleanup}
+            change={setCleanup}
+          />
           {large && (
             <small>
               {tr(
@@ -476,8 +517,57 @@ export function ExportDialog({
                   )}
             </p>
           )}
-          {timed.length > 0 && (
-            <CaptionOptions {...{ track, plan, style, setStyle, burn, setBurn, busy }} rows={timed} />
+          {!hdr && (
+            <div>
+              <label htmlFor="shape">{tr('画面比例', 'Picture shape')}</label>
+              <select
+                id="shape"
+                value={shape}
+                disabled={busy}
+                onChange={(e) => {
+                  setFraming({ ...chosenFraming, shape: e.target.value as Shape })
+                  setResolution(undefined)
+                }}
+              >
+                <option value="source">{tr('原片比例', 'As recorded')}</option>
+                <option value="9:16">{tr('9:16 竖屏', '9:16 vertical')}</option>
+                <option value="4:5">4:5</option>
+                <option value="1:1">{tr('1:1 方形', '1:1 square')}</option>
+                <option value="16:9">{tr('16:9 横屏', '16:9 landscape')}</option>
+              </select>
+            </div>
+          )}
+          {timed.length > 0 && <CaptionOptions {...{ style, setStyle, burn, setBurn, upright, busy }} />}
+          {axis && (
+            <div className="crop-position">
+              <label htmlFor="focus">{tr('保留的部分', 'Visible part')}</label>
+              <span aria-hidden="true">{axis === 'x' ? tr('左', 'Left') : tr('上', 'Top')}</span>
+              <input
+                id="focus"
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(framing.focus * 100)}
+                disabled={busy}
+                onChange={(e) => setFraming({ shape, focus: Number(e.target.value) / 100 })}
+              />
+              <span aria-hidden="true">{axis === 'x' ? tr('右', 'Right') : tr('下', 'Bottom')}</span>
+            </div>
+          )}
+          {axis && (
+            <p className="privacy">
+              {tr(
+                '整段视频使用同一个位置，不会自动跟随人物。裁切会放大画面，原片越清晰效果越好。',
+                'The whole video uses the same position. It does not follow a person. Cropping enlarges the picture, so a sharp recording looks best.',
+              )}
+            </p>
+          )}
+          {((burn && timed.length > 0) || framing.shape !== 'source') && (
+            <PicturePreview
+              {...{ track, plan, framing }}
+              rows={timed}
+              style={burn && timed.length ? style : undefined}
+            />
           )}
           <p className="privacy">
             {(hdr
@@ -545,25 +635,53 @@ export function ExportDialog({
               ) +
               mb.toFixed(1) +
               ' MB'
-            : kind === 'json'
+            : kind === 'json' && packed
               ? tr(
-                  '备份含已删文字，请勿当作净稿分享。请保留原片，恢复时需与 JSON 一起导入。密钥不在备份内。',
-                  'Backups include deleted text. Do not share as a clean transcript. Keep the original media with this JSON. Keys are excluded.',
+                  '工程包含有完整原片和剪掉的内容，只发给可以看到这些内容的人。密钥不在包内。',
+                  'The package contains the complete recordings and everything you cut. Share it only with people who may see that. Keys are excluded.',
                 )
-              : kind === 'notes'
-                ? sample
-                  ? tr(
-                      '打开按剪辑版对齐的示例章节，无需密钥。',
-                      'Open preset chapters timed to this edit. No key needed.',
-                    )
-                  : tr(
-                      '下一步确认后，将使用保留的文稿生成章节。',
-                      'Review before sending the remaining text to Gemini.',
-                    )
-                : tr('按说话人分段，使用剪辑后的时间轴。', 'Uses speaker names and the edited timeline.')}
+              : kind === 'json'
+                ? tr(
+                    '备份含已删文字，请勿当作净稿分享。请保留原片，恢复时需与 JSON 一起导入。密钥不在备份内。',
+                    'Backups include deleted text. Do not share as a clean transcript. Keep the original media with this JSON. Keys are excluded.',
+                  )
+                : kind === 'notes'
+                  ? sample
+                    ? tr(
+                        '打开按剪辑版对齐的示例章节，无需密钥。',
+                        'Open preset chapters timed to this edit. No key needed.',
+                      )
+                    : tr(
+                        '下一步确认后，将使用保留的文稿生成章节。',
+                        'Review before sending the remaining text to Gemini.',
+                      )
+                  : tr('按说话人分段，使用剪辑后的时间轴。', 'Uses speaker names and the edited timeline.')}
         </p>
       )}
-      {kind === 'json' && track.assets && track.sequence && (
+      {kind === 'json' && (
+        <div className="audio-choice">
+          <label>
+            <input
+              type="checkbox"
+              checked={packed}
+              disabled={busy}
+              onChange={(e) => setPacked(e.target.checked)}
+            />
+            {tr('把原片一起打包', 'Include the original recordings')}
+          </label>
+          {packed && (
+            <small>
+              {tr('生成一个 .wordcut.zip 文件，约 ', 'Creates one .wordcut.zip file of about ') +
+                (usedRecordings(track).reduce((sum, t) => sum + t.file.size, 0) / 1e6).toFixed(1) +
+                tr(
+                  ' MB。换一台电脑时，在“导入”里选它就能继续剪辑。里面的原片未压缩，用任何解压软件都能取出。',
+                  ' MB. Choose it under Import on another computer to continue. The recordings are stored unchanged and any ZIP program can take them out.',
+                )}
+            </small>
+          )}
+        </div>
+      )}
+      {kind === 'json' && !packed && track.assets && track.sequence && (
         <p className="privacy">
           {tr('恢复时请同时选择这些原片', 'Include these originals when reopening')} ·{' '}
           {[...new Set([0, ...track.sequence.map((s) => s.asset)])]
@@ -625,7 +743,9 @@ export function ExportDialog({
               : Math.floor(progress * 100) + '%'
             : kind === 'notes'
               ? tr('查看章节', 'Show notes')
-              : tr('导出 ', 'Export ') + kind.toUpperCase()}
+              : kind === 'json' && packed
+                ? tr('导出工程包', 'Export project package')
+                : tr('导出 ', 'Export ') + kind.toUpperCase()}
         </button>
       </div>
     </Modal>

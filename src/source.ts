@@ -15,6 +15,22 @@ export interface AudioSource {
   onPeaks?: (fn: () => void) => () => void
   /** False while more of `peaks` will be filled. */
   peaksReady?: () => boolean
+  /** The pieces of recordings that follow each other here, if there are several. */
+  parts?: Part[]
+}
+
+/** One piece of a recording. Unlike the joined reader, `read` continues into
+ * the same recording beyond the piece, so a mixer can fade from one to the next. */
+export interface Part {
+  start: number
+  stop: number
+  recording: unknown
+  /** Position of `start` in the recording. */
+  origin: number
+  /** Frames that exist before `start` and after `stop`. */
+  before: number
+  after: number
+  read(from: number, to: number): Promise<Float32Array[]>
 }
 
 /** Wait until the volume of the whole recording is known, as far as it can be read. */

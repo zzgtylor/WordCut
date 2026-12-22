@@ -158,7 +158,8 @@ async function transact<T>(
   const db = await connect()
   try {
     return await new Promise<T>((resolve, reject) => {
-      const tx = db.transaction(stores, mode)
+      // Wait for the disk. By default a browser may report success before that.
+      const tx = db.transaction(stores, mode, { durability: mode === 'readwrite' ? 'strict' : 'default' })
       let result: T, problem: unknown
       // A sleeping tab may deliver a completion late. Report an unknown
       // outcome, never save over it. The next attempt must still match revision.

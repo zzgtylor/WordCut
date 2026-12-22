@@ -969,3 +969,21 @@ test('a copy found lost in the same call also needs room, and canceling stops th
   await assert.rejects(load([extra], stop.signal), { name: 'AbortError' })
   assert.deepEqual((await listDrafts())[0].external, [1])
 })
+
+test('a saved edit is on the disk, not only in a cache that a power cut would clear', async (t) => {
+  const kinds: unknown[] = []
+  const open = IDBDatabase.prototype.transaction
+  IDBDatabase.prototype.transaction = function (stores, mode, options) {
+    if (mode === 'readwrite') kinds.push(options?.durability)
+    return open.call(this, stores, mode, options)
+  }
+  t.after(() => {
+    IDBDatabase.prototype.transaction = open
+  })
+  await saveDraft('durable', 0, track(), history())
+  assert.ok(kinds.length > 0)
+  assert.ok(
+    kinds.every((kind) => kind === 'strict'),
+    String(kinds),
+  )
+})

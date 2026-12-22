@@ -63,6 +63,9 @@
 
 ### 保存和交付
 
+- 导出 WAV、MP3 或 MP4 时，可以勾选「降低持续的底噪」和「把响度统一到 −16 LUFS」，用「试听处理前」「试听处理后」对比几秒。底噪从每个素材的停顿里测量，停顿太少的素材保持原样，并会提示。原片和剪辑都不会改动。
+- 导出 MP4 时可在「画面比例」选 9:16、4:5、1:1 或 16:9，拖「保留的部分」决定留哪一边。整段视频用同一个位置。裁切会放大画面，1080p 横屏裁成竖屏约放大 1.8 倍。HDR 导出不能裁切。勾选烧录字幕后，可以先选一个模板，再单独调整字号、位置和颜色。
+- 在「导出 → JSON」勾选「把原片一起打包」，会得到一个 `.wordcut.zip`。在另一台电脑点「导入」选它，再点「打开项目」。如果它被其他软件重新压缩过，请先解压，再同时选择里面的 JSON 和原片。
 - 一小时以上的单个素材使用 24 kHz 单声道试听。导出窗口列出最终音频采样率和声道数。适用的单声道或双声道长素材会默认勾选「从原片重新读取音频」，可取消勾选以使用试听混音。原片重读保留立体声，按当前工程支持的采样率输出，最高 48 kHz。多声道原始分轨可通过 XML 回链。
 - 新密钥默认只在当前标签页使用。在「API 密钥」中勾选「在这台设备上记住密钥」后才会跨会话保留。旧版的已保存设置继续生效，可用「清除密钥」删除。
 - 点顶部「导入」左侧的 GitHub 图标，可在新标签页打开[项目仓库](https://github.com/zzgtylor/WordCut)。快捷键帮助中也保留了这个入口。
@@ -124,6 +127,9 @@ Seek near an unwanted sound and choose **Waveform cut** in the player. Select th
 
 ### Keep the project editable
 
+- WAV, MP3 and MP4 exports offer **Reduce steady background noise** and **Even out the loudness at −16 LUFS**. Compare a few seconds with **Hear before** and **Hear after**. The noise is measured in the pauses of each recording. A recording with too few pauses stays as it is, and WordCut says so. The original and the edit never change.
+- For MP4, **Picture shape** crops to 9:16, 4:5, 1:1 or 16:9. Drag **Visible part** to choose the side to keep. The whole video uses one position. Cropping enlarges the picture, by about 1.8 times from 1080p landscape to vertical. HDR exports cannot be cropped. With burned-in captions, start from a template and adjust size, position and color if you like.
+- **Export → JSON → Include the original recordings** creates one `.wordcut.zip`. On another computer choose it under **Import**, then **Open project**. If another program has compressed the package again, unpack it and choose the JSON file together with the recordings.
 - Individual recordings of an hour or more use a 24 kHz mono preview. Export shows the output rate and channel count. Where available, **Render from original audio** is enabled for mono and stereo sources. It restores stereo and uses a supported output rate up to 48 kHz. Uncheck it to keep the preview mix. Use XML for multichannel originals.
 - New keys use the current tab by default. In **API key**, opt into **Remember on this device** if you want the key to persist. Older remembered keys remain available until removed.
 - The GitHub icon next to **Import** opens the [repository](https://github.com/zzgtylor/WordCut) in a new tab. The same link is available in keyboard help.

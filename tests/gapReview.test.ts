@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import 'fake-indexeddb/auto'
 import { buildPlan, edit, gapStatus, initial, tokenize, type Token } from '../src/edl'
 import { loadDraft, saveDraft } from '../src/drafts'
+import { inspectGaps } from '../src/intake'
 import { partialTokens } from '../src/partial'
 import type { Track } from '../src/project'
 import { localRetakes, refreshSelection, roughAction, roughItems, selectRows } from '../src/rough'
@@ -125,4 +126,45 @@ test('restart cues match independently of simplified or traditional Chinese tran
       )
     }
   }
+})
+
+test('steady room noise is not mistaken for speech, but anything clearly above it is', async () => {
+  const rate = 8000
+  const seconds = 60
+  let x = 5
+  const pcm = Float32Array.from({ length: seconds * rate }, () => {
+    x = (x * 1103515245 + 12345) % 2147483648
+    // About -35 dB. A fan or a cheap microphone.
+    return 0.03 * ((2 * x) / 2147483648 - 1)
+  })
+  const say = (from: number, to: number, level: number) => {
+    for (let i = from * rate; i < to * rate; i++)
+      pcm[i] += level * Math.sin(i / 7) * (0.6 + 0.4 * Math.sin(i / 300))
+  }
+  const words = Array.from({ length: 15 }, (_, i) => ({
+    text: 'w' + i,
+    start: 4 * i,
+    end: 4 * i + 2,
+    speaker: 'A',
+  }))
+  for (const w of words) say(w.start, w.end, 0.3)
+  // Somebody speaks quietly in the third pause.
+  say(10.5, 11.5, 0.08)
+  const source = (data: Float32Array) => ({
+    sampleRate: rate,
+    numberOfChannels: 1,
+    length: data.length,
+    duration: data.length / rate,
+    peaks: new Float32Array(),
+    read: async (a: number, b: number) => [data.slice(a, b)],
+  })
+  const tokens = tokenize(words, seconds)
+  const flagged = async (data: Float32Array, list = tokens) =>
+    (await inspectGaps(list, source(data))).filter((t) => t.audible).map((t) => t.start)
+  assert.deepEqual(await flagged(pcm), [10])
+  // With only one or two pauses there is nothing to compare with.
+  const few = tokenize(words.slice(0, 2), 8)
+  assert.deepEqual(await flagged(pcm.slice(0, 8 * rate), few), [2, 6])
+  // Noise that is almost as loud as speech stays marked.
+  assert.equal((await flagged(pcm.map((v) => v * 12))).length, 15)
 })
