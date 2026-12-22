@@ -6,38 +6,7 @@
   <title>WordCut · Listen to a real edit | 真人剪口试听</title>
   <meta name="description" content="Hear a human audiobook reading before and after a two-word cut. Download both WAVs, the word timings and the editable WordCut project.">
   <link rel="icon" href="../brand.svg">
-  <style>
-    *{box-sizing:border-box}
-    :root{color-scheme:light;--ink:#1b1b2a;--muted:#575970;--violet:#5940d5;--line:#dedeea;--wash:#f6f5fa}
-    body{margin:0;background:var(--wash);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
-    [lang="en"] [lang="zh"],[lang="zh"] [lang="en"]{display:none}
-    a{color:var(--violet);text-underline-offset:.2em}
-    :focus-visible{outline:3px solid #e26e30;outline-offset:3px}
-    nav,main{max-width:940px;margin:auto;padding:0 24px}
-    nav{display:flex;align-items:center;justify-content:space-between;padding-top:24px}
-    nav a{display:inline-flex;gap:9px;align-items:center;font-size:20px;letter-spacing:-.04em;font-weight:800;color:var(--ink);text-decoration:none}
-    button{border:1px solid var(--line);border-radius:10px;background:white;color:var(--ink);font:inherit;font-weight:600;font-size:14px;padding:8px 14px;cursor:pointer}
-    header{margin:44px 0 24px}
-    h1{font-size:clamp(31px,5.5vw,52px);line-height:1.14;letter-spacing:-.045em;margin:9px 0 16px}
-    header p,section p{margin:0;color:var(--muted)}
-    small{color:var(--violet);font-weight:700;letter-spacing:.08em;font-size:12px;text-transform:uppercase}
-    blockquote{margin:20px 0;font-size:clamp(21px,3.7vw,29px);font-weight:550;letter-spacing:-.024em}
-    del{color:#ac4025;background:#fce5dc;text-decoration-thickness:2px;border-radius:4px;padding:0 4px}
-    section{display:grid;grid-template-columns:repeat(2, minmax(0,1fr));gap:16px}
-    article{padding:22px;border:1px solid var(--line);border-radius:18px;background:white;min-width:0}
-    article>div{display:flex;justify-content:space-between;align-items:center;gap:6px}
-    h2{font-size:19px;margin:0}
-    .duration{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
-    .play{width:100%;display:flex;align-items:center;justify-content:center;gap:7px;color:var(--violet);background:#f0edff;border:none;min-height:44px}
-    article:last-child .play{background:var(--violet);color:white}
-    button:hover{filter:brightness(.96)}
-    audio{display:block;width:100%;margin-top:14px;height:44px}
-    .wave{width:100%;display:block;height:74px;margin:13px 0}
-    .downloads{display:flex;flex-wrap:wrap;gap:10px 22px;margin:20px 0;font-size:14px;font-weight:600}
-    footer{border-top:1px solid var(--line);margin:24px 0 42px;padding-top:18px;font-size:14px;color:var(--muted)}
-    footer p{margin:0 0 12px}
-    @media(max-width:660px){section{grid-template-columns:1fr}nav,main{padding-inline:16px}header{margin:24px 0 16px}article{padding:15px}.wave{height:48px;margin:7px 0}audio{margin-top:8px}blockquote{line-height:1.35}}
-  </style>
+  <link rel="stylesheet" href="./page.css" />
 </head>
 <body>
   <nav>
@@ -87,27 +56,6 @@
       <p>Oscar Wilde · <a href="https://librivox.org/reviews-by-oscar-wilde/">A 'Jolly' Art Critic</a> · John Rose / LibriVox. <a href="https://www.openslr.org/12">LibriSpeech ASR corpus</a> · Vassil Panayotov with Daniel Povey · 1272-128104-0003 · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. <span lang="en">Resampled to 24 kHz. B removes two words with a crossfade.</span><span lang="zh">重采样至 24 kHz。B 删除两个词并交叉淡化。</span></p>
     </footer>
   </main>
-  <script>
-    const root = document.documentElement
-    root.lang = navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en'
-    document.getElementById('language').onclick = () => root.lang = root.lang === 'zh' ? 'en' : 'zh'
-    const players = [...document.querySelectorAll('audio')]
-    for (const player of players) {
-      let stopAt = Infinity
-      const button = player.closest('article').querySelector('.play')
-      player.addEventListener('play', () => {
-        for (const other of players) if (other !== player) other.pause()
-      })
-      player.addEventListener('pause', () => stopAt = Infinity)
-      player.addEventListener('timeupdate', () => {
-        if (player.currentTime >= stopAt) player.pause()
-      })
-      button.addEventListener('click', async () => {
-        player.currentTime = 3.25
-        stopAt = Number(button.dataset.until)
-        try { await player.play() } catch { stopAt = Infinity; player.focus() }
-      })
-    }
-  </script>
+  <script src="./page.js"></script>
 </body>
 </html>
