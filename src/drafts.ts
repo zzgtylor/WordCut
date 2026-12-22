@@ -395,6 +395,7 @@ function snapshot({ tokens, undo, redo, sequence }: History) {
     speakers = new Uint32Array(tokens.length)
   const names = new Map<string, number>(),
     corrections: [number, string][] = [],
+    unsure: number[] = [],
     gaps: [number, number][] = []
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i]
@@ -403,8 +404,9 @@ function snapshot({ tokens, undo, redo, sequence }: History) {
     deleted[i] = Number(t.deleted)
     if (t.keep !== undefined) gaps.push([i, t.keep])
     if (t.kind === 'word' && t.originalText !== undefined) corrections.push([i, t.text])
+    if (t.unsure) unsure.push(i)
   }
-  return { deleted, speakers, names: [...names.keys()], gaps, corrections, undo, redo, sequence }
+  return { deleted, speakers, names: [...names.keys()], gaps, corrections, unsure, undo, redo, sequence }
 }
 type Snapshot = ReturnType<typeof snapshot>
 function unpack(tokens: Token[], state: Snapshot, meta: DraftSummary): History {
@@ -416,6 +418,7 @@ function unpack(tokens: Token[], state: Snapshot, meta: DraftSummary): History {
     state.speakers.length !== tokens.length ||
     !Array.isArray(state.names) ||
     (state.corrections !== undefined && !Array.isArray(state.corrections)) ||
+    (state.unsure !== undefined && !Array.isArray(state.unsure)) ||
     !Array.isArray(state.gaps)
   )
     throw damaged()
@@ -465,6 +468,11 @@ function unpack(tokens: Token[], state: Snapshot, meta: DraftSummary): History {
       throw damaged()
     t.originalText = t.text
     t.text = text
+  }
+  // Confirming a word clears its mark without a new script.
+  for (const i of state.unsure ?? []) {
+    if (!Number.isInteger(i) || tokens[i]?.kind !== 'word') throw damaged()
+    tokens[i].unsure = true
   }
   for (const [i, keep] of state.gaps) {
     const t = tokens[i]

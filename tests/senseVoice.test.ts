@@ -180,3 +180,38 @@ test('a separate word boundary keeps the words on both sides apart', () => {
   assert.deepEqual(words('▁he', '▁', '。', 'llo'), ['he。', 'llo'])
   assert.equal(read([at('▁he'), at('▁'), at('llo')], undefined, '<|en|>').text, ' he llo')
 })
+
+test('a word the model was not sure about is marked, a clear word or its punctuation is not', () => {
+  const ids = [...head(), at('你'), 0, at('好'), at('。')]
+  const scores = logits(ids)
+  const rival = (frame: number, id: number, below: number) =>
+    (scores[(4 + frame) * vocab.length + id] = 9 - below)
+  // Two candidates with nearly the same score.
+  rival(2, at('你'), 0.2)
+  rival(3, at('5'), 0.1)
+  const read = () => senseWords(scores, vocab.length, vocab, new Float32Array(3 * HZ)).chunks
+  assert.deepEqual(
+    read().map((c) => [c.text, c.unsure]),
+    [
+      ['你', undefined],
+      ['好。', true],
+    ],
+  )
+  // Doubt about the mark alone says nothing about the word.
+  rival(2, at('你'), 18)
+  assert.deepEqual(
+    read().map((c) => c.unsure),
+    [undefined, undefined],
+  )
+})
+
+test('one clear frame is enough, but one doubtful piece marks the whole word', () => {
+  const doubt = (ids: number[], ...frames: number[]) => {
+    const scores = logits([...head(), ...ids])
+    for (const f of frames) scores[(4 + f) * vocab.length + at('5')] = 8.9
+    return senseWords(scores, vocab.length, vocab, new Float32Array(3 * HZ)).chunks.map((c) => !!c.unsure)
+  }
+  assert.deepEqual(doubt([at('你'), at('你')], 0), [false])
+  assert.deepEqual(doubt([at('你'), at('你')], 0, 1), [true])
+  assert.deepEqual(doubt([at('▁he'), at('llo'), at('▁world')], 1), [true, false])
+})

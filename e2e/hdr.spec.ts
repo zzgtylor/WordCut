@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { Input, BlobSource, MP4 } from 'mediabunny'
 import { button, exportMovie, jsonFile, timed } from './studioHelpers'
 
@@ -8,9 +8,13 @@ const movie = 'e2e/fixtures/hlg-portrait.mp4'
 
 async function open(page: Page) {
   await page.goto('./')
+  await openFile(page, movie)
+}
+
+async function openFile(page: Page, path: string) {
   await button(page, 'Import').click()
   const inputs = page.locator('.import-dialog input[type=file]')
-  await inputs.first().setInputFiles(movie)
+  await inputs.first().setInputFiles(path)
   await expect(page.locator('.import-dialog')).toContainText('choose HDR when you export')
   await button(page, 'Project / JSON').click()
   await inputs.last().setInputFiles(jsonFile(timed(0.6)))
@@ -44,7 +48,7 @@ test('an upright HDR recording can stay HDR and still exports SDR by default', a
   expect(sdr.codec).toMatch(/^avc1/)
 
   if (!(await dialog.isVisible())) await button(page, 'Export').click()
-  await color.selectOption('hdr')
+  await color.selectOption('vp9')
   await expect(dialog.getByLabel('Resolution')).toBeDisabled()
   await expect(dialog).toContainText('not in QuickTime')
   await page.screenshot({ path: info.outputPath('hdr.png') })
@@ -52,6 +56,115 @@ test('an upright HDR recording can stay HDR and still exports SDR by default', a
   const hdr = await describe(info.outputPath('hdr.mp4'))
   expect(hdr).toMatchObject({ hdr: true, size: [180, 320], frames: sdr.frames, audio: 'aac' })
   expect(hdr.codec).toMatch(/^vp09\.02\.\d\d\.10/)
+})
+
+/** The number of bright pixels in the lower half, as a browser shows the file. */
+async function brightPixels(page: Page, path: string) {
+  const bytes = (await readFile(path)).toString('base64')
+  return page.evaluate(async (data) => {
+    const video = document.createElement('video')
+    video.muted = true
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+    video.src = URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' }))
+    await new Promise((resolve, reject) => {
+      video.onloadeddata = resolve
+      video.onerror = () => reject(new Error('cannot play'))
+    })
+    video.currentTime = 0.3
+    await new Promise((resolve) => (video.onseeked = resolve))
+    const canvas = document.createElement('canvas')
+    const { videoWidth: width, videoHeight: height } = video
+    Object.assign(canvas, { width, height })
+    const context = canvas.getContext('2d')!
+    context.drawImage(video, 0, 0)
+    const pixels = context.getImageData(0, height / 2, width, height / 2).data
+    // White text in HDR is darker than the brightest highlight.
+    return pixels.filter((v, i) => i % 4 === 1 && v > 150).length
+  }, bytes)
+}
+
+for (const format of ['hevc', 'vp9'])
+  test(`captions are burned into an upright ${format} HDR movie`, async ({ page }, info) => {
+    await open(page)
+    await button(page, 'Export').click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByLabel('Color').selectOption(format)
+    await exportMovie(page, info.outputPath('plain.mp4'))
+    if (!(await dialog.isVisible())) await button(page, 'Export').click()
+    await dialog.getByLabel('Color').selectOption(format)
+    await dialog.getByRole('checkbox', { name: /caption/i }).check()
+    await page.screenshot({ path: info.outputPath('dialog.png') })
+    await exportMovie(page, info.outputPath('captions.mp4'))
+    const result = await describe(info.outputPath('captions.mp4'))
+    expect(result).toMatchObject({ hdr: true, size: [180, 320], audio: 'aac' })
+    expect(result.codec).toMatch(format === 'hevc' ? /^hvc1\.1\.6/ : /^vp09\.02\.\d\d\.10/)
+    // The gradient is dark there, so only the white letters count.
+    expect(await brightPixels(page, info.outputPath('plain.mp4'))).toBe(0)
+    expect(await brightPixels(page, info.outputPath('captions.mp4'))).toBeGreaterThan(100)
+  })
+
+test('an HEVC movie without captions can follow one with captions', async ({ page }, info) => {
+  await open(page)
+  const dialog = page.getByRole('dialog')
+  for (const captions of [true, false]) {
+    if (!(await dialog.isVisible())) await button(page, 'Export').click()
+    await dialog.getByLabel('Color').selectOption('hevc')
+    await dialog.getByRole('checkbox', { name: /caption/i }).setChecked(captions)
+    await exportMovie(page, info.outputPath(`${captions}.mp4`))
+    const result = await describe(info.outputPath(`${captions}.mp4`))
+    expect(result).toMatchObject({ hdr: true, size: [180, 320], audio: 'aac' })
+  }
+  expect(await brightPixels(page, info.outputPath('true.mp4'))).toBeGreaterThan(100)
+  expect(await brightPixels(page, info.outputPath('false.mp4'))).toBe(0)
+})
+
+test('an exported 8-bit HDR movie can be edited again, before a 10-bit one', async ({ page }, info) => {
+  // This browser leaves only the 8-bit kind of HEVC to the bundled decoder.
+  await page.addInitScript(() => {
+    const ask = VideoDecoder.isConfigSupported.bind(VideoDecoder)
+    VideoDecoder.isConfigSupported = async (config) =>
+      /^(hvc1|hev1)\.1\./.test(config.codec) ? { supported: false, config } : ask(config)
+  })
+  await open(page)
+  const dialog = page.getByRole('dialog')
+  await button(page, 'Export').click()
+  await dialog.getByLabel('Color').selectOption('hevc')
+  await exportMovie(page, info.outputPath('8-bit.mp4'))
+  await page.reload()
+  for (const path of [info.outputPath('8-bit.mp4'), movie]) {
+    if (await dialog.isVisible()) await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await openFile(page, path)
+    await button(page, 'Export').click()
+    await dialog.getByLabel('Color').selectOption('hevc')
+    await dialog.getByRole('checkbox', { name: /caption/i }).check()
+    await exportMovie(page, info.outputPath('captions.mp4'))
+    const result = await describe(info.outputPath('captions.mp4'))
+    expect(result).toMatchObject({ hdr: true, size: [180, 320], audio: 'aac' })
+    expect(await brightPixels(page, info.outputPath('captions.mp4'))).toBeGreaterThan(100)
+  }
+})
+
+test('captions keep the proportions of a picture with wide pixels', async ({ page }, info) => {
+  // Each pixel is shown a third wider than it is high, before the turn.
+  const bytes = await readFile(movie)
+  const shape = bytes.indexOf('pasp') + 4
+  bytes.writeUInt32BE(4, shape)
+  bytes.writeUInt32BE(3, shape + 4)
+  await writeFile(info.outputPath('wide.mp4'), bytes)
+  await page.goto('./')
+  await openFile(page, info.outputPath('wide.mp4'))
+  const dialog = page.getByRole('dialog')
+  const sizes = []
+  for (const captions of [false, true]) {
+    if (!(await dialog.isVisible())) await button(page, 'Export').click()
+    await dialog.getByLabel('Color').selectOption('hevc')
+    await dialog.getByRole('checkbox', { name: /caption/i }).setChecked(captions)
+    const path = info.outputPath(`${captions}.mp4`)
+    await exportMovie(page, path)
+    sizes.push((await describe(path)).size)
+  }
+  expect(sizes[0][0] / sizes[0][1]).not.toBeCloseTo(180 / 320, 2)
+  expect(sizes[1]).toEqual(sizes[0])
 })
 
 test('HDR survives moving a paragraph', async ({ page }, info) => {
@@ -64,7 +177,7 @@ test('HDR survives moving a paragraph', async ({ page }, info) => {
   await page.keyboard.press('Control+v')
   await expect(words.first()).toHaveText('A better opening.')
   await button(page, 'Export').click()
-  await page.getByRole('dialog').getByLabel('Color').selectOption('hdr')
+  await page.getByRole('dialog').getByLabel('Color').selectOption('vp9')
   await exportMovie(page, info.outputPath('moved.mp4'))
   const moved = await describe(info.outputPath('moved.mp4'))
   expect(moved).toMatchObject({ hdr: true, size: [180, 320], frames: 50, audio: 'aac' })

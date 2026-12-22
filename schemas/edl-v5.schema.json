@@ -159,6 +159,9 @@
           "reviewBefore": {
             "type": "boolean"
           },
+          "unsure": {
+            "type": "boolean"
+          },
           "breakBefore": {
             "type": "boolean"
           },

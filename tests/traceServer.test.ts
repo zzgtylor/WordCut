@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer, resolveConfig } from 'vite'
+import { sendSample } from '../scripts/checkLangsmith'
 
 const stats = { model: 'base', language: 'zh', duration_s: 6, elapsed_ms: 350, status: 'ok', word_count: 3 }
 
@@ -67,4 +68,35 @@ test('a production build cannot enable the local metrics relay', async () => {
   const config = await resolveConfig({}, 'build', 'production')
   assert.equal(config.define?.__WORDCUT_LOCAL_METRICS__, false)
   assert.ok(!config.plugins.some((p) => p.name === 'wordcut-local-metrics'))
+})
+
+test('the acceptance check sends one sample through the real relay and leaves no key behind', async (t) => {
+  const local = globalThis.fetch
+  const requests: Request[] = []
+  // Programs that Vite starts inherit the environment.
+  const seen: string[] = []
+  let status = 202
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (String(url).startsWith('http://127.0.0.1:')) return local(url, init)
+    requests.push(new Request(url, init))
+    seen.push(JSON.stringify(process.env))
+    return new Response(null, { status })
+  })
+  for (const name of Object.keys(process.env))
+    if (name.startsWith('WORDCUT_LANGSMITH_')) delete process.env[name]
+  const key = 'another-fixture-not-a-real-key'
+  const settings = { region: 'us', key, workspace: 'team' }
+  assert.equal(await sendSample(settings), true)
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].url, 'https://api.smith.langchain.com/runs')
+  assert.equal(requests[0].headers.get('x-api-key'), key)
+  assert.equal(requests[0].headers.get('x-tenant-id'), 'team')
+  const run = await requests[0].json()
+  assert.deepEqual(run.inputs, { model: 'tiny', language: 'auto', duration_s: 1 })
+  assert.equal([...seen, JSON.stringify(process.env)].join().includes(key), false)
+  status = 401
+  assert.equal(await sendSample(settings), false)
+  await assert.rejects(sendSample({ region: 'mars', key }), /region/i)
+  await assert.rejects(sendSample({ region: 'us', key: ' ' }), /key/i)
+  assert.equal(requests.length, 2)
 })

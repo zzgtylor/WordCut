@@ -291,11 +291,11 @@ test('a native decoder cannot silently substitute only part of a movie', async (
 })
 
 test('10-bit VP9 levels follow picture size and frame rate', () => {
-  assert.equal(hdrCodec(1920, 1080, 30), 'vp09.02.40.10')
-  assert.equal(hdrCodec(1080, 1920, 60), 'vp09.02.41.10')
-  assert.equal(hdrCodec(3840, 2160, 29.97), 'vp09.02.50.10')
-  assert.equal(hdrCodec(3840, 2160, 60), 'vp09.02.51.10')
-  assert.equal(hdrCodec(7680, 4320, 60), 'vp09.02.61.10')
+  assert.equal(hdrCodec('vp9', 1920, 1080, 30), 'vp09.02.40.10')
+  assert.equal(hdrCodec('vp9', 1080, 1920, 60), 'vp09.02.41.10')
+  assert.equal(hdrCodec('vp9', 3840, 2160, 29.97), 'vp09.02.50.10')
+  assert.equal(hdrCodec('vp9', 3840, 2160, 60), 'vp09.02.51.10')
+  assert.equal(hdrCodec('vp9', 7680, 4320, 60), 'vp09.02.61.10')
 })
 
 test('missing picture in an HDR movie is black in ten bits, not washed out', async () => {

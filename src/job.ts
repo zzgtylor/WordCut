@@ -17,6 +17,7 @@ const word = z.strictObject({
   end: duration,
   speaker: label.optional(),
   reviewBefore: z.boolean().optional(),
+  unsure: z.boolean().optional(),
 })
 const media = z.strictObject({
   name,
@@ -87,6 +88,7 @@ export const edlSchema = z.strictObject({
         keep: duration.optional(),
         keepSide: z.enum(['start', 'end', 'both']).optional(),
         reviewBefore: flag,
+        unsure: flag,
         breakBefore: flag,
         mediaOnly: flag,
         waveCut: flag,

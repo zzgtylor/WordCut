@@ -144,6 +144,10 @@ export function features(samples: Float32Array, { negMean, invStd }: SenseMeta) 
   return { data, frames }
 }
 
+/** Below this share for the best token, about two in five words were wrong in
+ * Mandarin meetings. See docs/evaluate-asr.md. */
+const SURE = 0.8
+
 /** A character lasts about this long if no sound says otherwise. */
 const USUAL = 0.28
 /** Longer sounds stay outside the word, so that missed voice can be found. */
@@ -186,7 +190,7 @@ export function senseWords(
   samples: Float32Array,
 ): SenseDecoded {
   const frames = Math.floor(scores.length / size)
-  const pieces: { text: string; from: number; to: number }[] = []
+  const pieces: { text: string; from: number; to: number; share: number }[] = []
   let language: string | undefined
   let last = 0
   for (let t = 0; t < frames; t++) {
@@ -198,18 +202,30 @@ export function senseWords(
       if (!t && tag) language = tag
       continue
     }
+    if (!best) {
+      last = best
+      continue
+    }
+    // How much of the probability the best token has, blanks included.
+    let sum = 0
+    for (let i = 0; i < size; i++) sum += Math.exp(scores[t * size + i] - scores[t * size + best])
+    const share = 1 / sum
     const from = Math.max(0, (t - TAGS - 0.5) * SECONDS)
     const to = (t - TAGS + 0.5) * SECONDS
     // The same token in a row is one sound. A blank between them makes two.
-    if (best && best === last) {
-      if (pieces.length) pieces.at(-1)!.to = to
-    } else if (best && !/^<.*>$/.test(text)) pieces.push({ text, from, to })
+    const piece = pieces.at(-1)
+    if (best === last) {
+      if (piece) {
+        piece.to = to
+        piece.share = Math.max(piece.share, share)
+      }
+    } else if (!/^<.*>$/.test(text)) pieces.push({ text, from, to, share })
     last = best
   }
 
-  const words: { text: string; from: number; to: number; last: number }[] = []
+  const words: { text: string; from: number; to: number; last: number; share: number }[] = []
   let boundary = false
-  for (const { text: raw, from, to } of pieces) {
+  for (const { text: raw, from, to, share } of pieces) {
     let text = raw.replace(/▁/g, ' ')
     // The model may write a word boundary on its own, before the next piece.
     if (!text.trim()) {
@@ -238,14 +254,19 @@ export function senseWords(
       if (!PUNCTUATION.test(text)) {
         word.to = to
         word.last = from
+        word.share = Math.min(word.share, share)
       }
-    } else words.push({ text, from, to, last: from })
+    } else words.push({ text, from, to, last: from, share })
   }
 
   const limit = quietLimit(samples)
-  const chunks = words.map(({ text, from, to, last }, i): Chunk => {
+  const chunks = words.map(({ text, from, to, last, share }, i): Chunk => {
     const next = words[i + 1]?.from ?? samples.length / HZ
-    return { text, timestamp: [from, Math.min(next, Math.max(to, voiceEnd(samples, last, limit)))] }
+    return {
+      text,
+      timestamp: [from, Math.min(next, Math.max(to, voiceEnd(samples, last, limit)))],
+      ...(share < SURE ? { unsure: true } : {}),
+    }
   })
   return {
     text: chunks.map((c) => c.text).join(''),

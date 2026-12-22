@@ -1,3 +1,4 @@
+import { doubtful } from './doubt'
 import { buildPlan, needsSpace, type Arrangement, type Token } from './edl'
 import { hasProtectedPause, relocate, sequenceLength } from './sequence'
 import { oneSpan } from './acoustics'
@@ -151,6 +152,12 @@ function replaceRange(
   return { ...doc, tokens }
 }
 
+function confirmed(t: Token): Token {
+  if (!doubtful(t)) return t
+  const { unsure: _, ...rest } = t
+  return rest
+}
+
 export function replaceText(doc: Arrangement, a: number, b: number, value: string) {
   const issue = selectionIssue(doc, a, b)
   if (issue) throw new Error(issue)
@@ -163,7 +170,11 @@ export function replaceText(doc: Arrangement, a: number, b: number, value: strin
         'Use 1 to 120 characters. Exit correction and press Backspace to cut audio.',
       ),
     )
-  if (textOf(tokens, a, b) === text) return doc
+  if (textOf(tokens, a, b) === text) {
+    // Saving the same text confirms words that were marked as doubtful.
+    const range = tokens.slice(a, b + 1)
+    return range.some(doubtful) ? replaceRange(doc, a, b, range.map(confirmed)) : doc
+  }
   const units = wordUnits(text)
   const same = units.length === b - a + 1 && units.length > 1
   const labels = same ? units : [text]
@@ -173,7 +184,7 @@ export function replaceText(doc: Arrangement, a: number, b: number, value: strin
     const t = { ...old, text: label, end: same ? old.end : tokens[b].end, originalText } as Token
     if (!same && a !== b) delete t.originalPart
     if (originalText === label && t.originalPart === undefined) delete t.originalText
-    return t
+    return label === old.text ? confirmed(t) : t
   })
   // If the spacing rules would rewrite a corrected name, keep the exact
   // spelling as a single unit until the user chooses to retime it.
@@ -193,6 +204,7 @@ export type Part = {
   spaceBefore?: boolean
   originalText?: string
   originalPart?: number
+  unsure?: boolean
 }
 const badTiming = () =>
   new Error(
@@ -233,7 +245,7 @@ function prepareTiming(doc: Arrangement, a: number, b: number) {
       if (end - start < 0.02 - 1e-7) throw badTiming()
       // Only store exceptions to the normal join rule. Leave untouched
       // spellings intact when two existing words are just retimed.
-      const part: Part = { text, start, end }
+      const part: Part = { text, start, end, ...(doubtful(t) ? { unsure: true } : {}) }
       const offset = label.indexOf(text, cursor)
       if (offset < 0 || label.slice(cursor, offset).trim()) throw badTiming()
       if (!j && t.spaceBefore !== undefined) part.spaceBefore = t.spaceBefore
@@ -349,6 +361,7 @@ export function applyTiming(doc: Arrangement, a: number, b: number, parts: Part[
       ...(initial[i].spaceBefore !== undefined ? { spaceBefore: initial[i].spaceBefore } : {}),
       ...(initial[i].originalText ? { originalText: initial[i].originalText } : {}),
       ...(initial[i].originalPart !== undefined ? { originalPart: initial[i].originalPart } : {}),
+      ...(initial[i].unsure ? { unsure: true } : {}),
       ...(!i && first.breakBefore ? { breakBefore: true } : {}),
       ...(!i && first.leadIn ? { leadIn: first.leadIn } : {}),
     }

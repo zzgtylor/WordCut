@@ -113,6 +113,10 @@
 :lang(en) .silence {
   margin: 0 6px;
 }
+.token.unsure:not(.suggested) {
+  text-decoration: underline wavy 1px #cf7a2c;
+  text-underline-offset: 5px;
+}
 .token.suggested {
   text-decoration: underline dashed 2px #df9127;
   text-underline-offset: 5px;

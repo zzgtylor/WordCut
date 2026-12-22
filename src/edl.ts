@@ -1,11 +1,14 @@
 import { tr } from './i18n'
 import { cutDetails, needsGapReview, type Trim } from './cutRanges'
+import { doubtful } from './doubt'
 
 export interface Word {
   /** Source alignment was uncertain in the gap immediately before this word. */
   reviewBefore?: boolean
   /** The same for the end of the recording. Only used on the last word. */
   reviewAfter?: boolean
+  /** Recognition itself was not sure about this word. */
+  unsure?: boolean
   text: string
   start: number
   end: number
@@ -106,7 +109,15 @@ export function tokenize(words: readonly Word[], duration: number): Token[] {
         deleted: false,
       })
     }
-    const token: Token = { text, start, end, speaker, kind: 'word', deleted: false }
+    const token: Token = {
+      text,
+      start,
+      end,
+      speaker,
+      kind: 'word',
+      deleted: false,
+      ...(word.unsure === true ? { unsure: true } : {}),
+    }
     if (start < prevEnd) {
       const previous = out.at(-1)!
       // Starts must remain sorted for binary search, playback and captions.
@@ -284,6 +295,7 @@ export type Patch =
   | (RoughCut & { prior: (number | null)[] })
   | { type: 'toggle'; indices: number[] }
   | { type: 'shorten'; indices: number[]; keep: number; prior: (number | null)[] }
+  /** The same text on both sides confirms a word that recognition was unsure about. */
   | { type: 'correct'; indices: number[]; from: string; to: string }
   | { type: 'rename'; indices: number[]; from: string; to: string }
 export type History = { tokens: Token[]; undo: Patch[]; redo: Patch[]; sequence?: Span[] }
@@ -315,7 +327,7 @@ function patchFor(
       token.kind !== 'word' ||
       token.deleted ||
       !to ||
-      to === token.text ||
+      (to === token.text && !doubtful(token)) ||
       to.length > 120 ||
       /[\r\n]/.test(to)
     )
@@ -459,7 +471,10 @@ export function edit(h: History, action: Edit): History {
   patch.indices.forEach((i, j) => {
     const t = tokens[i]
     if (!t) return
-    if (patch.type === 'correct') {
+    if (patch.type === 'correct' && patch.from === patch.to) {
+      const { unsure: _, ...rest } = t
+      tokens[i] = backwards ? { ...rest, unsure: true } : rest
+    } else if (patch.type === 'correct') {
       const originalText = t.originalText ?? t.text
       const text = backwards ? patch.from : patch.to
       tokens[i] = { ...t, text, originalText }

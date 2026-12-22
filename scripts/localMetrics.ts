@@ -29,11 +29,11 @@ function sameMachine(req: IncomingMessage) {
 }
 
 // No client-chosen destinations, credentials, project names or free text.
-export function localMetrics(): Plugin {
-  const key = process.env.WORDCUT_LANGSMITH_API_KEY?.trim()
-  const endpoint = endpoints.get(process.env.WORDCUT_LANGSMITH_REGION ?? '')
-  const workspace = process.env.WORDCUT_LANGSMITH_WORKSPACE_ID?.trim()
-  const enabled = process.env.WORDCUT_LANGSMITH_TRACING === 'true' && !!key && !!endpoint
+export function localMetrics(env: Record<string, string | undefined> = process.env): Plugin {
+  const key = env.WORDCUT_LANGSMITH_API_KEY?.trim()
+  const endpoint = endpoints.get(env.WORDCUT_LANGSMITH_REGION ?? '')
+  const workspace = env.WORDCUT_LANGSMITH_WORKSPACE_ID?.trim()
+  const enabled = env.WORDCUT_LANGSMITH_TRACING === 'true' && !!key && !!endpoint
   return {
     name: 'wordcut-local-metrics',
     apply: (_, env) => env.command === 'serve' && !env.isPreview,

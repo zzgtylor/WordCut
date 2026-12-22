@@ -129,6 +129,9 @@
                 },
                 "reviewBefore": {
                   "type": "boolean"
+                },
+                "unsure": {
+                  "type": "boolean"
                 }
               },
               "required": [

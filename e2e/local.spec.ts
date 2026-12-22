@@ -93,6 +93,13 @@ for (const model of ['base', 'tiny', 'sense'] as const) {
     if (model !== 'base') await select.selectOption(model)
     await file(page).setInputFiles('public/voice/before.wav')
     await expect(dialog(page)).toContainText(sample.size)
+    // The terms of SenseVoice ask for its source wherever it is used.
+    const terms = dialog(page).getByRole('link', { name: 'Model license' })
+    if (model === 'sense') {
+      await expect(dialog(page)).toContainText('FunASR, Alibaba Group')
+      const response = await page.request.get(new URL((await terms.getAttribute('href'))!, page.url()).href)
+      expect(await response.text()).toContain('FunASR Model Open Source License Agreement')
+    } else await expect(terms).toHaveCount(0)
     await page.screenshot({ path: info.outputPath('import.png') })
     await button(page, 'Transcribe locally').click()
     await expect(dialog(page).getByRole('status')).toContainText(new RegExp(sample.label + ' .*%', 'i'))

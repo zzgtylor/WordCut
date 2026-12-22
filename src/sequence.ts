@@ -92,7 +92,7 @@ export function validateArrangement(doc: Arrangement, durations: number[]) {
         (t.kind !== 'word' || typeof t.originalText !== 'string' || !t.originalText.trim())) ||
       (t.waveCut !== undefined &&
         (t.waveCut !== true || t.protected || (t.kind !== 'pause' && !t.mediaOnly))) ||
-      [t.protected, t.reviewBefore, t.audible, t.breakBefore, t.mediaOnly].some(
+      [t.protected, t.reviewBefore, t.unsure, t.audible, t.breakBefore, t.mediaOnly].some(
         (v) => v !== undefined && typeof v !== 'boolean',
       ) ||
       (furthest &&

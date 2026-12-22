@@ -38,6 +38,18 @@ The unreleased build keeps what it can read and marks the gap for listening. The
 
 The rows marked “before” ran in the browser. The unreleased rows ran the same recognition code and model files in Node.js 26.15.1 with the native ONNX Runtime. Results can differ slightly between the two.
 
+### Words to check
+
+SenseVoice reports how sure it is of each character. WordCut underlines words below 80%. The threshold was chosen on the read sentences and the development meetings, then checked on the other three.
+
+| Set                  | Words marked | Marked words that are wrong | Wrong words that are marked | Wrong among unmarked words | Wrong overall |
+| -------------------- | -----------: | --------------------------: | --------------------------: | -------------------------: | ------------: |
+| Read sentences       |         4.4% |                         32% |                         47% |                       1.7% |          3.0% |
+| Development meetings |         9.0% |                         41% |                         61% |                       2.6% |          6.1% |
+| Other meetings       |         9.1% |                         39% |                         67% |                       1.9% |          5.3% |
+
+Wrong here means a replaced or added character. A mark is a hint. More than half of the marked words are right, and a third to a half of the mistakes have no mark. Missing words cannot be marked this way. Whisper has no such marks.
+
 ### Speed
 
 One 60-second meeting clip in Chromium on an Apple M5 with 16 GB of memory, CPU mode, with other apps open. Times include loading the cached model.
@@ -103,6 +115,8 @@ node --import tsx scripts/eval-asr.ts score <folder>
 | 开发时未使用的会议 3 场 | SenseVoice |        无此选项 | 10.3%，0 场失败 |
 
 中文录音请用 SenseVoice。用 Base 识别远距离会议，约有一半的字出错或遗漏。SenseVoice 仍会错约十分之一，人名和生僻词最容易错。朗读句子里的 27 个较长数字，SenseVoice 认对 25 个，Base 认对 23 个，剪辑前请核对人名和数字。这些录音里没有英语、粤语、日语和韩语。在一段很短的英语样本上，两个模型错得一样多。旧版在浏览器里测，新版用相同的识别代码和模型文件在 Node.js 里测，两种环境的结果可能略有差别。
+
+SenseVoice 会给出每个字的把握程度，低于 80% 的字词会加波浪线。这个界线用朗读句子和开发用会议选定，再用另外三场会议检验。在那三场会议里，9.1% 的字词被标出，其中 39% 确实有错，67% 的错字能被标到。没标出的字词错误率为 1.9%，全部字词为 5.3%。朗读句子里标出 4.4%，能找到 47% 的错字。这里只算错字和多字，漏掉的字无法这样标出。标记只是提示，没有标记不代表一定正确。Whisper 没有这种标记。
 
 同一段 60 秒会议录音，在开着其他应用的 Apple M5、16 GB 内存电脑上用浏览器 CPU 模式识别，SenseVoice 用 26 秒，Base 用 60 秒。Base 遇到难听清的片段会重读，耗时随录音变化，另一段录音在空闲电脑上用了 34 秒。旧电脑和手机可能慢得多，长录音请先试前 60 秒。
 

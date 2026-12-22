@@ -15,12 +15,14 @@ import {
   AudioSampleSource,
   VideoSampleSource,
   Quality,
+  type InputVideoTrack,
   canEncodeAudio,
   canEncodeVideo,
 } from 'mediabunny'
 import { correctAvcRange } from './avcRange'
-import { hdrCodec } from './hdr'
-import { canDecodeVideo } from './hevc'
+import { hdrCodec, type HdrFormat } from './hdr'
+import { captionLayer, drawLayer, toEightBits, toTenBits } from './hdrPicture'
+import { canDecodeVideo, readHevcPixels } from './hevc'
 import { paintCaption, activeCues, type BurnIn } from './captionStyle'
 import { sourceFrames } from './exports'
 import { movieDurationPatches } from './movieTiming'
@@ -42,8 +44,8 @@ class MovieError extends Error {}
 const unsupported = () =>
   new MovieError(
     tr(
-      '此浏览器无法解码原片或编码当前尺寸的 H.264 视频。请尝试较低分辨率、新版桌面 Chrome 或导出 XML 时间轴。',
-      'This browser cannot decode the video or encode H.264 at this size. Try a smaller resolution, recent desktop Chrome, or an XML timeline.',
+      '此浏览器无法解码原片或编码当前尺寸和格式的视频。请尝试较低分辨率、新版桌面 Chrome 或导出 XML 时间轴。',
+      'This browser cannot decode the video or encode this size and format. Try a smaller resolution, recent desktop Chrome, or an XML timeline.',
     ),
   )
 
@@ -116,6 +118,55 @@ export async function* movieFrames(
   }
 }
 
+/** Mix captions into the ten-bit pixels of one source. The file stores its
+ * picture as recorded, so the caption is turned the other way. */
+async function hdrCaptions(video: InputVideoTrack, colors: VideoColorSpaceInit, { style }: BurnIn) {
+  if ((await video.getCodec()) === 'hevc') await readHevcPixels()
+  const [width, height] = [await video.getCodedWidth(), await video.getCodedHeight()]
+  const [rotation, flip] = [await video.getRotation(), await video.getFlip()]
+  // A pixel may be shown wider than it is high. Letters keep their shape.
+  const [wide, high] = [await video.getSquarePixelWidth(), await video.getSquarePixelHeight()]
+  const upright = document.createElement('canvas')
+  const stored = document.createElement('canvas')
+  Object.assign(upright, rotation % 180 ? { width: high, height: wide } : { width: wide, height: high })
+  Object.assign(stored, { width, height })
+  const paint = upright.getContext('2d')
+  const turn = stored.getContext('2d', { willReadFrequently: true })
+  if (!paint || !turn) throw unsupported()
+  let shown = ''
+  let layer: ReturnType<typeof captionLayer>
+  return async (frame: VideoSample, text: string) => {
+    const size = width * height * 1.5
+    let data: Uint16Array<ArrayBuffer>
+    if (frame.format === 'I420P10' && frame.allocationSize() === size * 2) {
+      data = new Uint16Array(size)
+      await frame.copyTo(data)
+    } else if (frame.format === 'I420' && frame.allocationSize() === size) {
+      const small = new Uint8Array(size)
+      await frame.copyTo(small)
+      data = toTenBits(small)
+    } else throw unsupported()
+    if (text !== shown) {
+      shown = text
+      paint.clearRect(0, 0, upright.width, upright.height)
+      paintCaption(paint, text, style)
+      turn.clearRect(0, 0, width, height)
+      turn.save()
+      turn.translate(width / 2, height / 2)
+      turn.scale(width / wide, height / high)
+      turn.rotate((-rotation * Math.PI) / 180)
+      if (flip) turn.scale(-1, 1)
+      turn.drawImage(upright, -upright.width / 2, -upright.height / 2)
+      turn.restore()
+      layer = text
+        ? captionLayer(turn.getImageData(0, 0, width, height).data, width, height, colors)
+        : undefined
+    }
+    if (layer) drawLayer(data, width, height, layer)
+    return data
+  }
+}
+
 /** Encode from the immutable source and the same mixed PCM heard in preview.
  * Only a short queue of frames is live. The outer writer commits after both
  * encoders and the MP4 index have finished, never on cancellation. */
@@ -127,8 +178,8 @@ export async function encodeMp4(
   stream?: WritableStream<StreamTargetChunk>,
   resolution: Resolution = 1080,
   burn?: BurnIn,
-  /** Keep the ten bits and colors of one HDR source at its own size. */
-  keepHdr = false,
+  /** Keep the HDR colors of one source at its own size. */
+  keepHdr?: HdrFormat,
 ): Promise<Blob> {
   const writer = stream?.getWriter()
   const download = movieDownload()
@@ -180,15 +231,15 @@ export async function encodeMp4(
     const video = single && (await openPicture(single))
     const hdr = video && (await video.hasHighDynamicRange().catch(() => false))
     if (keepHdr) {
-      if (!hdr || burn) throw unsupported()
-      // Frames go straight to the encoder. A canvas would reduce them to SDR.
+      if (!hdr) throw unsupported()
+      // Frames never touch a canvas, which would reduce them to SDR.
       width = await video.getCodedWidth()
       height = await video.getCodedHeight()
       bitrate = videoSettings({ ...track.video, width, height }, 'source').bitrate
     }
     const quality = new Quality({ bitrate })
     const codec = keepHdr
-      ? ({ codec: 'vp9', fullCodecString: hdrCodec(width, height, fps) } as const)
+      ? ({ codec: keepHdr, fullCodecString: hdrCodec(keepHdr, width, height, fps, bitrate) } as const)
       : ({ codec: 'avc' } as const)
     const videoOptions = {
       ...codec,
@@ -227,10 +278,17 @@ export async function encodeMp4(
         width !== (await video.getCodedWidth()) ||
         height !== (await video.getCodedHeight()))
     const colors = keepHdr && video ? await video.getColorSpace() : undefined
+    const caption = keepHdr && burn && video && colors ? await hdrCaptions(video, colors, burn) : undefined
+    // Pixels can be wider than they are high. Not every decoder passes that on.
+    const shown = caption &&
+      video && {
+        displayWidth: await video.getSquarePixelWidth(),
+        displayHeight: await video.getSquarePixelHeight(),
+      }
     async function* readPictures() {
       if (video && !track.sequence) {
         yield* movieFrames(
-          new VideoSampleSink(video),
+          new VideoSampleSink(video, caption && { hardwareAcceleration: 'prefer-software' }),
           videoClock(plan, track.duration, settings, 0),
           track.picture,
           width,
@@ -255,7 +313,14 @@ export async function encodeMp4(
         }
         // Sound alone gets black frames, which a canvas would otherwise paint.
         const picture = asset.video ? asset.picture : { start: 0, end: 0 }
-        yield* movieFrames(new VideoSampleSink(v), segment, picture, width, height, colors)
+        yield* movieFrames(
+          new VideoSampleSink(v, caption && { hardwareAcceleration: 'prefer-software' }),
+          segment,
+          picture,
+          width,
+          height,
+          colors,
+        )
       }
     }
     const apple = /Apple/i.test(navigator.vendor)
@@ -263,6 +328,9 @@ export async function encodeMp4(
       ...codec,
       onEncodedPacket(_packet, meta) {
         if (!keepHdr) correctAvcRange(meta?.decoderConfig, apple)
+        // An encoder that converts to SDR would leave the file mislabeled or washed out.
+        else if (meta?.decoderConfig && meta.decoderConfig.colorSpace?.transfer !== colors?.transfer)
+          writeError ??= unsupported()
       },
       quality,
       latencyMode: 'quality',
@@ -336,6 +404,8 @@ export async function encodeMp4(
       let rendered: VideoSample | undefined
       try {
         signal?.throwIfAborted()
+        // Stop at the first sign of trouble, not after a long movie.
+        if (writeError) throw writeError
         if (context && canvas) {
           context.fillStyle = 'black'
           context.fillRect(0, 0, width, height)
@@ -347,6 +417,19 @@ export async function encodeMp4(
               burn.style,
             )
           rendered = new VideoSample(canvas, { timestamp: frames / fps, duration: 1 / fps })
+          await picture.add(rendered)
+        } else if (frame && caption && burn) {
+          const text = activeCues(burn.rows, ((frames + 0.5) * 1000) / fps, burn.style.names)
+          const data = await caption(frame, text)
+          rendered = new VideoSample(keepHdr === 'hevc' ? toEightBits(data, width, height) : data, {
+            format: keepHdr === 'hevc' ? 'I420' : 'I420P10',
+            codedWidth: width,
+            codedHeight: height,
+            ...shown,
+            timestamp: frames / fps,
+            duration: 1 / fps,
+            colorSpace: colors,
+          })
           await picture.add(rendered)
         } else if (frame) {
           frame.setTimestamp(frames / fps)

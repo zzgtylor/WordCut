@@ -9,8 +9,13 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 - **SenseVoice** is a new local model for Chinese, Cantonese, Japanese, Korean and English. On public Mandarin recordings its character error rate was 3.6% for read sentences and about 10% to 12% for distant meetings, where Whisper Base had 17% and about 50%. It took less than half the time in the same browser. It is the default on computers when the interface is Chinese. The first use downloads about 261 MB. The model has [its own license](./public/licenses/FunASR-model-license.txt). [Measurements](./docs/evaluate-asr.md).
 - A small on-device voice detector marks speech of about a second or more that has no words, also in a noisy room. It cannot tell background voices from the speaker.
 - Korean transcripts and exports keep the spaces between words.
-- An HDR recording can stay HDR in MP4. For a single source, browsers with a 10-bit VP9 encoder such as Chrome offer **Color → HDR**. It keeps the source size and has no burned-in captions. QuickTime and iPhone Photos cannot play it. SDR stays the default.
-- HEVC recordings can be previewed and exported in browsers without an HEVC decoder. WordCut loads a slower decoder of its own, only for these files.
+- Words SenseVoice was less sure about have a wavy underline. **Check doubtful words** in quick edits goes through them one by one. Press Enter to correct a word, or twice to confirm it. In three public meetings the marks covered 9% of the words and 67% of the wrong ones. Missing words and Whisper transcripts have no marks. [Measurements](./docs/evaluate-asr.md#words-to-check).
+- An HDR recording can stay HDR in MP4, with or without burned-in captions. For a single source, **Color** offers HEVC, which plays in QuickTime and on Apple devices, and 10-bit VP9 where the browser can encode them. SDR stays the default.
+- FCPXML exports an HDR timeline for HDR originals. It uses version 1.11, which needs Final Cut Pro 10.6.6 or later. [What was checked](./docs/edit-safety.md).
+- Built app pages only run their own code and can only connect to their own site and Gemini. The Studio container applies the same rules to background tasks and stops other sites from framing the editor. Other hosts need to send the header in [nginx.conf](./docker/nginx.conf) for that.
+- `npm run check:langsmith` checks a LangSmith key without showing or storing it.
+- Three known vulnerabilities in packages used by the build and tests are fixed by newer versions.
+- HEVC recordings can be previewed and exported in browsers without an HEVC decoder. WordCut loads a slower decoder of its own when a file needs it. HDR export with captions uses it too. It then decodes all HEVC until the page is reloaded.
 - **Detect speakers** compares voice prints with an on-device model and supports up to 10 people. On six public meetings the average share of single-voice time assigned to the right person rose from 70% to 86%. Speech that was never transcribed counts as wrong. If the model cannot load, WordCut uses the previous comparison and says so. The first use downloads about 28 MB, less if Whisper is already cached.
 - Optional Mandarin review finds identical repeats separated by a comma, a hesitation such as 嗯 or a short pause.
 - The core editing path has automated checks for WebKit on desktop and phone screens.
@@ -30,7 +35,9 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 
 本地模型新增 SenseVoice，支持中文、粤语、日语、韩语和英语。在公开普通话录音上，朗读错字率 3.6%，远距离会议约 10% 到 12%，Whisper Base 分别是 17% 和约 50%。在同一浏览器里，耗时不到 Base 的一半。中文界面在电脑上默认使用它，首次下载约 261 MB。该模型使用[单独的许可协议](./public/licenses/FunASR-model-license.txt)。韩语文稿和导出会保留词间空格。另有一个很小的本机人声检测模型，会标出约一秒以上有人声却没有文字的位置，嘈杂环境也有效，但分不清背景人声和讲话人。
 
-只用一个 HDR 原片时，Chrome 等支持 10 位 VP9 编码的浏览器可导出 HDR 版 MP4，尺寸与原片相同，不能烧录字幕，QuickTime 和 iPhone 相册不能播放。默认仍为 SDR。浏览器不能解码 HEVC 时，会改用较慢的内置解码器来预览和导出。「自动区分」说话人改用本机声纹模型，最多 10 人，在六场公开会议上，单人发言时间归对人的比例平均从 70% 升到 86%，没转写出来的发言按错误计。模型无法加载时会改用旧方法并提示。中文补查能发现被逗号、「嗯」或短停顿隔开的相同重复。自托管构建增至约 400 MB，访客只下载用到的模型。构建时设置 `WORDCUT_MODELS=base` 可缩小到约 119 MB。[测量方法与结果](./docs/evaluate-asr.md)。
+SenseVoice 把握不大的字词会加波浪线，点快捷剪辑里的「核对」可逐个检查，按回车改字，没听错就按两次回车。在三场公开会议录音里，标记覆盖 9% 的字词，能找到 67% 的错字，漏字和 Whisper 文稿没有标记。
+
+只用一个 HDR 原片时，可导出 HDR 版 MP4，尺寸与原片相同，也能烧录字幕。HEVC 版可在 QuickTime 和苹果设备上播放，另有 10 位 VP9 版，可选项取决于浏览器。默认仍为 SDR。HDR 原片导出的 FCPXML 改为 1.11 版并使用 HDR 时间线，需要 Final Cut Pro 10.6.6 或更高版本。构建后的应用页面只运行自己的代码，只能连接本站和 Gemini。Studio 容器对后台任务也有同样限制，其他托管方式需自行发送 [nginx.conf](./docker/nginx.conf) 里的响应头。`npm run check:langsmith` 可验证 LangSmith 密钥，不显示也不保存。浏览器不能解码 HEVC 时，会改用较慢的内置解码器来预览和导出，HDR 烧录字幕也会用到它。启用后，本页的 HEVC 都由它解码，刷新页面即恢复。「自动区分」说话人改用本机声纹模型，最多 10 人，在六场公开会议上，单人发言时间归对人的比例平均从 70% 升到 86%，没转写出来的发言按错误计。模型无法加载时会改用旧方法并提示。中文补查能发现被逗号、「嗯」或短停顿隔开的相同重复。自托管构建增至约 400 MB，访客只下载用到的模型。构建时设置 `WORDCUT_MODELS=base` 可缩小到约 119 MB。[测量方法与结果](./docs/evaluate-asr.md)。
 
 浏览器清掉草稿里的原片缓存后，会提示重新选择原片，文稿、剪辑和撤销记录都保留。选好的原片会替换读不出的缓存，空间充足时也会重新存下，下次打开不必再选。草稿箱会显示估计的剩余空间，以及浏览器是否可能自动清理。播放时拖滚动条或按键滚动会暂停跟随。隐藏已删内容时，「下一处」从刚剪的位置继续。SRT 直接写入 `&`，播放器不再显示 `&amp;`。中文补查能提示含「不」或「一」的较长重复，仍需逐条确认。取消云端转写时，若无法确认远端音频已删除，会在导入窗口提示。LangSmith 指标只经本机转发，生产构建不含此功能。
 

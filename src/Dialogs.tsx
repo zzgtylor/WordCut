@@ -220,6 +220,7 @@ export function Rename({
   close,
   save,
   correction = false,
+  doubt = false,
   speaker = false,
   others = [],
 }: {
@@ -227,6 +228,8 @@ export function Rename({
   close: () => void
   save: (v: string) => void
   correction?: boolean
+  /** Recognition was unsure, so saving without a change confirms the word. */
+  doubt?: boolean
   speaker?: boolean
   others?: string[]
 }) {
@@ -260,6 +263,10 @@ export function Rename({
                 : tr('项目名称', 'Project name')
           }
           onFocus={(e) => e.target.select()}
+          onKeyDown={(e) => {
+            // The key that opened the dialog may still be down.
+            if (e.key === 'Enter' && e.repeat) e.preventDefault()
+          }}
           maxLength={speaker ? 48 : 120}
           value={value}
           onChange={(e) => setValue(e.target.value)}
@@ -270,6 +277,7 @@ export function Rename({
               '只更新文稿和字幕，保留原声、画面和时间戳。',
               'Changes the transcript and captions. Audio, video and timing stay the same.',
             )}
+            {doubt && tr('没听错就直接保存，标记会去掉。', ' Save it unchanged if the word is right.')}
           </p>
         )}
         {speaker && (
@@ -838,6 +846,20 @@ export function ImportDialog({
                       'SenseVoice is more accurate for Chinese. Check names and technical terms. ',
                     )}
                 {tr('逐词时间为估计值。', 'Word timings are approximate.')}{' '}
+                {model === 'sense' && (
+                  <>
+                    {tr('SenseVoice 来自阿里巴巴 FunASR，', 'SenseVoice is by FunASR, Alibaba Group. ')}
+                    <a
+                      className="link"
+                      href="./licenses/FunASR-model-license.txt"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {tr('查看模型许可', 'Model license')}
+                    </a>
+                    {tr('。', '. ')}
+                  </>
+                )}
                 <button
                   className="link subtitle-link"
                   disabled={!!status}

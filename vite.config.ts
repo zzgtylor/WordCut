@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import { chosenModels, onlyChosenModels } from './scripts/chosenModels'
+import { contentPolicy } from './scripts/contentPolicy'
 import { localMetrics } from './scripts/localMetrics'
 import { runtimeDir } from './src/runtimePath'
 import manifest from './src/localModels.json' with { type: 'json' }
@@ -12,7 +13,7 @@ export default defineConfig({
     __WORDCUT_LOCAL_METRICS__: false,
     __WORDCUT_MODELS__: JSON.stringify(chosenModels()),
   },
-  plugins: [localMetrics(), onlyChosenModels()],
+  plugins: [localMetrics(), onlyChosenModels(), contentPolicy()],
   optimizeDeps: { exclude: ['onnxruntime-web'] },
   worker: {
     format: 'es',

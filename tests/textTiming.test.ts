@@ -341,3 +341,15 @@ test('direct drag uses the original timeline, stops at locked tails and preserve
   doc.tokens[3] = { ...doc.tokens[3], protected: true, kind: 'pause', text: '' }
   assert.throws(() => clipMove(doc, 1, 1, 0))
 })
+test('Korean split before spaces were recorded can be rejoined by hand without the extra space', () => {
+  // Such a project does not say whether 가.나 had a space, so the spelling rule adds one.
+  const old = make('가.', '나')
+  assert.equal(textOf(old.tokens, 0, 1), '가. 나')
+  const fixed = replaceText(old, 0, 1, '가.나')
+  assert.equal(textOf(fixed.tokens, 0, fixed.tokens.length - 1), '가.나')
+  assert.equal(fixed.tokens[0].end, old.tokens[1].end)
+  // New splits remember it.
+  const now = make('가.나')
+  const split = applyTiming(now, 0, 0, fineTiming(now, 0, 0))
+  assert.equal(textOf(split.tokens, 0, split.tokens.length - 1), '가.나')
+})

@@ -37,8 +37,8 @@ export function audible(samples: Float32Array) {
 }
 
 const shift = (chunks: Chunk[], by: number, until = Infinity): Chunk[] =>
-  chunks.map(({ text, timestamp: [a, b] }) => ({
-    text,
+  chunks.map(({ timestamp: [a, b], ...chunk }) => ({
+    ...chunk,
     timestamp: [a + by, b === null ? null : Math.min(until, b + by)],
   }))
 const endOf = (chunks: Chunk[], until: number) =>

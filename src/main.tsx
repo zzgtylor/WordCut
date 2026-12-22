@@ -36,6 +36,8 @@ import {
   sequenceLength,
   validateArrangement,
 } from './sequence'
+import { doubtful, nextDoubt } from './doubt'
+import { textOf } from './terms'
 import { type Arrangement } from './edl'
 import { Transcript, bounds, span, type Sel } from './Transcript'
 import { selectedText, copySelection, copied, noCopy } from './cleanCopy'
@@ -126,7 +128,8 @@ function Editor({
     open('rough')
   }
   const [notes, setNotes] = useState<string | null>(null)
-  const [jump, setJump] = useState<{ idx: number } | null>(null)
+  const [jump, setJump] = useState<{ idx: number; focus?: true } | null>(null)
+  const lastDoubt = useRef(-1)
   const { tokens } = history
   const [sel, setSel] = useState<Sel | null>(null)
   const [show, setShow] = useState(true)
@@ -351,6 +354,15 @@ function Editor({
           )
         : tr('已恢复原始停顿', 'Original gaps restored'),
     )
+  }
+  function checkWord() {
+    // Listening clears the selection. Go on from the last word all the same.
+    const next = nextDoubt(tokens, sel ? Math.max(sel.anchor, sel.edge) : lastDoubt.current)
+    if (!next) return
+    lastDoubt.current = next.index
+    review({ start: next.index, end: next.index, reason: '' }, 'jump')
+    // Enter corrects the word and Space plays it, instead of pressing the button again.
+    setJump({ idx: next.index, focus: true })
   }
   function review(s: Suggestion, action: 'jump' | 'apply' | 'dismiss') {
     if (action === 'jump') {
@@ -892,10 +904,12 @@ function Editor({
                       next,
                       [],
                       a,
-                      tr(
-                        '已校正文稿和字幕，原声未改变。',
-                        'Transcript and captions corrected. Audio unchanged.',
-                      ),
+                      value.trim() === textOf(tokens, a, b)
+                        ? tr('已确认，标记已去掉。', 'Confirmed. The mark is gone.')
+                        : tr(
+                            '已校正文稿和字幕，原声未改变。',
+                            'Transcript and captions corrected. Audio unchanged.',
+                          ),
                     )
                 }
               : undefined
@@ -929,6 +943,7 @@ function Editor({
           suggestions={suggestions}
           review={review}
           preview={setHighlights}
+          checkWord={checkWord}
           tokens={tokens}
           duration={track.duration}
           edited={edited}
@@ -1219,10 +1234,11 @@ function Editor({
       {modal === 'correct' && a === b && tokens[a]?.kind === 'word' && (
         <Rename
           correction
+          doubt={doubtful(tokens[a])}
           name={tokens[a].text}
           close={close}
           save={(to) => {
-            if (to !== tokens[a].text) {
+            if (to !== tokens[a].text || doubtful(tokens[a])) {
               setSuggestions([])
               setNotes(null)
               dispatch({ type: 'correct', index: a, to })

@@ -89,6 +89,20 @@ test('FCPXML encodes NTSC rational timing, original (not proxy) audio and a safe
   assert.equal(xml.match(/<asset-clip /g)?.length, 3)
   assert.ok(xml.includes('<sequence format="r1" duration="87087/30000s"'))
 })
+test('FCPXML gives HDR footage an HDR timeline and lets Final Cut convert the other clips', () => {
+  for (const [hdr, name] of [
+    ['hlg', '9-18-9 (Rec. 2020 HLG)'],
+    ['pq', '9-16-9 (Rec. 2020 PQ)'],
+  ] as const) {
+    const xml = timelineXml(source, plan, 'fcpxml', { hdr })
+    // Without this element, which version 1.11 added, Final Cut imports clips with no conversion.
+    assert.ok(xml.includes('<fcpxml version="1.11">'))
+    assert.ok(xml.includes(`height="1920" colorSpace="${name}"/>`))
+    assert.equal(xml.match(/<adjust-colorConform autoOrManual="automatic"/g)?.length, 3)
+    assert.equal(xml.match(/<\/asset-clip>/g)?.length, 3)
+  }
+  assert.doesNotMatch(timelineXml(source, plan, 'fcpxml'), /colorConform|2020/)
+})
 test('FCP7 XML emits linked, frame-aligned picture and stereo channels referencing a single file', () => {
   const out = timelineXml(source, plan, 'xml', { fps: 25, path: 'C:\\Shooting\\原 片 1.mov' })
   assert.ok(out.includes('<xmeml version="5">'))

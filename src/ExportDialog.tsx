@@ -25,6 +25,7 @@ import { qualityFor, renderAudio } from './exportAudio'
 import { timelineXml, cues, captions, timelineRates } from './exports'
 import { videoSettings, DOWNLOAD_LIMIT_MB, AUDIO_BITRATE, type Resolution } from './videoSettings'
 import { diskAvailable, exportVideoFiles, mediaNote, movieAdvice, useVideoCheck } from './videoCheck'
+import type { HdrFormat } from './hdr'
 import './videoExport.css'
 
 type FilePicker = (options: {
@@ -66,9 +67,10 @@ export function ExportDialog({
   const { check, loading, failed } = useVideoCheck(movieFiles, track.video, plan.total)
   const advice = track.video && movieAdvice(track.video, plan.total, diskAvailable(), check?.codecs)
   const [choice, setResolution] = useState<Resolution>()
-  const [wantsHdr, setHdr] = useState(false)
-  // HDR frames keep their own size. Resizing or captions would make them SDR.
-  const hdr = wantsHdr && kind === 'mp4' ? check?.hdrVideo : undefined
+  const [color, setColor] = useState<'sdr' | HdrFormat>('sdr')
+  const format = kind === 'mp4' && check?.hdrVideo?.formats.find((f) => f === color)
+  // HDR frames keep their own size. Resizing would make them SDR.
+  const hdr = format ? check?.hdrVideo : undefined
   const resolution = hdr ? 'source' : (choice ?? advice?.best?.value ?? 1080)
   const [paths, setPaths] = useState<string[]>([])
   const xmlSources = useMemo(
@@ -135,7 +137,7 @@ export function ExportDialog({
     (riffOverflow && !part) ||
     tooLarge ||
     incompatible ||
-    (movie && loading) ||
+    ((movie || kind === 'fcpxml') && loading) ||
     (kind === 'json' && !!track.pendingHash)
   const groups = [
     ...(track.video ? [['mp4', Video, 'MP4', tr('剪辑后的视频', 'Edited video')] as const] : []),
@@ -225,8 +227,8 @@ export function ExportDialog({
             ac.signal,
             await handle?.createWritable(),
             resolution,
-            burn && timed.length && !hdr ? { rows: timed, style } : undefined,
-            !!hdr,
+            burn && timed.length ? { rows: timed, style } : undefined,
+            format || undefined,
           )
         } else {
           const encode =
@@ -252,6 +254,7 @@ export function ExportDialog({
         const out = timelineXml(track, plan, kind === 'xml' ? 'xml' : 'fcpxml', {
           fps,
           paths,
+          hdr: check?.transfer,
         })
         blob = new Blob([out], { type: 'application/xml;charset=utf-8' })
       } else if (kind === 'srt' || kind === 'vtt') {
@@ -445,31 +448,42 @@ export function ExportDialog({
               <label htmlFor="color">{tr('色彩', 'Color')}</label>
               <select
                 id="color"
-                value={hdr ? 'hdr' : 'sdr'}
+                value={format || 'sdr'}
                 disabled={busy}
-                onChange={(e) => setHdr(e.target.value === 'hdr')}
+                onChange={(e) => setColor(e.target.value as typeof color)}
               >
                 <option value="sdr">SDR · H.264</option>
-                <option value="hdr">HDR · VP9 10-bit</option>
+                {check.hdrVideo.formats.map((f) => (
+                  <option key={f} value={f}>
+                    {f === 'hevc'
+                      ? tr('HDR · HEVC（苹果设备可播放）', 'HDR · HEVC (plays on Apple devices)')
+                      : tr('HDR · VP9 10 位', 'HDR · VP9 10-bit')}
+                  </option>
+                ))}
               </select>
             </div>
           )}
           {hdr && (
             <p className="privacy">
-              {tr(
-                '保留原片尺寸和 10 位 HDR 色彩，不能烧录字幕，可另导出 SRT。Chrome、VLC 可以播放；QuickTime 和 iPhone 相册不能播放。',
-                'Keeps the source size and 10-bit HDR colors. Captions cannot be burned in; export an SRT instead. Plays in Chrome and VLC, but not in QuickTime or iPhone Photos.',
-              )}
+              {format === 'hevc'
+                ? tr(
+                    '保留原片尺寸和 HDR 色彩，QuickTime、iPhone 和 Chrome 都能播放。每种颜色存为 8 位。',
+                    'Keeps the source size and HDR colors. Plays in QuickTime, on iPhones and in Chrome. Colors are stored with 8 bits.',
+                  )
+                : tr(
+                    '保留原片尺寸和完整的 10 位 HDR 色彩。Chrome、VLC 可以播放；QuickTime 和 iPhone 相册不能播放。',
+                    'Keeps the source size and all 10 bits of the HDR colors. Plays in Chrome and VLC, but not in QuickTime or iPhone Photos.',
+                  )}
             </p>
           )}
-          {timed.length > 0 && !hdr && (
+          {timed.length > 0 && (
             <CaptionOptions {...{ track, plan, style, setStyle, burn, setBurn, busy }} rows={timed} />
           )}
           <p className="privacy">
             {(hdr
               ? tr(
-                  '本地编码 VP9 + AAC，保留剪口淡化。预计 ',
-                  'VP9 + AAC encoded locally with audio crossfades. Approx. ',
+                  `本地编码 ${format === 'hevc' ? 'HEVC' : 'VP9'} + AAC，保留剪口淡化。预计 `,
+                  `${format === 'hevc' ? 'HEVC' : 'VP9'} + AAC encoded locally with audio crossfades. Approx. `,
                 )
               : tr(
                   '本地编码 H.264 + AAC，保留剪口淡化。预计 ',

@@ -47,7 +47,9 @@ Both constant-rate paths start at frame 0 and end at frame 359. The variable-rat
 
 ## Final Cut Pro round trip
 
-On 14 December 2026, we used Final Cut Pro 12.3 on macOS 27.3. An earlier FCPXML file passed Apple's 1.10 DTD but Final Cut warned about the sequence format. The corrected project declares Rec. 709 for the SDR timeline and gives camera media its own format record. The revised import showed no warning. This check covers a constant-rate synthetic clip. HDR, variable-rate phone recordings and native Premiere or Resolve imports still need separate checks.
+On 14 December 2026, we used Final Cut Pro 12.3 on macOS 27.3. An earlier FCPXML file passed Apple's 1.10 DTD but Final Cut warned about the sequence format. The corrected project declares Rec. 709 for the SDR timeline and gives camera media its own format record. The revised import showed no warning. This check covers a constant-rate synthetic clip. Variable-rate phone recordings and native Premiere or Resolve imports still need separate checks.
+
+On 22 December 2026 we repeated the import with an HDR iPhone recording (Dolby Vision 8.4 over HLG, 1080×1920) after moving a sentence and removing a word. WordCut's own FCPXML 1.11 file passed Apple's DTD. Final Cut Pro 12.3 opened a Rec. 2020 HLG project of 83 frames with the three clips cut at frames 31 and 58, linked and upright, and showed **Color Conform: Automatic** on them. The HEVC HDR export of that edit opened in QuickTime with its burned-in captions. A PQ project was only checked against the DTD.
 
 1. Set `WORDCUT_VIDEO_RESULTS` to an existing directory and run the video check above. Preserve the generated directory. Import its `clock.fcpxml` into an empty test library. Use only the generated `portrait.mp4`.
 2. Move a copy of that same source to a different folder. Use Relink Files → Original Media, select just the calibration clip and match it to the new copy. When Final Cut has copied the original into the library, select All in the relink sheet. Check the single match before confirming.
@@ -78,7 +80,7 @@ JS
 
 The 9.009 s native export contained 270 pictures and 432,432 audio frames. Every decoded frame matched its expected source index. Flashes at 0.9009, 4.1041 and 7.8078 seconds matched the three audio onsets with a maximum measured difference of about 0.171 ms. The middle clip started at output frame 60 with zero frames of drift. These measurements concern the generated file, independent of display or Bluetooth latency.
 
-Final Cut Pro 实测只覆盖这段 29.97 fps 的合成竖屏视频。移动并重连原片后，三段剪点与回导 XML 完全一致，重新渲染的 270 帧逐帧匹配。[实拍手机素材](./benchmarks.md#phone-recordings)已在 WordCut 网页和命令行验证。它们在 Final Cut Pro、Premiere 中的回链和 HDR 调色仍需单独验证。
+Final Cut Pro 实测只覆盖这段 29.97 fps 的合成竖屏视频。移动并重连原片后，三段剪点与回导 XML 完全一致，重新渲染的 270 帧逐帧匹配。[实拍手机素材](./benchmarks.md#phone-recordings)已在 WordCut 网页和命令行验证。2026 年 12 月 22 日又用一段 HDR iPhone 视频（杜比视界 8.4 / HLG，1080×1920）实测：调换语句并删掉一个词后，导出的 FCPXML 1.11 通过苹果的格式校验，在 Final Cut Pro 12.3 中打开为 Rec. 2020 HLG 工程，共 83 帧，三段切点、素材链接和方向都正确，色彩匹配为自动。同一剪辑的 HEVC HDR 成片能在 QuickTime 中打开并显示字幕。PQ 工程只做了格式校验，Premiere 和 DaVinci Resolve 仍未实测。
 
 ## Other checks
 

@@ -33,6 +33,7 @@ import {
   SquareCheckBig,
   Keyboard,
 } from 'lucide-react'
+import { doubtful } from './doubt'
 import { fmt, lastBefore, type Token, paragraphs, needsSpace, type Paragraph, type History } from './edl'
 import { findMatches, resumeMatch, stepMatch, type Sel } from './matches'
 export type { Sel } from './matches'
@@ -160,6 +161,7 @@ const Line = memo(function Line({
     if (!show && t.deleted) continue
     const pause = t.kind === 'pause'
     const overlap = t.protected && !pause
+    const doubt = doubtful(t)
     const seconds = t.keep ? String(t.keep) : (t.end - t.start).toFixed(1)
     const selected = i >= start && i <= end
     if (selected && editField) {
@@ -177,6 +179,7 @@ const Line = memo(function Line({
       t.protected ? 'guarded' : '',
       t.keep ? 'trimmed' : '',
       marked.has(i) ? 'suggested' : '',
+      doubt ? 'unsure' : '',
       t.deleted ? 'deleted' : '',
       hits.has(i) ? 'hit' : '',
       preview?.has(i) ? 'highlight' : '',
@@ -198,7 +201,9 @@ const Line = memo(function Line({
               : pause
                 ? (t.audible ? tr('可能有人声，请试听 ', 'Possible speech, review ') : '') +
                   tr('停顿 ' + seconds + ' 秒', seconds + ' second gap')
-                : undefined
+                : doubt
+                  ? tr('可能听错 · ', 'Possibly misheard · ') + t.text
+                  : undefined
         }
         title={
           (overlap
@@ -209,7 +214,9 @@ const Line = memo(function Line({
                 ? tr('未转写，已锁定 · ', 'Protected tail · ')
                 : pause
                   ? tr('原始停顿 · ', 'Source gap · ')
-                  : '') +
+                  : doubt
+                    ? tr('可能听错，请试听核对 · ', 'Possibly misheard · Listen and check · ')
+                    : '') +
           fmt(t.start, true) +
           ' – ' +
           fmt(t.end, true) +
@@ -271,7 +278,7 @@ interface Props {
   moveClip?: (a: number, b: number, at: number) => void
   correct: () => void
   rename: (s: string) => void
-  jump: { idx: number } | null
+  jump: { idx: number; focus?: true } | null
   resetGap: (i: number) => void
   history: History
   preview: Set<number> | null
@@ -407,6 +414,7 @@ export function Transcript({
   const editField = activeEditor ? (
     <InlineCorrection
       text={textOf(tokens, a, b)}
+      doubt={tokens.slice(a, b + 1).some(doubtful)}
       commit={activeEditor}
       close={(focus) => {
         setInline(null)
@@ -488,6 +496,7 @@ export function Transcript({
     if (jump) {
       setFollow(true)
       reveal(jump.idx, true)
+      if (jump.focus) scroller.current?.focus({ preventScroll: true })
     }
   }, [jump])
   useEffect(() => {

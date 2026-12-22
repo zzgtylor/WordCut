@@ -4,7 +4,7 @@ import { tr } from './i18n'
 import { converter, PAD } from './resample'
 
 export type AsrWindow = { start: number; end: number; from: number; to: number }
-export type Chunk = { text: string; timestamp: [number, number | null] }
+export type Chunk = { text: string; timestamp: [number, number | null]; unsure?: true }
 const CONTEXT = 2
 
 // Each model call is at most 30 s. Overlap is context for matching a common
@@ -73,6 +73,7 @@ function joinText(a: string, b: string) {
 export function alignedWords(chunks: Chunk[], window: AsrWindow, speaker: string, lost?: number[]): Word[] {
   const words: Word[] = []
   let pending = ''
+  let pendingUnsure = false
   let pendingAt = 0,
     pendingEnd = 0
   const close = (a: number, b: number) => Math.abs(a - b) <= MIN_PAUSE + TIME_EPSILON
@@ -83,6 +84,7 @@ export function alignedWords(chunks: Chunk[], window: AsrWindow, speaker: string
     // speech owned by this window, nor can a distant, unrelated word.
     if (last && owned(mid(last)) && close(pendingAt, last.end) && close(pendingEnd, last.end)) {
       last.text = joinText(last.text, pending)
+      if (pendingUnsure) last.unsure = true
     } else if (/[\p{L}\p{N}]/u.test(pending)) {
       if (lost) lost.push(pendingAt)
       else
@@ -94,8 +96,9 @@ export function alignedWords(chunks: Chunk[], window: AsrWindow, speaker: string
         )
     }
     pending = ''
+    pendingUnsure = false
   }
-  for (const { text: raw, timestamp } of chunks) {
+  for (const { text: raw, timestamp, unsure } of chunks) {
     const text = raw.trim()
     if (!text || !timestamp) continue
     const [begin, finish] = timestamp
@@ -116,6 +119,7 @@ export function alignedWords(chunks: Chunk[], window: AsrWindow, speaker: string
       if (!pending) pendingAt = onset
       pendingEnd = onset
       pending = joinText(pending, text)
+      pendingUnsure ||= !!unsure
       continue
     }
     if (pending && (!owned((start + end) / 2) || !close(start, pendingAt) || !close(start, pendingEnd)))
@@ -125,8 +129,10 @@ export function alignedWords(chunks: Chunk[], window: AsrWindow, speaker: string
       start,
       end,
       speaker,
+      ...(unsure || pendingUnsure ? { unsure: true } : {}),
     })
     pending = ''
+    pendingUnsure = false
   }
   if (pending) finishPending()
   return words

@@ -459,6 +459,10 @@
 .studio-tools button:disabled {
   opacity: 0.52;
 }
+.batch.check-words {
+  margin: 0 0 8px;
+  gap: 6px;
+}
 .studio-panel .term-label {
   display: block;
   font-size: 0.88rem;

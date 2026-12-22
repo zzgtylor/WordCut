@@ -41,6 +41,27 @@ curl -fsS -r 0-31 "$url/examples/before.mp4" > "$temp/range"
 test "$(wc -c < "$temp/range")" -eq 32
 curl -fsS "$url/models/5332fcc3/Xenova/whisper-tiny/config.json" | grep '"whisper"'
 test "$(curl -sS -o /dev/null -w '%{http_code}' "$url/no-such-file")" = 404
+for path in / /index.html /demo-en.mp3 /no-such-file; do
+  headers="$(curl -sSI "$url$path")"
+  grep -i '^x-content-type-options: nosniff' <<< "$headers"
+  grep -i "^content-security-policy: frame-ancestors 'self'" <<< "$headers"
+  if grep -Ei '^server: nginx/' <<< "$headers"; then exit 1; fi
+done
+curl -fsSI "$url/" | grep -i '^cache-control: no-cache'
+# The build writes the policy into the page. Its scripts carry the same one as a header.
+policy="$(curl -fsS "$url/" | sed -n 's/.*http-equiv="Content-Security-Policy" content="\([^"]*\)".*/\1/p' | sed "s/&#39;/'/g")"
+test -n "$policy"
+worker="$(docker exec "$server" sh -c 'cd /srv/wordcut && echo assets/localAsr.worker-*.js')"
+for path in "$worker" "${wasm%.wasm}.mjs"; do
+  curl -fsSI "$url/$path" | tr -d '\r' | grep -iFx "content-security-policy: $policy"
+done
+for path in /.env /.git/config '/../../etc/passwd' '/%2e%2e/%2e%2e/etc/passwd' '/..%2f..%2fetc/passwd'; do
+  code="$(curl -sS --path-as-is -o /dev/null -w '%{http_code}' "$url$path")"
+  [[ "$code" == 400 || "$code" == 404 ]]
+done
+for method in PUT DELETE POST TRACE; do
+  test "$(curl -sS -X "$method" -o /dev/null -w '%{http_code}' "$url/index.html")" = 405
+done
 if docker logs "$server" 2>&1 | grep -E '\[(error|crit|emerg|alert)\]'; then exit 1; fi
 
 docker build --target cli --tag "$image:cli" .
