@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { chosenModels, onlyChosenModels } from '../scripts/chosenModels'
 import { setLanguage } from '../src/i18n'
 import { readPartial } from '../src/partial'
 import {
+  defaultModel,
   isLocalModel,
   modelMB,
   modelPath,
@@ -10,6 +15,7 @@ import {
   modelStatus,
   runtimeUrl,
   trackModel,
+  usableModel,
 } from '../src/localModel'
 import manifest from '../src/localModels.json' with { type: 'json' }
 
@@ -19,7 +25,7 @@ const { models, runtime } = manifest
 test('all multilingual q8 options use pinned, distinct, same-origin models with a shared runtime', () => {
   assert.equal(modelMB('tiny'), 65)
   assert.equal(modelMB('base'), 101)
-  assert.equal(modelMB('small'), 273)
+  assert.equal(modelMB('sense'), 261)
   assert.notEqual(modelPath('tiny', base), modelPath('base', base))
   // HTTP caches may ignore the query. The URL path must version both
   // the binary and its sibling JS loader, including on a subpath.
@@ -27,7 +33,7 @@ test('all multilingual q8 options use pinned, distinct, same-origin models with 
   assert.match(url.pathname, /^\/WordCut\/ort\/[^/]+\/ort-wasm-simd-threaded\.jsep\.wasm$/)
   assert.equal(url.search, '')
   assert.equal(runtimeUrl(base + 'index.html'), url.href)
-  for (const id of ['tiny', 'base', 'small'] as const) {
+  for (const id of ['tiny', 'base'] as const) {
     const model = models[id]
     assert.equal(model.name, 'Xenova/whisper-' + id)
     assert.equal(modelPath(id, base), base + 'models/' + model.revision.slice(0, 8) + '/')
@@ -59,7 +65,7 @@ test('progress uses decoded sizes, never doubles repeated events and estimates t
   setLanguage('zh', false)
   assert.match(modelStatus('tiny', { bytes: 0, cached: true }), /读取缓存/)
   assert.match(modelStatus('tiny', { bytes: 0, eta: 62 }), /约 2 分钟/)
-  assert.match(modelStatus('small', { bytes: 0, eta: 62 }), /^Whisper Small · /)
+  assert.match(modelStatus('sense', { bytes: 0, eta: 62 }), /^SenseVoice · /)
 })
 
 test('cache hints require all selected files and work with blocked CacheStorage', async (t) => {
@@ -103,9 +109,81 @@ test('cache hints require all selected files and work with blocked CacheStorage'
 })
 
 test('only known models are accepted from saved projects and worker messages', () => {
-  for (const id of ['tiny', 'base', 'small']) assert.equal(isLocalModel(id), true)
+  for (const id of ['tiny', 'base', 'sense']) assert.equal(isLocalModel(id), true)
   for (const id of ['large', '', undefined, null, 'toString', 'constructor'])
     assert.equal(isLocalModel(id), false)
-  assert.equal(readPartial({ seconds: 60, language: 'zh', model: 'small' }, 90)?.model, 'small')
+  assert.equal(readPartial({ seconds: 60, language: 'zh', model: 'sense' }, 90)?.model, 'sense')
   assert.throws(() => readPartial({ seconds: 60, language: 'zh', model: 'toString' }, 90))
+})
+
+test('SenseVoice and the voice detector are pinned like the other models', () => {
+  const { sense } = models
+  assert.equal(modelPath('sense', base), base + 'models/2365baea/')
+  for (const { files, revision } of [sense, manifest.speech]) {
+    assert.match(revision, /^[a-f0-9]{40}$/)
+    assert.ok(Object.values(files).every((sha) => /^[a-f0-9]{64}$/.test(sha)))
+  }
+  assert.ok(sense.tokenBytes < sense.bytes)
+})
+
+test('Chinese starts with SenseVoice, other languages, phones and smaller sites with what they have', (t) => {
+  t.after(() => setLanguage('zh', false))
+  setLanguage('zh', false)
+  assert.equal(defaultModel(), 'sense')
+  assert.equal(defaultModel(['tiny', 'base']), 'base')
+  assert.equal(defaultModel(['tiny']), 'tiny')
+  setLanguage('en', false)
+  assert.equal(defaultModel(), 'base')
+  assert.equal(defaultModel(['sense']), 'sense')
+  setLanguage('zh', false)
+  Object.defineProperty(globalThis, 'matchMedia', { configurable: true, value: () => ({ matches: true }) })
+  t.after(() => Reflect.deleteProperty(globalThis, 'matchMedia'))
+  assert.equal(defaultModel(), 'base')
+})
+
+test('a smaller site keeps only the chosen models', async (t) => {
+  assert.deepEqual(chosenModels(undefined), ['tiny', 'base', 'sense'])
+  assert.deepEqual(chosenModels(' sense, base '), ['base', 'sense'])
+  assert.throws(() => chosenModels('base,small'), /"small".*tiny, base, sense/)
+  const root = await mkdtemp(join(tmpdir(), 'wordcut-models-'))
+  t.after(() => rm(root, { recursive: true }))
+  const { voice, speech } = manifest
+  const old = '2d67713f'
+  for (const m of [...Object.values(models), voice, speech])
+    await mkdir(join(root, 'dist/models', m.revision.slice(0, 8)), { recursive: true })
+  await mkdir(join(root, 'dist/models', old))
+  await mkdir(join(root, 'dist/models/my-own'))
+  const plugin = onlyChosenModels(['base']) as unknown as {
+    configResolved(c: object): void
+    closeBundle(): Promise<void>
+  }
+  // A relative folder belongs to the project. An absolute one stands alone.
+  plugin.configResolved({ root: '/elsewhere', build: { outDir: join(root, 'dist') } })
+  await plugin.closeBundle()
+  assert.deepEqual(
+    (await readdir(join(root, 'dist/models'))).sort(),
+    [models.base, voice, speech]
+      .map((m) => m.revision.slice(0, 8))
+      .concat('my-own')
+      .sort(),
+  )
+})
+
+test('a job uses a model that this site has', () => {
+  assert.equal(usableModel('tiny'), 'tiny')
+  assert.equal(usableModel('base', ['sense']), 'sense')
+  assert.equal(usableModel('sense', ['tiny', 'base']), 'base')
+  setLanguage('en', false)
+  assert.equal(usableModel('tiny', ['base', 'sense']), 'base')
+  setLanguage('zh', false)
+  assert.equal(usableModel('tiny', ['base', 'sense']), 'sense')
+})
+
+test('a preview made with the withdrawn Small model still opens', () => {
+  assert.deepEqual(readPartial({ seconds: 60, language: 'zh', model: 'small' }, 300), {
+    seconds: 60,
+    language: 'zh',
+    model: 'base',
+  })
+  assert.throws(() => readPartial({ seconds: 60, language: 'zh', model: 'other' }, 300))
 })

@@ -22,7 +22,8 @@ CMD ["--help"]
 FROM dependencies AS editor
 COPY index.html listening.html feedback.html ./
 COPY public ./public
-RUN npm run build
+ARG WORDCUT_MODELS
+RUN WORDCUT_MODELS="$WORDCUT_MODELS" npm run build
 
 FROM nginx:stable-alpine AS studio
 COPY docker/nginx.conf /etc/nginx/nginx.conf

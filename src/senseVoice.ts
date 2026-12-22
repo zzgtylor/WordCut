@@ -1,0 +1,255 @@
+import type { Chunk } from './localAsrAudio'
+import type { Decoded } from './recognize'
+
+/** Reads the output of SenseVoice Small, a model that hears a whole passage
+ * at once and names the most likely token for every 60 ms. It cannot repeat
+ * itself in a loop, and each token carries its own time. */
+const HZ = 16000
+const FFT = 512
+const FRAME = 400
+const HOP = 160
+const BINS = 80
+/** Seven neighboring 10 ms frames are read together, every six frames. */
+const STACK = 7
+const STEP = 6
+const SIZE = BINS * STACK
+const SECONDS = (STEP * HOP) / HZ
+/** The model names the language, mood, sound and number style first. */
+const TAGS = 4
+
+export type SenseMeta = { negMean: Float32Array; invStd: Float32Array }
+export type SenseDecoded = Decoded & { chunks: Chunk[]; language?: string }
+
+export const SENSE_LANGUAGES: Record<string, number> = { auto: 0, zh: 3, en: 4, yue: 7, ja: 11, ko: 12 }
+/** Numbers as digits, with punctuation. */
+export const WITH_PUNCTUATION = 14
+
+/** The normalization values are stored as text at the end of the model. */
+export function readMeta(model: Uint8Array): SenseMeta {
+  const from = Math.max(0, model.length - 64 * 1024)
+  const tail = model.subarray(from)
+  function value(key: string) {
+    // Field 1 is the key and field 2 its value, each with a length.
+    const pattern = [10, key.length, ...new TextEncoder().encode(key), 18]
+    for (let i = tail.length - pattern.length; i >= 0; i--) {
+      if (!pattern.every((byte, j) => tail[i + j] === byte)) continue
+      let at = i + pattern.length
+      let length = 0
+      for (let shift = 0; ; shift += 7) {
+        const byte = tail[at++]
+        length |= (byte & 127) << shift
+        if (!(byte & 128)) break
+      }
+      const numbers = new TextDecoder()
+        .decode(tail.subarray(at, at + length))
+        .split(',')
+        .map(Number)
+      if (numbers.length === SIZE && numbers.every(Number.isFinite)) return Float32Array.from(numbers)
+    }
+    throw new Error('model')
+  }
+  return { negMean: value('neg_mean'), invStd: value('inv_stddev') }
+}
+
+export function readTokens(list: string) {
+  const tokens: string[] = []
+  for (const line of list.split('\n')) {
+    const at = line.lastIndexOf(' ')
+    if (at >= 0 && /^\d+$/.test(line.slice(at + 1))) tokens[Number(line.slice(at + 1))] = line.slice(0, at)
+  }
+  if (tokens.length < 2) throw new Error('model')
+  return tokens
+}
+
+const mel = (hz: number) => 1127 * Math.log(1 + hz / 700)
+/** Triangular filters from 20 Hz to 8 kHz, evenly spaced on the mel scale. */
+const filters = (() => {
+  const low = mel(20)
+  const width = (mel(HZ / 2) - low) / (BINS + 1)
+  return Array.from({ length: BINS }, (_, bin) => {
+    const weights: [number, number][] = []
+    for (let k = 0; k < FFT / 2; k++) {
+      const x = (mel((k * HZ) / FFT) - low) / width - bin
+      if (x > 0 && x < 2) weights.push([k, x <= 1 ? x : 2 - x])
+    }
+    return weights
+  })
+})()
+const hamming = Float64Array.from(
+  { length: FRAME },
+  (_, i) => 0.54 - 0.46 * Math.cos((2 * Math.PI * i) / (FRAME - 1)),
+)
+const cosine = Float64Array.from({ length: FFT / 2 }, (_, i) => Math.cos((2 * Math.PI * i) / FFT))
+const sine = Float64Array.from({ length: FFT / 2 }, (_, i) => -Math.sin((2 * Math.PI * i) / FFT))
+const reversed = Uint16Array.from({ length: FFT }, (_, i) => {
+  let r = 0
+  for (let bit = 1, x = i; bit < FFT; bit *= 2, x >>= 1) r = r * 2 + (x & 1)
+  return r
+})
+
+function fft(re: Float64Array, im: Float64Array) {
+  for (let size = 2; size <= FFT; size *= 2) {
+    const half = size / 2
+    const stride = FFT / size
+    for (let i = 0; i < FFT; i += size)
+      for (let j = 0; j < half; j++) {
+        const a = i + j
+        const b = a + half
+        const wr = cosine[j * stride]
+        const wi = sine[j * stride]
+        const tr = re[b] * wr - im[b] * wi
+        const ti = re[b] * wi + im[b] * wr
+        re[b] = re[a] - tr
+        im[b] = im[a] - ti
+        re[a] += tr
+        im[a] += ti
+      }
+  }
+}
+
+/** The same features as in training: Kaldi log mel energies, stacked. */
+export function features(samples: Float32Array, { negMean, invStd }: SenseMeta) {
+  const count = samples.length < FRAME ? 0 : 1 + Math.floor((samples.length - FRAME) / HOP)
+  const frames = Math.ceil(count / STEP)
+  const energies = new Float32Array(count * BINS)
+  const frame = new Float64Array(FRAME)
+  const re = new Float64Array(FFT)
+  const im = new Float64Array(FFT)
+  for (let t = 0; t < count; t++) {
+    let mean = 0
+    for (let i = 0; i < FRAME; i++) mean += frame[i] = samples[t * HOP + i] * 32768
+    mean /= FRAME
+    for (let i = 0; i < FRAME; i++) frame[i] -= mean
+    for (let i = FRAME - 1; i > 0; i--) frame[i] -= 0.97 * frame[i - 1]
+    frame[0] *= 1 - 0.97
+    im.fill(0)
+    for (let i = 0; i < FFT; i++) {
+      const from = reversed[i]
+      re[i] = from < FRAME ? frame[from] * hamming[from] : 0
+    }
+    fft(re, im)
+    filters.forEach((weights, bin) => {
+      let energy = 0
+      for (const [k, weight] of weights) energy += weight * (re[k] ** 2 + im[k] ** 2)
+      energies[t * BINS + bin] = Math.log(Math.max(energy, 1.1920929e-7))
+    })
+  }
+  const data = new Float32Array(frames * SIZE)
+  for (let t = 0; t < frames; t++)
+    for (let i = 0; i < SIZE; i++) {
+      // Stacks are centered. The first and last frames repeat beyond the ends.
+      const row = Math.min(count - 1, Math.max(0, t * STEP + Math.floor(i / BINS) - (STACK - 1) / 2))
+      data[t * SIZE + i] = (energies[row * BINS + (i % BINS)] + negMean[i]) * invStd[i]
+    }
+  return { data, frames }
+}
+
+/** A character lasts about this long if no sound says otherwise. */
+const USUAL = 0.28
+/** Longer sounds stay outside the word, so that missed voice can be found. */
+const LONGEST = 0.6
+
+/** Where the sound that starts with a word ends, at most `LONGEST` later. */
+function voiceEnd(samples: Float32Array, from: number, limit: number) {
+  const size = HZ / 50
+  let at = Math.round((from + USUAL) * HZ)
+  const until = Math.min(samples.length, Math.round((from + LONGEST) * HZ))
+  for (; at + size <= until; at += size) {
+    let energy = 0
+    for (let i = at; i < at + size; i++) energy += samples[i] ** 2
+    if (Math.sqrt(energy / size) <= limit) break
+  }
+  return at / HZ
+}
+
+function quietLimit(samples: Float32Array) {
+  const levels: number[] = []
+  for (let i = 0; i + 320 <= samples.length; i += 320) {
+    let energy = 0
+    for (let j = i; j < i + 320; j++) energy += samples[j] ** 2
+    levels.push(Math.sqrt(energy / 320))
+  }
+  levels.sort((a, b) => a - b)
+  return Math.max(0.01, 2 * (levels[Math.floor(levels.length / 10)] ?? 0))
+}
+
+const letter = /[\p{Script=Latin}'’]/u
+const hangul = /\p{Script=Hangul}/u
+/** Not currency signs, which start a number. */
+const PUNCTUATION = /^[\p{P}\p{Sm}\p{Sk}\p{So}]+$/u
+
+/** Turn the scores for every 60 ms into timed words. */
+export function senseWords(
+  scores: Float32Array,
+  size: number,
+  tokens: string[],
+  samples: Float32Array,
+): SenseDecoded {
+  const frames = Math.floor(scores.length / size)
+  const pieces: { text: string; from: number; to: number }[] = []
+  let language: string | undefined
+  let last = 0
+  for (let t = 0; t < frames; t++) {
+    let best = 0
+    for (let i = 1; i < size; i++) if (scores[t * size + i] > scores[t * size + best]) best = i
+    const text = tokens[best] ?? ''
+    if (t < TAGS) {
+      const tag = /^<\|([a-z]{2,3})\|>$/.exec(text)?.[1]
+      if (!t && tag) language = tag
+      continue
+    }
+    const from = Math.max(0, (t - TAGS - 0.5) * SECONDS)
+    const to = (t - TAGS + 0.5) * SECONDS
+    // The same token in a row is one sound. A blank between them makes two.
+    if (best && best === last) {
+      if (pieces.length) pieces.at(-1)!.to = to
+    } else if (best && !/^<.*>$/.test(text)) pieces.push({ text, from, to })
+    last = best
+  }
+
+  const words: { text: string; from: number; to: number; last: number }[] = []
+  let boundary = false
+  for (const { text: raw, from, to } of pieces) {
+    let text = raw.replace(/▁/g, ' ')
+    // The model may write a word boundary on its own, before the next piece.
+    if (!text.trim()) {
+      boundary = true
+      continue
+    }
+    if (boundary && !PUNCTUATION.test(text.trim())) {
+      boundary = false
+      if (!text.startsWith(' ')) text = ' ' + text
+    }
+    const starts = text.startsWith(' ')
+    const word = words.at(-1)
+    const end = word?.text.at(-1) ?? ''
+    // The model may hear a full stop in plain noise.
+    if (!word && PUNCTUATION.test(text.trim())) continue
+    const joins =
+      word &&
+      ((PUNCTUATION.test(text) && !starts) ||
+        (!starts && letter.test(text[0]) && letter.test(end)) ||
+        (!starts && hangul.test(text[0]) && hangul.test(end)) ||
+        // 15% or 3.5, but not two numbers with a pause between them.
+        (!starts && /^\d/.test(text) && /(\d[.,:]?|\p{Sc})$/u.test(word.text) && from - word.to < 0.4))
+    if (word && joins) {
+      word.text += text
+      // The time of a mark says nothing about the sound of the word.
+      if (!PUNCTUATION.test(text)) {
+        word.to = to
+        word.last = from
+      }
+    } else words.push({ text, from, to, last: from })
+  }
+
+  const limit = quietLimit(samples)
+  const chunks = words.map(({ text, from, to, last }, i): Chunk => {
+    const next = words[i + 1]?.from ?? samples.length / HZ
+    return { text, timestamp: [from, Math.min(next, Math.max(to, voiceEnd(samples, last, limit)))] }
+  })
+  return {
+    text: chunks.map((c) => c.text).join(''),
+    chunks,
+    language: chunks.length ? language : undefined,
+  }
+}

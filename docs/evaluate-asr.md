@@ -18,38 +18,40 @@ The meetings are hard on purpose. One channel of a table microphone records five
 
 Character error rate counts wrong, missing and added characters against the reference, so lower is better. The same number written as digits or characters counts as equal. The range in brackets is a 95% bootstrap interval over clips. With three meetings it is wide. A recording that fails counts as 100%.
 
-| Set and build                    | Model |  Failed | Character error rate |
-| -------------------------------- | ----- | ------: | -------------------: |
-| Read, before                     | Tiny  | 1 of 90 |   34.3% [30.6, 38.1] |
-| Read, before                     | Base  | 2 of 90 |   19.0% [16.1, 22.5] |
-| Read, unreleased                 | Base  | 0 of 90 |   16.9% [14.7, 19.3] |
-| Development meetings, before     | Base  |  2 of 3 |  74.2% [29.8, 100.0] |
-| Development meetings, unreleased | Base  |  0 of 3 |   45.4% [27.5, 60.9] |
-| Other meetings, unreleased       | Base  |  0 of 3 |   51.5% [43.6, 64.7] |
-| Other meetings, unreleased       | Small |  0 of 3 |   33.0% [23.2, 44.7] |
+| Set and build                    | Model      |  Failed | Character error rate |
+| -------------------------------- | ---------- | ------: | -------------------: |
+| Read, before                     | Tiny       | 1 of 90 |   34.3% [30.6, 38.1] |
+| Read, before                     | Base       | 2 of 90 |   19.0% [16.1, 22.5] |
+| Read, unreleased                 | Base       | 0 of 90 |   16.9% [14.7, 19.3] |
+| Read, unreleased                 | SenseVoice | 0 of 90 |      3.6% [2.6, 4.8] |
+| Development meetings, before     | Base       |  2 of 3 |  74.2% [29.8, 100.0] |
+| Development meetings, unreleased | Base       |  0 of 3 |   45.4% [28.3, 60.1] |
+| Development meetings, unreleased | SenseVoice |  0 of 3 |    12.1% [7.6, 16.4] |
+| Other meetings, unreleased       | Base       |  0 of 3 |   51.5% [42.9, 64.7] |
+| Other meetings, unreleased       | SenseVoice |  0 of 3 |    10.3% [6.1, 13.0] |
 
-About half the characters in a distant meeting are still wrong or missing with Base. Use Small, or import a better transcript, for such recordings. Names and rare words are often wrong with every local model. Of the 27 longer numbers in the read sentences, Base got 23 right, and 24 in the previous build. Check numbers and names before you cut.
+Use SenseVoice for Mandarin. With Base, about half the characters in a distant meeting are wrong or missing. SenseVoice still gets about one in ten wrong there, and names and rare words are the most likely. Of the 27 longer numbers in the read sentences SenseVoice got 25 right, Base 23. Check numbers and names before you cut. These sets have no English, Cantonese, Japanese or Korean. On one short English sample SenseVoice and Base made the same number of mistakes.
 
 The previous build read a difficult 22-second passage again in two halves. If either half also failed, the whole job stopped. It was not run on the other meetings. Applying its rule to their decoding logs would have stopped two of the three.
 
-The unreleased build keeps what it can read and marks the gap for listening. The marks survive a canceled and resumed job. It also raises quiet speech, retries at the original volume, reads voiced gaps again and rejects word times after the end of the audio. This test found one read sentence that disappeared without a warning. All sets were measured again after the last change.
+The unreleased build keeps what it can read and marks the gap for listening. The marks survive a canceled and resumed job. It also raises quiet speech, retries at the original volume, reads voiced gaps again and rejects word times after the end of the audio. A small voice detector, [Silero VAD](https://huggingface.co/onnx-community/silero-vad/tree/e71cae966052b992a7eca6b17738916ce0eca4ec), marks shorter passages that have voice but no words. In our test with added white noise it found at least 99% of passages of 1 to 5 seconds, even with noise as loud as the voice, and gave no false alarm in 72 pauses with noise alone. Voices in the background count as voice. This test found one read sentence that disappeared without a warning. The meetings were measured with the voice detector. The Base result for read sentences is from just before it was added, because these sentences have almost no gaps for it to mark.
 
 The rows marked “before” ran in the browser. The unreleased rows ran the same recognition code and model files in Node.js 26.15.1 with the native ONNX Runtime. Results can differ slightly between the two.
 
 ### Speed
 
-One 60-second meeting clip in Chromium on an Apple M5 with 16 GB of memory, CPU mode, nothing else running. Times include loading the cached model.
+One 60-second meeting clip in Chromium on an Apple M5 with 16 GB of memory, CPU mode, with other apps open. Times include loading the cached model.
 
-| Model |  Time | Per second of audio |
-| ----- | ----: | ------------------: |
-| Base  |  34 s |               0.6 s |
-| Small | 106 s |               1.8 s |
+| Model      | Time | Per second of audio |
+| ---------- | ---: | ------------------: |
+| SenseVoice | 26 s |               0.4 s |
+| Base       | 60 s |               1.0 s |
 
-An older laptop or a phone can be much slower. Try the first 60 seconds before a long recording.
+Base reads a difficult passage several times, so its time depends on the recording. It took 34 s for another clip on an idle computer. An older laptop or a phone can be much slower. Try the first 60 seconds before a long recording.
 
 ## Speakers
 
-Each passage goes through a 7 MB [WeSpeaker](https://huggingface.co/onnx-community/wespeaker-voxceleb-resnet34-LM/tree/6a61a1833ff2583aabeba044f5c8221f00b67ceb) voice model on the device. Similar voices are grouped. The number of people was set to **Auto**, and the passages came from the unreleased Base transcripts above.
+Each passage goes through a 7 MB [WeSpeaker](https://huggingface.co/onnx-community/wespeaker-voxceleb-resnet34-LM/tree/6a61a1833ff2583aabeba044f5c8221f00b67ceb) voice model on the device. Similar voices are grouped. The number of people was set to **Auto**, and the passages in the table came from the unreleased Base transcripts above.
 
 The table shows how much of the time with one active voice was given to the right person. Speech that was never transcribed counts as wrong.
 
@@ -66,6 +68,8 @@ The table shows how much of the time with one active voice was given to the righ
 The voice model can only label passages that have a transcript, so the last column is its upper limit. Within those passages the average rose from 79.2% to 96.1%. One meeting, M_R003S02C01, got slightly worse.
 
 The similarity threshold was chosen on the first four meetings. Only the last two are an independent check, and their gain is small. In these excerpts one or two people do most of the talking, so the old method could score well by finding only two groups. **Auto** found two to six groups. Some were small extra groups, so check the list and merge people if needed. Overlapping speech stays locked and keeps its label.
+
+With SenseVoice transcripts the voice model gave 96.2% to 98.9% of the transcribed time to the right person, 97.8% on average, and found two or three groups. The word times of SenseVoice end where the voice ends, so pauses inside a turn have no label. The transcribed share is therefore lower, 76.7%, and the total of 75.0% cannot be compared with the table.
 
 ## Reproduce
 
@@ -89,15 +93,21 @@ node --import tsx scripts/eval-asr.ts score <folder>
 
 错误率按字计算，包括错字、漏字和多字，越低越好。整段失败按 100% 计。
 
-| 测试                    | 模型  |            旧版 |      未发布版本 |
-| ----------------------- | ----- | --------------: | --------------: |
-| 朗读 90 句              | Base  | 19.0%，2 句失败 | 16.9%，0 句失败 |
-| 开发用会议 3 场         | Base  | 74.2%，2 场失败 | 45.4%，0 场失败 |
-| 开发时未使用的会议 3 场 | Base  |            未测 | 51.5%，0 场失败 |
-| 开发时未使用的会议 3 场 | Small |        无此选项 | 33.0%，0 场失败 |
+| 测试                    | 模型       |            旧版 |      未发布版本 |
+| ----------------------- | ---------- | --------------: | --------------: |
+| 朗读 90 句              | Base       | 19.0%，2 句失败 | 16.9%，0 句失败 |
+| 朗读 90 句              | SenseVoice |        无此选项 |  3.6%，0 句失败 |
+| 开发用会议 3 场         | Base       | 74.2%，2 场失败 | 45.4%，0 场失败 |
+| 开发用会议 3 场         | SenseVoice |        无此选项 | 12.1%，0 场失败 |
+| 开发时未使用的会议 3 场 | Base       |            未测 | 51.5%，0 场失败 |
+| 开发时未使用的会议 3 场 | SenseVoice |        无此选项 | 10.3%，0 场失败 |
 
-用 Base 识别远距离会议，仍有约一半的字出错或遗漏，建议改用 Small 或导入更准确的文稿。人名和生僻词在各个本地模型上都常出错。朗读句子里的 27 个较长数字，新版 Base 认对 23 个，旧版 24 个，剪辑前请核对人名和数字。旧版在浏览器里测，新版用相同的识别代码和模型文件在 Node.js 里测，两种环境的结果可能略有差别。
+中文录音请用 SenseVoice。用 Base 识别远距离会议，约有一半的字出错或遗漏。SenseVoice 仍会错约十分之一，人名和生僻词最容易错。朗读句子里的 27 个较长数字，SenseVoice 认对 25 个，Base 认对 23 个，剪辑前请核对人名和数字。这些录音里没有英语、粤语、日语和韩语。在一段很短的英语样本上，两个模型错得一样多。旧版在浏览器里测，新版用相同的识别代码和模型文件在 Node.js 里测，两种环境的结果可能略有差别。
 
-同一段 60 秒会议录音，在空闲的 Apple M5、16 GB 内存电脑上用浏览器 CPU 模式识别，Base 用 34 秒，Small 用 106 秒。旧电脑和手机可能慢得多，长录音请先试前 60 秒。
+同一段 60 秒会议录音，在开着其他应用的 Apple M5、16 GB 内存电脑上用浏览器 CPU 模式识别，SenseVoice 用 26 秒，Base 用 60 秒。Base 遇到难听清的片段会重读，耗时随录音变化，另一段录音在空闲电脑上用了 34 秒。旧电脑和手机可能慢得多，长录音请先试前 60 秒。
 
 说话人识别改用约 7 MB 的本机声纹模型，人数设为自动。把所有单人发言时间都算上，归对人的比例六场会议平均从 70.0% 升到 85.5%，其中 M_R003S02C01 一场略降。没转写出来的发言无法区分，按错误计，所以上限是 89.1%。只看已转写的部分，平均从 79.2% 升到 96.1%。相似度阈值参考了其中四场，只有另外两场算独立检验，提升较小，分别是 66.6% 到 70.3%、85.2% 到 88.6%。自动模式有时会多分出几个很小的组，请核对后合并。多人同时说话的片段仍会锁定。
+
+改用 SenseVoice 的文稿后，已转写部分平均有 97.8% 归对人。它的词尾时间贴着人声，句中停顿不带说话人标签，因此已转写时间的占比较低，为 76.7%，不能和上表的总比例直接比较。
+
+另有一个很小的人声检测模型，会标出有人声却没有文字的位置。加入白噪声测试时，即使噪声和人声一样响，1 到 5 秒的片段也能找到 99% 以上，72 段只有噪声的停顿没有误报。背景里的说话声也会算作人声。

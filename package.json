@@ -24,12 +24,14 @@
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",
     "@google/genai": "3.9.0",
+    "@hevcjs/mediabunny-plugin": "0.2.0",
     "@huggingface/transformers": "3.8.1",
     "@mediabunny/aac-encoder": "1.66.7",
     "@noble/hashes": "^2.5.0",
     "@tanstack/react-virtual": "^3.14.34",
     "lucide-react": "^0.563.0",
     "mediabunny": "^1.66.7",
+    "onnxruntime-web": "1.22.0-dev.20250409-89f8206ba4",
     "opencc-js": "1.4.2",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"

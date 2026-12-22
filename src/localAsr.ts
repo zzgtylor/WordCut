@@ -111,8 +111,8 @@ function markUnread(words: Word[], unread: Span[], start: number, end: number) {
 function unreliableError() {
   return new Error(
     tr(
-      '检测到异常转写，已停止。请指定录音语言或换用 Base 模型。',
-      'Unreliable transcription. Select the recording language or use Base and retry.',
+      '检测到异常转写，已停止。请指定录音语言或换用其他模型。',
+      'Unreliable transcription. Select the recording language or another model and retry.',
     ),
   )
 }
@@ -121,8 +121,8 @@ function localError(loading: boolean) {
   return new Error(
     loading
       ? tr(
-          '无法加载本地 Whisper。请检查网络连接后重试，或导入逐词 JSON。媒体未上传。',
-          'Could not load local Whisper. Check your connection and retry or import timed JSON. No media was uploaded.',
+          '无法加载本地识别模型。请检查网络连接后重试，或导入逐词 JSON。媒体未上传。',
+          'Could not load the local speech model. Check your connection and retry or import timed JSON. No media was uploaded.',
         )
       : tr(
           '本地转写失败。请尝试较短的录音，或导入逐词 JSON。媒体未上传。',
@@ -218,7 +218,7 @@ async function transcribeLocalInner(source: AudioSource, options: LocalAsrOption
   }
 
   try {
-    onProgress?.(tr('正在准备本地 Whisper…', 'Preparing local Whisper…'))
+    onProgress?.(tr('正在准备本地识别模型…', 'Preparing the local speech model…'))
     // Do not wait for a multi-gigabyte source hash on a 60 s preview.
     const hash = options.mediaHash
     const first = windows(startSeconds, end).next()

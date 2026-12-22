@@ -22,11 +22,8 @@ export function useLocalFiles(modelPath: string, appBase: string) {
   return wasm
 }
 
-// ORT normally loads WASM internally, outside the model progress callback.
-// Read its pinned binary once and share the browser cache between both models.
-export async function runtimeBinary(base: string, progress: (name: string, bytes: number) => void) {
-  const url = runtimeUrl(base)
-  const { bytes, name } = manifest.runtime
+/** Read a pinned file of this app once and share it through the browser cache. */
+export async function cachedFile(url: string, bytes: number, progress?: (bytes: number) => void) {
   let cache: Cache | undefined
   try {
     cache = await caches.open('transformers-cache')
@@ -34,7 +31,7 @@ export async function runtimeBinary(base: string, progress: (name: string, bytes
     if (hit?.ok) {
       const data = await hit.arrayBuffer()
       if (data.byteLength === bytes) {
-        progress(name, bytes)
+        progress?.(bytes)
         return data
       }
     }
@@ -49,11 +46,17 @@ export async function runtimeBinary(base: string, progress: (name: string, bytes
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
+    if (offset + value.length > bytes) throw new Error('runtime')
     binary.set(value, offset)
     offset += value.length
-    progress(name, offset)
+    progress?.(offset)
   }
   if (offset !== bytes) throw new Error('runtime')
   if (cache) await cache.put(url, new Response(binary)).catch(() => {})
   return binary.buffer
 }
+
+// ORT normally loads WASM internally, outside the model progress callback.
+// Read its pinned binary once and share the browser cache between all models.
+export const runtimeBinary = (base: string, progress: (name: string, bytes: number) => void) =>
+  cachedFile(runtimeUrl(base), manifest.runtime.bytes, (n) => progress(manifest.runtime.name, n))

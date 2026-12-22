@@ -6,11 +6,15 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 
 - Local transcription no longer discards a whole recording when one passage cannot be read. The rest is kept and the gap is marked for listening, also after a resumed job or a 60-second trial. A recording with nothing usable still reports an error. Two of three public Mandarin meetings failed completely in the previous build. Its rule would also have stopped two of three others. [Measurements](./docs/evaluate-asr.md).
 - Quiet speech is raised to a usable level before recognition. Steady noise is left alone. If part of it stays unreadable, the original volume is tried too. A voiced stretch without words is read once more, and words timed after the end of the audio are no longer dropped without notice. If there is no pause where voice was missed, the closest pause is marked.
-- **Whisper Small** is an optional local model. On three distant meetings it made about a third fewer mistakes than Base but takes about three times as long. The first use downloads about 273 MB.
+- **SenseVoice** is a new local model for Chinese, Cantonese, Japanese, Korean and English. On public Mandarin recordings its character error rate was 3.6% for read sentences and about 10% to 12% for distant meetings, where Whisper Base had 17% and about 50%. It took less than half the time in the same browser. It is the default on computers when the interface is Chinese. The first use downloads about 261 MB. The model has [its own license](./public/licenses/FunASR-model-license.txt). [Measurements](./docs/evaluate-asr.md).
+- A small on-device voice detector marks speech of about a second or more that has no words, also in a noisy room. It cannot tell background voices from the speaker.
+- Korean transcripts and exports keep the spaces between words.
+- An HDR recording can stay HDR in MP4. For a single source, browsers with a 10-bit VP9 encoder such as Chrome offer **Color → HDR**. It keeps the source size and has no burned-in captions. QuickTime and iPhone Photos cannot play it. SDR stays the default.
+- HEVC recordings can be previewed and exported in browsers without an HEVC decoder. WordCut loads a slower decoder of its own, only for these files.
 - **Detect speakers** compares voice prints with an on-device model and supports up to 10 people. On six public meetings the average share of single-voice time assigned to the right person rose from 70% to 86%. Speech that was never transcribed counts as wrong. If the model cannot load, WordCut uses the previous comparison and says so. The first use downloads about 28 MB, less if Whisper is already cached.
 - Optional Mandarin review finds identical repeats separated by a comma, a hesitation such as 嗯 or a short pause.
 - The core editing path has automated checks for WebKit on desktop and phone screens.
-- Self-hosted builds grow to about 420 MB because of the added models. Visitors only download the ones they use.
+- Self-hosted builds grow to about 400 MB because of the added models. Visitors only download the ones they use. Set `WORDCUT_MODELS=base` when building for a site of about 119 MB.
 - If the browser clears or loses a draft's cached media, WordCut asks for the original again instead of reporting damaged data. The transcript, cuts and undo history are kept. A temporary read failure never discards the cached copy. The original you choose replaces a copy that cannot be read, or is kept again if the browser reports enough room, so the next visit does not ask.
 - Drafts shows an estimate of the space left and whether the browser may clear drafts by itself. After saving your own media WordCut asks the browser to keep it, at most once per visit. The browser can decline or show a prompt.
 - Scrolling with the scrollbar or the keyboard during playback pauses following, as the wheel already did.
@@ -24,7 +28,9 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 
 本地转写遇到个别无法识别的片段时，不再让整段录音作废。其余文稿会保留，空白处标为需要试听，续转或试剪后继续转写时标记也会保留。整段都没有可用文字时仍会报错。三场公开的中文会议录音中，旧版有两场完全失败。另外三场没有用旧版实测，按旧规则对照识别记录，也有两场会中止。声音偏小的录音会先放大，仍读不全时再用原音量试一次。漏掉的人声会再识别一次，时间戳落在录音之外的文字也不再被悄悄丢弃。漏掉人声的地方若没有停顿，会标在最近的停顿上。
 
-本地模型新增 Whisper Small，在三场远距离会议上比 Base 少错约三分之一，耗时约为 3 倍，首次下载约 273 MB。「自动区分」说话人改用本机声纹模型，最多 10 人，在六场公开会议上，单人发言时间归对人的比例平均从 70% 升到 86%，没转写出来的发言按错误计。模型无法加载时会改用旧方法并提示。中文补查能发现被逗号、「嗯」或短停顿隔开的相同重复。自托管构建增至约 420 MB，访客只下载用到的模型。[测量方法与结果](./docs/evaluate-asr.md)。
+本地模型新增 SenseVoice，支持中文、粤语、日语、韩语和英语。在公开普通话录音上，朗读错字率 3.6%，远距离会议约 10% 到 12%，Whisper Base 分别是 17% 和约 50%。在同一浏览器里，耗时不到 Base 的一半。中文界面在电脑上默认使用它，首次下载约 261 MB。该模型使用[单独的许可协议](./public/licenses/FunASR-model-license.txt)。韩语文稿和导出会保留词间空格。另有一个很小的本机人声检测模型，会标出约一秒以上有人声却没有文字的位置，嘈杂环境也有效，但分不清背景人声和讲话人。
+
+只用一个 HDR 原片时，Chrome 等支持 10 位 VP9 编码的浏览器可导出 HDR 版 MP4，尺寸与原片相同，不能烧录字幕，QuickTime 和 iPhone 相册不能播放。默认仍为 SDR。浏览器不能解码 HEVC 时，会改用较慢的内置解码器来预览和导出。「自动区分」说话人改用本机声纹模型，最多 10 人，在六场公开会议上，单人发言时间归对人的比例平均从 70% 升到 86%，没转写出来的发言按错误计。模型无法加载时会改用旧方法并提示。中文补查能发现被逗号、「嗯」或短停顿隔开的相同重复。自托管构建增至约 400 MB，访客只下载用到的模型。构建时设置 `WORDCUT_MODELS=base` 可缩小到约 119 MB。[测量方法与结果](./docs/evaluate-asr.md)。
 
 浏览器清掉草稿里的原片缓存后，会提示重新选择原片，文稿、剪辑和撤销记录都保留。选好的原片会替换读不出的缓存，空间充足时也会重新存下，下次打开不必再选。草稿箱会显示估计的剩余空间，以及浏览器是否可能自动清理。播放时拖滚动条或按键滚动会暂停跟随。隐藏已删内容时，「下一处」从刚剪的位置继续。SRT 直接写入 `&`，播放器不再显示 `&amp;`。中文补查能提示含「不」或「一」的较长重复，仍需逐条确认。取消云端转写时，若无法确认远端音频已删除，会在导入窗口提示。LangSmith 指标只经本机转发，生产构建不含此功能。
 

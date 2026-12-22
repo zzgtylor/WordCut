@@ -1,9 +1,24 @@
-import { tr } from './i18n'
+import { language, tr } from './i18n'
 import manifest from './localModels.json' with { type: 'json' }
 import { runtimeDir } from './runtimePath'
 
 export type LocalModel = keyof typeof manifest.models
 const { models, voice, runtime } = manifest
+declare const __WORDCUT_MODELS__: LocalModel[] | undefined
+/** A self-hosted build may leave out models to save space. */
+export const availableModels: readonly LocalModel[] =
+  typeof __WORDCUT_MODELS__ === 'undefined' ? (Object.keys(models) as LocalModel[]) : __WORDCUT_MODELS__
+export const modelName = (model: LocalModel) =>
+  model === 'sense' ? 'SenseVoice' : 'Whisper ' + model[0].toUpperCase() + model.slice(1)
+/** SenseVoice is far better at Chinese, but too large for most phones. */
+export function defaultModel(available = availableModels): LocalModel {
+  const phone = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
+  const wanted: LocalModel = language() === 'zh' && !phone ? 'sense' : 'base'
+  return available.includes(wanted) ? wanted : available.includes('base') ? 'base' : available[0]
+}
+/** A project can name a model that this site was built without. */
+export const usableModel = (wanted: LocalModel, available = availableModels) =>
+  available.includes(wanted) ? wanted : defaultModel(available)
 export const isLocalModel = (id: unknown): id is LocalModel =>
   typeof id === 'string' && Object.hasOwn(models, id)
 const modelBytes = (model: LocalModel | 'voice') =>
@@ -60,7 +75,7 @@ export function trackModel(model: LocalModel, cached: boolean, report: (data: Lo
 }
 
 export function modelStatus(model: LocalModel, { bytes, total = modelBytes(model), cached, eta }: Loading) {
-  const label = 'Whisper ' + model[0].toUpperCase() + model.slice(1)
+  const label = modelName(model)
   if (bytes >= total) return label + tr(' · 100% · 正在初始化…', ' · 100% · Initializing…')
   const percent = Math.floor((100 * bytes) / total) + '%'
   if (cached) return label + tr(' · 读取缓存 · ', ' · From cache · ') + percent

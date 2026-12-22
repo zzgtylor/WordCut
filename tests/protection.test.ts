@@ -54,6 +54,10 @@ test('phone import guidance distinguishes HDR, missing HEVC decoding and a worki
     assert.match(mediaNote({ codec: 'hevc', hdr: true, decodable: true }), /HDR.*SDR.*XML/)
     assert.match(mediaNote({ codec: 'hevc', hdr: false, decodable: false }), /HEVC.*JSON.*FFmpeg/)
     assert.match(mediaNote({ codec: 'hevc', hdr: true, decodable: false }), /HEVC.*HDR/)
+    // The browser can keep HDR itself if it has a 10-bit encoder.
+    const meta = { width: 1080, height: 1920, fps: 30 }
+    const kept = mediaNote({ codec: 'hevc', hdr: true, decodable: true, hdrVideo: meta })
+    assert.match(kept, /HDR.*choose.*HDR.*MP4/)
     assert.equal(mediaNote({ codec: 'avc', hdr: false, decodable: true }), '')
     assert.equal(mediaNote({ codec: 'hevc', hdr: false, decodable: true }), '')
     assert.equal(mediaNote(undefined), '')
@@ -98,6 +102,48 @@ test('a later HDR clip and a blocked HEVC decoder are reported regardless of ord
   assert.equal(n, 4)
   await assert.rejects(inspectVideos(files, meta, 12, AbortSignal.abort()), { name: 'AbortError' })
   assert.equal(n, 4)
+})
+
+test('HDR export is offered for one whole HDR source with a 10-bit encoder', async (t) => {
+  const { inspectVideos } = await import('../src/videoCheck')
+  const { Input } = await import('mediabunny')
+  const asked: string[] = []
+  let supported = true
+  Object.defineProperty(globalThis, 'VideoEncoder', {
+    configurable: true,
+    value: class {
+      static isConfigSupported = async (config: { codec: string; width: number; height: number }) => {
+        asked.push([config.codec, config.width, config.height].join(' '))
+        return { supported: supported || !config.codec.startsWith('vp09'), config }
+      }
+    },
+  })
+  t.after(() => Reflect.deleteProperty(globalThis, 'VideoEncoder'))
+  let hdr = true
+  t.mock.method(Input.prototype, 'getPrimaryVideoTrack', async () => ({
+    canDecode: async () => true,
+    getCodec: async () => 'hevc',
+    hasHighDynamicRange: async () => hdr,
+    // An upright phone recording is stored on its side.
+    getCodedWidth: async () => 1920,
+    getCodedHeight: async () => 1080,
+    getDisplayWidth: async () => 1080,
+    getDisplayHeight: async () => 1920,
+  }))
+  const meta = { width: 1080, height: 1920, fps: 30 }
+  const files = ['one.mov', 'two.mov'].map((name) => new File(['bytes'], name))
+  assert.deepEqual((await inspectVideos(files.slice(0, 1), meta, 12))?.hdrVideo, meta)
+  // The project may take its size from another video, which is no longer in the edit.
+  const small = { width: 640, height: 480, fps: 30 }
+  assert.deepEqual((await inspectVideos(files.slice(0, 1), small, 12))?.hdrVideo, meta)
+  assert.ok(asked.includes('vp09.02.40.10 1920 1080'))
+  assert.equal((await inspectVideos(files, meta, 12))?.hdrVideo, undefined)
+  hdr = false
+  assert.equal((await inspectVideos(files.slice(0, 1), meta, 12))?.hdrVideo, undefined)
+  hdr = true
+  supported = false
+  // The media library remembers its answer for each format, so ask about another one.
+  assert.equal((await inspectVideos(files.slice(0, 1), { ...meta, fps: 60 }, 12))?.hdrVideo, undefined)
 })
 
 test('preflight reads a real movie on import and can check a video timeline with only black frames', async () => {

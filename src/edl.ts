@@ -180,7 +180,12 @@ export function paragraphs(tokens: readonly Token[]): Paragraph[] {
 
 export function needsSpace(left: string, right: string, explicit?: boolean) {
   if (explicit !== undefined) return !!left && !!right && explicit
-  return /[\p{Script=Latin}\d.!?,;:\u201d]$/u.test(left) && /^[\p{Script=Latin}\d]/u.test(right)
+  if (/[\p{Script=Latin}\d.!?,;:\u201d]$/u.test(left) && /^[\p{Script=Latin}\d]/u.test(right)) return true
+  // Korean separates words, but not a number or a foreign word from its ending.
+  const korean = /^\p{Script=Hangul}/u.test(right)
+  return korean
+    ? /[\p{Script=Hangul}.!?,;:\u201d]$/u.test(left)
+    : /\p{Script=Hangul}$/u.test(left) && /^[\p{Script=Latin}\d]/u.test(right)
 }
 
 export function transcript(tokens: readonly Token[]) {

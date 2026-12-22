@@ -1,5 +1,5 @@
 import type { AudioSource } from './source'
-import { MIN_PAUSE, TIME_EPSILON, type Word } from './edl'
+import { MIN_PAUSE, needsSpace, TIME_EPSILON, type Word } from './edl'
 import { tr } from './i18n'
 import { converter, PAD } from './resample'
 
@@ -63,7 +63,7 @@ export function whisperSamples(input: Float32Array, sampleRate: number) {
 }
 
 function joinText(a: string, b: string) {
-  return /[\p{Script=Latin}\d,!.?]$/u.test(a) && /^[\p{Script=Latin}\d]/u.test(b) ? a + ' ' + b : a + b
+  return a + (needsSpace(a, b) ? ' ' : '') + b
 }
 
 // Whisper's 20 ms alignment grid occasionally assigns two pieces the same tick.

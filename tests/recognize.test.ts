@@ -341,3 +341,68 @@ test('the original volume wins only if it reads more of the same voice', async (
   assert.equal(text(r), '一二三')
   assert.ok(r.unread.length)
 })
+
+/** Speech probability for every 32 ms, as the voice detector reports it. */
+const activity = (seconds: number, spans: [number, number][]) =>
+  Float32Array.from({ length: Math.floor((seconds * HZ) / 512) }, (_, i) =>
+    spans.some(([a, b]) => i * 0.032 >= a && i * 0.032 < b) ? 0.9 : 0.02,
+  )
+
+test('the voice detector marks a missed passage of one second', async () => {
+  const first = said(['开头', 0, 2], ['中间', 3.5, 5], ['结尾', 7, 9])
+  const samples = voice(10, [[0, 9]])
+  let calls = 0
+  const decode = async () => (calls++, first)
+  // Voice from 2 to 3.5 s has no words. From 5 to 7 s there is only noise.
+  const heard = activity(10, [
+    [0, 5],
+    [7, 9],
+  ])
+  const r = await recognizeWindow(samples, undefined, decode, heard)
+  assert.deepEqual(r.unread, [[2, 3.5]])
+  assert.equal(calls, 1)
+  assert.equal(text(r), '开头中间结尾')
+  // Without a detector only longer passages can be judged by their volume.
+  assert.deepEqual((await recognizeWindow(samples, undefined, async () => first)).unread, [])
+})
+
+test('the voice detector finds speech that loud noise hides, also at the end', async () => {
+  // Constant noise: the volume alone never shows a voice.
+  const samples = Float32Array.from({ length: 20 * HZ }, (_, i) => (i % 2 ? 0.1 : -0.1))
+  const first = said(['开头', 0, 2], ['中间', 12, 14])
+  let calls = 0
+  const r = await recognizeWindow(
+    samples,
+    undefined,
+    async () => (calls++ ? said() : first),
+    activity(20, [
+      [0, 8],
+      [12, 14],
+      [16, 18],
+    ]),
+  )
+  assert.equal(text(r), '开头中间')
+  assert.deepEqual(r.unread, [
+    [2, 12],
+    [14, 20],
+  ])
+})
+
+test('a breath or the edge of a word is not a missed passage', async () => {
+  const first = said(['开头', 0, 2], ['结尾', 3.2, 5])
+  const heard = activity(6, [
+    [0, 2.35],
+    [2.6, 2.75],
+    [3, 5.4],
+  ])
+  const r = await recognizeWindow(voice(6, [[0, 5]]), undefined, async () => first, heard)
+  assert.deepEqual(r.unread, [])
+})
+
+test('recognition continues without a working voice detector', async () => {
+  const decode = async () => said(['开头', 0, 2])
+  const r = await recognizeSpeech(voice(3, [[0, 2]]), undefined, decode, async () => {
+    throw new Error('no detector')
+  })
+  assert.equal(text(r), '开头')
+})

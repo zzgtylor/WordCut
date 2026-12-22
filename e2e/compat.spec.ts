@@ -84,3 +84,21 @@ test('local transcription and speaker grouping run without a server', async ({ p
   await expect(d).not.toContainText('The voice model did not load')
   expect(outside).toEqual([])
 })
+
+test('a Chinese page picks the model that suits the device and it runs', async ({ page }) => {
+  test.setTimeout(420000)
+  const { hasTouch } = test.info().project.use
+  await page.addInitScript(() => localStorage.setItem('wordcut:language', 'zh'))
+  await page.goto('./')
+  await button(page, '导入').click()
+  const d = page.getByRole('dialog')
+  // The better model needs more memory than most phones give a page.
+  await expect(d.getByLabel('本地模型')).toHaveValue(hasTouch ? 'base' : 'sense')
+  await d.locator('input[type=file]').first().setInputFiles('public/voice/before.wav')
+  await d.locator('.btn.primary', { hasText: '本地转写' }).click()
+  await expect(d.getByRole('heading', { name: 'AI Rough Cut · 一键智能粗剪' })).toBeVisible({
+    timeout: 300000,
+  })
+  await d.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(page.locator('.words')).toContainText(/doubts/i)
+})

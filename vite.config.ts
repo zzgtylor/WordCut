@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite'
+import { chosenModels, onlyChosenModels } from './scripts/chosenModels'
 import { localMetrics } from './scripts/localMetrics'
 import { runtimeDir } from './src/runtimePath'
 import manifest from './src/localModels.json' with { type: 'json' }
@@ -7,8 +8,11 @@ export default defineConfig({
   base: './',
   // Do not expose any legacy VITE_ credentials to the browser.
   envPrefix: [],
-  define: { __WORDCUT_LOCAL_METRICS__: false },
-  plugins: [localMetrics()],
+  define: {
+    __WORDCUT_LOCAL_METRICS__: false,
+    __WORDCUT_MODELS__: JSON.stringify(chosenModels()),
+  },
+  plugins: [localMetrics(), onlyChosenModels()],
   optimizeDeps: { exclude: ['onnxruntime-web'] },
   worker: {
     format: 'es',

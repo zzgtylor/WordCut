@@ -7,8 +7,9 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import manifest from '../src/localModels.json' with { type: 'json' }
 import { runtimeDir, loaderName } from '../src/runtimePath.ts'
+import { chosenModels } from './chosenModels.ts'
 
-const { models, voice, runtime } = manifest
+const { models, voice, speech, runtime } = manifest
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const digest = (data) => createHash('sha256').update(data).digest('hex')
@@ -22,7 +23,7 @@ async function prepare({ name: model, revision }, [name, sha]) {
     try {
       const response = await fetch(
         'https://huggingface.co/' + model + '/resolve/' + revision + '/' + name,
-        { signal: AbortSignal.timeout(120000) },
+        { signal: AbortSignal.timeout(600000) },
       )
       if (!response.ok) throw new Error('HTTP ' + response.status)
       const data = Buffer.from(await response.arrayBuffer())
@@ -64,9 +65,9 @@ for (const [file, data] of [
     if (`ort/${entry.name}/` !== runtimeDir) await rm(join(parent, entry.name, file), { force: true })
   }
 }
-for (const model of [...Object.values(models), voice]) {
+for (const model of [...chosenModels().map((id) => models[id]), voice, speech]) {
   const lengths = await Promise.all(Object.entries(model.files).map((file) => prepare(model, file)))
   if (lengths.reduce((sum, n) => sum + n, 0) !== model.bytes)
     throw new Error('Update the pinned size of ' + model.name + ' in src/localModels.json')
-  console.log('Verified ' + model.name + ' q8 ' + model.revision.slice(0, 8))
+  console.log('Verified ' + model.name + ' ' + model.revision.slice(0, 8))
 }

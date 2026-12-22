@@ -4,7 +4,7 @@ import { storageState } from './storage'
 import { tr, type Language } from './i18n'
 import { fingerprint, validCorrection, type Track } from './project'
 import { correctDuration, DECODER_DRIFT, isMp3, scriptDuration, unsafeRecovery } from './mp3Recovery'
-import { checkPartial, readPartial, type PartialTranscript } from './partial'
+import { checkPartial, readPartial, savedModel, type PartialTranscript } from './partial'
 
 type SourceInfo = {
   name: string
@@ -658,7 +658,7 @@ export async function writeDraft(id: string, revision: number, track: Track, his
               !removedGuard) ||
               old.partial?.seconds !== partial?.seconds ||
               old.partial?.language !== partial?.language ||
-              old.partial?.model !== partial?.model))
+              savedModel(old.partial?.model) !== partial?.model))
         )
           throw conflict()
         if (completed && !history.tokens.some((t) => t.kind === 'word' && t.end > boundary)) throw damaged()

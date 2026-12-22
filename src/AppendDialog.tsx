@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, FilePlus2, LoaderCircle, X } from 'lucide-react'
 import { Modal } from './Modal'
 import { BatchNotice, ErrorNote, message } from './Dialogs'
 import { tr } from './i18n'
+import { defaultModel } from './localModel'
 import { groupImports, readGroups, type MediaPair } from './materials'
 import type { Track } from './project'
 import { join } from './sequence'
@@ -63,7 +64,7 @@ export function AppendDialog({
         (s) => {
           if (!ac.signal.aborted) report(s)
         },
-        mode === 'clip' ? undefined : { model: 'base', language: mode, pendingCheckpoints },
+        mode === 'clip' ? undefined : { model: defaultModel(), language: mode, pendingCheckpoints },
       )
       loaded = sources
       ac.signal.throwIfAborted()

@@ -66,7 +66,14 @@ function wordErrorRate(reference: string[], actual: string[]) {
   return row[actual.length] / reference.length
 }
 
-for (const model of ['base', 'tiny'] as const) {
+// These regression limits describe one sample, not a quality claim for other recordings.
+const samples = {
+  base: { size: '101 MB', label: 'Whisper Base', folder: '/whisper-base/', wer: 0.2 },
+  tiny: { size: '65 MB', label: 'Whisper Tiny', folder: '/whisper-tiny/', wer: 0.65 },
+  sense: { size: '261 MB', label: 'SenseVoice', folder: '/sherpa-onnx-sense-voice', wer: 0.2 },
+}
+for (const model of ['base', 'tiny', 'sense'] as const) {
+  const sample = samples[model]
   test(`LibriSpeech WER and private on-device transcription with ${model}`, async ({ page }, info) => {
     test.setTimeout(330000)
     const { unexpected, models } = await enter(page)
@@ -83,14 +90,12 @@ for (const model of ['base', 'tiny'] as const) {
     }, manifest.runtime)
     const select = page.getByLabel('Local model')
     await expect(select).toHaveValue('base')
-    if (model === 'tiny') await select.selectOption('tiny')
+    if (model !== 'base') await select.selectOption(model)
     await file(page).setInputFiles('public/voice/before.wav')
-    await expect(dialog(page)).toContainText(model === 'base' ? '101 MB' : '65 MB')
+    await expect(dialog(page)).toContainText(sample.size)
     await page.screenshot({ path: info.outputPath('import.png') })
     await button(page, 'Transcribe locally').click()
-    await expect(dialog(page).getByRole('status')).toContainText(
-      new RegExp('Whisper ' + model + ' .*%', 'i'),
-    )
+    await expect(dialog(page).getByRole('status')).toContainText(new RegExp(sample.label + ' .*%', 'i'))
     await waitForRecognition(page, dialog(page).getByRole('heading', { name: 'AI Rough Cut' }))
     await dialog(page).getByRole('button', { name: 'Close', exact: true }).click()
     await expect(page.locator('.draft-btn.saved')).toBeVisible()
@@ -104,10 +109,14 @@ for (const model of ['base', 'tiny'] as const) {
       `LibriSpeech ${model} WER ${(wer * 100).toFixed(1)}% (${reference.length} reference words)`,
       actual.join(' '),
     )
-    // These regression limits describe one sample, not a quality claim for other recordings.
-    expect(wer).toBeLessThanOrEqual(model === 'base' ? 0.2 : 0.65)
-    expect(models.filter((url) => url.endsWith('.onnx'))).toHaveLength(2)
-    expect(models.every((url) => url.includes('whisper-' + model + '/'))).toBe(true)
+    expect(wer).toBeLessThanOrEqual(sample.wer)
+    // Only the chosen model and the small voice detector are downloaded.
+    const [detector, recognizer] = [true, false].map((small) =>
+      models.filter((url) => url.includes('/silero-vad/') === small),
+    )
+    expect(detector).toHaveLength(1)
+    expect(recognizer.filter((url) => url.endsWith('.onnx'))).toHaveLength(model === 'sense' ? 1 : 2)
+    expect(recognizer.every((url) => url.includes(sample.folder))).toBe(true)
     const dir = new URL(runtimeDir, info.project.use.baseURL)
     expect(runtimeRequests.filter((url) => url.endsWith('.wasm'))).toEqual([
       new URL(manifest.runtime.name, dir).href,
@@ -207,7 +216,8 @@ test('60 s local preview protects the tail, resumes after reload and preserves u
   expect(await page.locator('.words [data-idx]').count()).toBeGreaterThan(count)
   await button(page, 'Undo').click()
   await expect(button(page, 'Redo')).toBeEnabled()
-  expect(models.filter((url) => url.endsWith('.onnx'))).toHaveLength(2)
+  // Encoder, decoder and the voice detector, each loaded from the network once.
+  expect(models.filter((url) => url.endsWith('.onnx'))).toHaveLength(3)
   expect(unexpected).toEqual([])
 })
 
@@ -294,6 +304,7 @@ test('transcribes a video, checks the suggested edits and exports it without JSO
     .click()
   await expect(button(page, 'Undo')).toBeEnabled()
   await verifyExport(page, info, false)
-  expect(models.filter((url) => url.endsWith('.onnx'))).toHaveLength(2)
+  // Encoder, decoder and the voice detector, each loaded from the network once.
+  expect(models.filter((url) => url.endsWith('.onnx'))).toHaveLength(3)
   expect(unexpected).toEqual([])
 })

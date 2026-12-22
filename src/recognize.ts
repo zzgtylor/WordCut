@@ -3,6 +3,9 @@ import { activeTail, decodingLoop, quietSplit, type Chunk } from './localAsrAudi
 const HZ = 16000
 export type Decoded = { text: string; chunks?: Chunk[] }
 export type Decode = (samples: Float32Array) => Promise<Decoded>
+/** How likely each 32 ms contains speech, from 0 to 1. */
+export type Activity = (samples: Float32Array) => Promise<Float32Array>
+export const ACTIVITY_SAMPLES = 512
 /** Start and end in seconds. */
 export type Span = [number, number]
 /** `unread` lists voice without reliable words. Its audio is kept and the
@@ -48,9 +51,14 @@ const endOf = (chunks: Chunk[], until: number) =>
  * that seems stretched over it: that word is then read again as well. */
 type Missed = { from: number; to: number; at: number; word?: Chunk }
 
-/** Stretches with voice but no words, or with one word far too long for it. */
-function missed(samples: Float32Array, chunks: Chunk[]) {
-  const seconds = samples.length / HZ
+/** Finds voice in a stretch, in seconds. A detector also hears it in noise.
+ * Without one, the volume has to do. */
+function voiceMeter(samples: Float32Array, activity?: Float32Array) {
+  if (activity) {
+    const step = ACTIVITY_SAMPLES / HZ
+    return (from: number, to: number) =>
+      activity.slice(Math.ceil(from / step), Math.floor(to / step)).filter((x) => x > 0.5).length * step
+  }
   const levels: number[] = []
   for (let i = 0; i + 320 <= samples.length; i += 320) {
     let energy = 0
@@ -60,16 +68,30 @@ function missed(samples: Float32Array, chunks: Chunk[]) {
   // A noisy room is louder than the usual limit of -40 dBFS all the time.
   const floor = [...levels].sort((a, b) => a - b)[Math.floor(levels.length / 10)] ?? 0
   const limit = Math.max(0.01, 2 * floor)
-  const voiced = (from: number, to: number) =>
+  return (from: number, to: number) =>
     levels.slice(Math.ceil(from * 50), Math.floor(to * 50)).filter((x) => x > limit).length / 50
+}
 
+/** Shortest gap, and the voice needed in it. Reading less than 3 s again
+ * mostly invents words, but a detector can still mark it for listening. */
+const READ = { gap: 3, voice: 1.2 }
+const MARK = { gap: 1, voice: 0.6 }
+
+/** Stretches with voice but no words, or with one word far too long for it. */
+function missed(
+  chunks: Chunk[],
+  seconds: number,
+  voiced: (from: number, to: number) => number,
+  least: typeof READ,
+) {
   const spans: Missed[] = []
   let end = 0
   chunks.forEach((word, i) => {
     const [from, b] = word.timestamp
     const next = chunks[i + 1]?.timestamp[0] ?? seconds
-    // At least 1.2 s of voice, not counting the edge of the word before.
-    if (from - end >= 3 && voiced(end + 0.25, from) >= 1.2) spans.push({ from: end, to: from, at: i })
+    // Do not count the edge of the word before.
+    if (from - end >= least.gap && voiced(end + 0.25, from) >= least.voice)
+      spans.push({ from: end, to: from, at: i })
     const until = Math.min(b ?? from, next)
     // Whisper often adds a pause to a word. Much voice in there means that it
     // left out others. The word itself may be anywhere in that stretch.
@@ -105,8 +127,10 @@ export async function recognizeWindow(
   samples: Float32Array,
   pause: number | undefined,
   decode: Decode,
+  activity?: Float32Array,
 ): Promise<Recognized> {
   const seconds = samples.length / HZ
+  const voiced = voiceMeter(samples, activity)
   const usable = (s: Float32Array) => s.length >= 1600 && s.some((x) => Math.abs(x) > 0.0001)
   /** `cut` means that some words had no place inside the audio. */
   async function read(s: Float32Array): Promise<{ chunks: Chunk[]; cut: boolean } | null> {
@@ -151,7 +175,7 @@ export async function recognizeWindow(
     // The halves already tried most of this gap.
     const known = (from: number, to: number) =>
       unread.some(([a, b]) => Math.min(b, to) - Math.max(a, from) >= (to - from) / 2)
-    for (const { from, to, at, word } of missed(samples, chunks).reverse()) {
+    for (const { from, to, at, word } of missed(chunks, seconds, voiced, READ).reverse()) {
       if (known(from, to)) continue
       const result = await read(samples.subarray(Math.round(from * HZ), Math.round(to * HZ)))
       skipped ||= !result
@@ -171,10 +195,13 @@ export async function recognizeWindow(
       }
       out.splice(at, word ? 1 : 0, ...found)
     }
-    for (const { from, to } of missed(samples, out)) if (!known(from, to)) unread.push([from, to])
+    for (const { from, to } of missed(out, seconds, voiced, activity ? MARK : READ))
+      if (!known(from, to)) unread.push([from, to])
     const end = endOf(out, seconds)
-    if ((cut || activeTail(samples, out)) && !unread.some(([, b]) => b >= seconds - 0.01))
-      unread.push([end, seconds])
+    const tail = activity
+      ? seconds - end >= MARK.gap && voiced(end + 0.25, seconds) >= MARK.voice
+      : activeTail(samples, out)
+    if ((cut || tail) && !unread.some(([, b]) => b >= seconds - 0.01)) unread.push([end, seconds])
     return { chunks: out, unread: unread.sort((a, b) => a[0] - b[0]), skipped }
   }
 }
@@ -183,16 +210,28 @@ const total = (spans: Span[]) => spans.reduce((sum, [a, b]) => sum + b - a, 0)
 
 /** Raising the volume helps most quiet recordings but can upset the decoder.
  * If part of one stays unreadable, give the original volume a chance. */
-export async function recognizeSpeech(samples: Float32Array, pause: number | undefined, decode: Decode) {
+export async function recognizeSpeech(
+  samples: Float32Array,
+  pause: number | undefined,
+  decode: Decode,
+  detect?: Activity,
+) {
   const raised = audible(samples)
-  const result = await recognizeWindow(raised, pause, decode)
+  // Only the marks are less complete without the detector.
+  const activity = await detect?.(raised).catch(() => undefined)
+  const result = await recognizeWindow(raised, pause, decode, activity)
   if (raised === samples || !result.unread.length) return result
   // Look for voice in the raised audio both times. The original may be too
   // quiet for the check, which would make a poorer reading look complete.
-  const plain = await recognizeWindow(raised, pause, (s) => {
-    const from = (s.byteOffset - raised.byteOffset) / s.BYTES_PER_ELEMENT
-    return decode(samples.subarray(from, from + s.length))
-  })
+  const plain = await recognizeWindow(
+    raised,
+    pause,
+    (s) => {
+      const from = (s.byteOffset - raised.byteOffset) / s.BYTES_PER_ELEMENT
+      return decode(samples.subarray(from, from + s.length))
+    },
+    activity,
+  )
   const better = !plain.unread.length || total(plain.unread) < total(result.unread)
   return plain.chunks.length && better ? plain : result
 }

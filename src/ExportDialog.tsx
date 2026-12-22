@@ -66,7 +66,10 @@ export function ExportDialog({
   const { check, loading, failed } = useVideoCheck(movieFiles, track.video, plan.total)
   const advice = track.video && movieAdvice(track.video, plan.total, diskAvailable(), check?.codecs)
   const [choice, setResolution] = useState<Resolution>()
-  const resolution = choice ?? advice?.best?.value ?? 1080
+  const [wantsHdr, setHdr] = useState(false)
+  // HDR frames keep their own size. Resizing or captions would make them SDR.
+  const hdr = wantsHdr && kind === 'mp4' ? check?.hdrVideo : undefined
+  const resolution = hdr ? 'source' : (choice ?? advice?.best?.value ?? 1080)
   const [paths, setPaths] = useState<string[]>([])
   const xmlSources = useMemo(
     () =>
@@ -97,9 +100,9 @@ export function ExportDialog({
   const audio = kind === 'wav' || kind === 'mp3'
   const text = useMemo(() => transcript(tokens), [tokens])
   const movie = kind === 'mp4' && track.video
-  const settings = movie && videoSettings(movie, resolution)
-  const resolutions = advice?.rows ?? []
-  const incompatible = !!movie && !!check && !check.codecs.includes(resolution)
+  const settings = movie && videoSettings(hdr ?? movie, resolution)
+  const resolutions = hdr ? [{ ...hdr, value: 'source' as const }] : (advice?.rows ?? [])
+  const incompatible = !!movie && !!check && !hdr && !check.codecs.includes(resolution)
   const original = useMemo(() => qualityFor(track), [track])
   const [restore, setRestore] = useState(true)
   const quality = restore && original ? original : track.buffer
@@ -222,7 +225,8 @@ export function ExportDialog({
             ac.signal,
             await handle?.createWritable(),
             resolution,
-            burn && timed.length ? { rows: timed, style } : undefined,
+            burn && timed.length && !hdr ? { rows: timed, style } : undefined,
+            !!hdr,
           )
         } else {
           const encode =
@@ -416,7 +420,7 @@ export function ExportDialog({
             <select
               id="resolution"
               value={resolution}
-              disabled={busy || resolutions.length < 2}
+              disabled={busy || !!hdr || resolutions.length < 2}
               onChange={(e) =>
                 setResolution(
                   e.target.value === 'source' ? 'source' : (Number(e.target.value) as Resolution),
@@ -424,7 +428,11 @@ export function ExportDialog({
               }
             >
               {resolutions.map(({ value, width, height }) => (
-                <option key={value} value={value} disabled={!!check && !check.codecs.includes(value)}>
+                <option
+                  key={value}
+                  value={value}
+                  disabled={!hdr && !!check && !check.codecs.includes(value)}
+                >
                   {width} × {height}
                   {value === 'source' ? tr('（原片）', ' (source)') : ''}
                 </option>
@@ -432,14 +440,41 @@ export function ExportDialog({
             </select>
             <span>{Math.round(settings.fps * 100) / 100} fps</span>
           </div>
-          {timed.length > 0 && (
+          {check?.hdrVideo && (
+            <div>
+              <label htmlFor="color">{tr('色彩', 'Color')}</label>
+              <select
+                id="color"
+                value={hdr ? 'hdr' : 'sdr'}
+                disabled={busy}
+                onChange={(e) => setHdr(e.target.value === 'hdr')}
+              >
+                <option value="sdr">SDR · H.264</option>
+                <option value="hdr">HDR · VP9 10-bit</option>
+              </select>
+            </div>
+          )}
+          {hdr && (
+            <p className="privacy">
+              {tr(
+                '保留原片尺寸和 10 位 HDR 色彩，不能烧录字幕，可另导出 SRT。Chrome、VLC 可以播放；QuickTime 和 iPhone 相册不能播放。',
+                'Keeps the source size and 10-bit HDR colors. Captions cannot be burned in; export an SRT instead. Plays in Chrome and VLC, but not in QuickTime or iPhone Photos.',
+              )}
+            </p>
+          )}
+          {timed.length > 0 && !hdr && (
             <CaptionOptions {...{ track, plan, style, setStyle, burn, setBurn, busy }} rows={timed} />
           )}
           <p className="privacy">
-            {tr(
-              '本地编码 H.264 + AAC，保留剪口淡化。预计 ',
-              'H.264 + AAC encoded locally with audio crossfades. Approx. ',
-            ) +
+            {(hdr
+              ? tr(
+                  '本地编码 VP9 + AAC，保留剪口淡化。预计 ',
+                  'VP9 + AAC encoded locally with audio crossfades. Approx. ',
+                )
+              : tr(
+                  '本地编码 H.264 + AAC，保留剪口淡化。预计 ',
+                  'H.264 + AAC encoded locally with audio crossfades. Approx. ',
+                )) +
               mb.toFixed(1) +
               ' MB'}
           </p>
@@ -522,7 +557,7 @@ export function ExportDialog({
             .join(' · ')}
         </p>
       )}
-      {movie && mediaNote(check) && <p className="warning">{mediaNote(check)}</p>}
+      {movie && !hdr && mediaNote(check) && <p className="warning">{mediaNote(check)}</p>}
       {movie && loading && (
         <p className="privacy" role="status">
           {tr('正在检查视频编解码器…', 'Checking video codecs…')}
@@ -533,7 +568,9 @@ export function ExportDialog({
           {tr('预检失败，导出时将再次验证编解码器。', 'Preflight failed. Export will check codecs again.')}
         </p>
       )}
-      {movie && !loading && advice?.message && !choice && <p className="warning">{advice.message}</p>}
+      {movie && !loading && advice?.message && !choice && !hdr && (
+        <p className="warning">{advice.message}</p>
+      )}
       {riffOverflow && !part && (
         <p role="alert" className="warning">
           {tr(
@@ -542,13 +579,13 @@ export function ExportDialog({
           )}
         </p>
       )}
-      {!riffOverflow && tooLarge && (!movie || advice?.best || choice) && (
+      {!riffOverflow && tooLarge && (!movie || advice?.best || choice || hdr) && (
         <p className="warning" role="alert">
           {tr(
             '预计超过内存下载上限 400 MB。可按段导出 WAV，或在桌面 Chrome 独立标签页中直接写盘。',
             'Estimate exceeds the 400 MB download limit. Export WAV sections or use a desktop Chrome tab with direct disk saving.',
           )}
-          {movie && advice?.best && (
+          {movie && !hdr && advice?.best && (
             <button className="link" onClick={() => setResolution(advice.best!.value)}>
               {tr('改用 ', 'Use ')}
               {advice.best.width} × {advice.best.height}

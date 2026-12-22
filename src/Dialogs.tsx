@@ -22,7 +22,14 @@ import { join, renderTrack, splitPlan, validateArrangement } from './sequence'
 import { type Track, openDocument } from './project'
 import { initial, type Token, type History, type Plan, tokenize } from './edl'
 import { tr, language, type Language } from './i18n'
-import { type LocalModel, modelMB, isModelCached } from './localModel'
+import {
+  availableModels,
+  defaultModel,
+  type LocalModel,
+  modelMB,
+  modelName,
+  isModelCached,
+} from './localModel'
 import { recognitionText } from './recognitionText'
 import { diskAvailable, mediaNote, movieAdvice, useVideoCheck } from './videoCheck'
 import { transcribeLocal, preferredDevice, rememberDevice, type DeviceChoice } from './localAsr'
@@ -405,7 +412,7 @@ export function ImportDialog({
     data = scripts[0]
   const [mode, setMode] = useState<'device' | 'gemini' | 'json'>(data ? 'json' : 'device')
   const [spoken, setSpoken] = useState<'auto' | 'zh' | 'en'>('auto')
-  const [model, setModel] = useState<LocalModel>('base')
+  const [model, setModel] = useState<LocalModel>(defaultModel)
   const [device, setDevice] = useState(preferredDevice)
   const [cached, setCached] = useState<LocalModel>()
   const { check, loading: checking, failed } = useVideoCheck(media)
@@ -765,9 +772,17 @@ export function ImportDialog({
                     disabled={!!status}
                     onChange={(e) => setModel(e.target.value as LocalModel)}
                   >
-                    <option value="tiny">{tr('Tiny · 快速', 'Tiny · Fast')}</option>
-                    <option value="base">{tr('Base · 精细', 'Base · Detailed')}</option>
-                    <option value="small">{tr('Small · 最准，很慢', 'Small · Most accurate, slow')}</option>
+                    {availableModels.map((id) => (
+                      <option key={id} value={id}>
+                        {
+                          {
+                            tiny: tr('Whisper Tiny · 下载最小', 'Whisper Tiny · Smallest download'),
+                            base: tr('Whisper Base · 多语言', 'Whisper Base · Many languages'),
+                            sense: tr('SenseVoice · 中文最准', 'SenseVoice · Best for Chinese'),
+                          }[id]
+                        }
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <span>{cached === model ? tr('已缓存', 'Cached') : tr('免密钥', 'No key')}</span>
@@ -808,21 +823,20 @@ export function ImportDialog({
               <span>
                 {tr('素材不上传。', 'Media stays local. ')}
                 {cached === model
-                  ? tr('Whisper 已缓存。', 'Whisper is cached. ')
+                  ? tr(`${modelName(model)} 已缓存。`, `${modelName(model)} is cached. `)
                   : tr(
-                      `首次加载 Whisper 约 ${modelMB(model)} MB，将尽量缓存。`,
-                      `Whisper downloads about ${modelMB(model)} MB on first use and caches when possible. `,
+                      `首次加载 ${modelName(model)} 约 ${modelMB(model)} MB，将尽量缓存。`,
+                      `${modelName(model)} downloads about ${modelMB(model)} MB on first use and caches when possible. `,
                     )}
-                {model === 'base' &&
-                  tr(
-                    'Base 优先保证准确度，速度较慢。请复核人名和专业词。',
-                    'Base favors accuracy over speed. Check names and technical terms. ',
-                  )}
-                {model === 'small' &&
-                  tr(
-                    'Small 识别最准，但很慢，也更占内存。建议先试转写第一分钟。',
-                    'Small is the most accurate but slow and uses more memory. Try the first minute first. ',
-                  )}
+                {model === 'sense'
+                  ? tr(
+                      '适合普通话、粤语、英语、日语和韩语，其他语言请用 Whisper。请复核人名和专业词。',
+                      'For Mandarin, Cantonese, English, Japanese and Korean. Use Whisper for others. Check names and technical terms. ',
+                    )
+                  : tr(
+                      '中文录音建议用 SenseVoice。请复核人名和专业词。',
+                      'SenseVoice is more accurate for Chinese. Check names and technical terms. ',
+                    )}
                 {tr('逐词时间为估计值。', 'Word timings are approximate.')}{' '}
                 <button
                   className="link subtitle-link"

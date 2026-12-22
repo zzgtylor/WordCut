@@ -5,6 +5,8 @@ import { buildPlan, tokenize, type Plan, type Word } from '../src/edl'
 import type { Track } from '../src/project'
 import { videoClock, videoSettings } from '../src/videoSettings'
 import { encodeMp4, movieDownload, movieFrames } from '../src/videoExport'
+import { hdrCodec } from '../src/hdr'
+import { canDecodeVideo } from '../src/hevc'
 import {
   Input,
   MP4,
@@ -286,4 +288,63 @@ test('a native decoder cannot silently substitute only part of a movie', async (
     if (original) Object.defineProperty(globalThis, 'OfflineAudioContext', original)
     else Reflect.deleteProperty(globalThis, 'OfflineAudioContext')
   }
+})
+
+test('10-bit VP9 levels follow picture size and frame rate', () => {
+  assert.equal(hdrCodec(1920, 1080, 30), 'vp09.02.40.10')
+  assert.equal(hdrCodec(1080, 1920, 60), 'vp09.02.41.10')
+  assert.equal(hdrCodec(3840, 2160, 29.97), 'vp09.02.50.10')
+  assert.equal(hdrCodec(3840, 2160, 60), 'vp09.02.51.10')
+  assert.equal(hdrCodec(7680, 4320, 60), 'vp09.02.61.10')
+})
+
+test('missing picture in an HDR movie is black in ten bits, not washed out', async () => {
+  const clock = {
+    length: 1,
+    *timestamps() {
+      yield 0
+    },
+  }
+  const sink = { async *samplesAtTimestamps() {} }
+  const colorSpace = {
+    primaries: 'bt2020',
+    transfer: 'hlg',
+    matrix: 'bt2020-ncl',
+    fullRange: false,
+  } as unknown as VideoColorSpaceInit
+  const range = { start: 1, end: 2 }
+  for await (const frame of movieFrames(sink, clock, range, 4, 2, colorSpace)) {
+    assert.equal(frame.format, 'I420P10')
+    assert.equal(frame.colorSpace.transfer, 'hlg')
+    const data = new Uint8Array(frame.allocationSize())
+    await frame.copyTo(data)
+    assert.deepEqual(Array.from(new Uint16Array(data.buffer)), [
+      ...new Array(8).fill(64),
+      ...new Array(4).fill(512),
+    ])
+    frame.close()
+  }
+})
+
+test('the software HEVC decoder loads only when the browser cannot read a file', async () => {
+  let loads = 0
+  let works = false
+  const load = async () => {
+    loads++
+    works = true
+  }
+  const track = (codec: string, native: boolean) => ({
+    getCodec: async () => codec,
+    canDecode: async () => native || (codec === 'hevc' && works),
+  })
+  assert.equal(await canDecodeVideo(track('hevc', true), load), true)
+  assert.equal(await canDecodeVideo(track('avc', false), load), false)
+  assert.equal(loads, 0)
+  assert.equal(await canDecodeVideo(track('hevc', false), load), true)
+  assert.equal(loads, 1)
+  works = false
+  const broken = async () => {
+    throw new Error('offline')
+  }
+  assert.equal(await canDecodeVideo(track('hevc', false), broken), false)
 })

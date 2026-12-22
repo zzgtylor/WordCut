@@ -132,6 +132,7 @@ From the repository root, build either target. Initial builds download dependenc
 
 ```sh
 docker build --target studio -t wordcut-studio .
+# Smaller image with one speech model: add --build-arg WORDCUT_MODELS=base
 docker run --rm --read-only --tmpfs /tmp -p 127.0.0.1:8080:8080 wordcut-studio
 ```
 

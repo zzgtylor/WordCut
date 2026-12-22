@@ -447,7 +447,7 @@ test('WASM model failure is terminal and does not start any network fallback', a
     reply({ type: 'loading', device: 'wasm', bytes: 0 })
     reply({ type: 'error' })
   })
-  await assert.rejects(transcribeLocal(source(90)), /Whisper/)
+  await assert.rejects(transcribeLocal(source(90)), /无法加载本地识别模型/)
   assert.deepEqual(state, { opened: 1, closed: 1 })
 })
 
@@ -854,6 +854,15 @@ test('missing end times keep text and punctuation on a real alignment, in order'
     'A',
   )
   assert.deepEqual(leading, [{ text: '我们', start: 10, end: 10.4, speaker: 'A' }])
+  const korean = alignedWords(
+    [
+      { text: ' 학교에', timestamp: [1.3, 1.3] },
+      { text: ' 갑니다', timestamp: [1.4, 1.8] },
+    ],
+    window,
+    'A',
+  )
+  assert.equal(korean[0].text, '학교에 갑니다')
 })
 
 test('speech without any time anchor is flagged before a window can be checkpointed', () => {

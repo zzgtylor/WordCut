@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  needsSpace,
   tokenize,
   initial,
   edit,
@@ -173,4 +174,13 @@ test('common linking words and Cantonese negation are opt-in', () => {
     assert.ok(!defaultFillers.includes(t))
     assert.ok(fillerWords.includes(t))
   }
+})
+
+test('Korean words are separated, while Chinese, Japanese and counted units are not', () => {
+  assert.equal(needsSpace('저는', '학교에'), true)
+  assert.equal(needsSpace('갑니다.', '날씨가'), true)
+  assert.equal(needsSpace('저는', 'AI'), true)
+  assert.equal(needsSpace('3', '개'), false)
+  assert.equal(needsSpace('你好。', '世界'), false)
+  assert.equal(needsSpace('私は', '学生'), false)
 })

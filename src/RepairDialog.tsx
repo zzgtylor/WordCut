@@ -4,7 +4,14 @@ import { tr } from './i18n'
 import { Modal } from './Modal'
 import { message, ErrorNote } from './Dialogs'
 import { transcribeLocal, type LocalLanguage } from './localAsr'
-import { type LocalModel, modelMB, isModelCached } from './localModel'
+import {
+  availableModels,
+  defaultModel,
+  type LocalModel,
+  modelMB,
+  modelName,
+  isModelCached,
+} from './localModel'
 import { recognitionText } from './recognitionText'
 import { transcript, fmt, buildPlan, type Arrangement, type Token } from './edl'
 import type { AudioSource } from './source'
@@ -28,7 +35,7 @@ export function RepairDialog({
 }) {
   const { tokens } = doc
   const [spoken, setSpoken] = useState<LocalLanguage>('auto')
-  const [model, setModel] = useState<LocalModel>('base')
+  const [model, setModel] = useState<LocalModel>(defaultModel)
   const [cached, setCached] = useState(false)
   const [next, setNext] = useState<Token[] | null>(null)
   const [status, setStatus] = useState('')
@@ -134,9 +141,11 @@ export function RepairDialog({
               setModel(e.target.value as LocalModel)
             }}
           >
-            <option value="base">Whisper Base</option>
-            <option value="tiny">Whisper Tiny</option>
-            <option value="small">Whisper Small</option>
+            {availableModels.map((id) => (
+              <option key={id} value={id}>
+                {modelName(id)}
+              </option>
+            ))}
           </select>
         </label>
       </div>

@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { localMediaFile } from './media'
 import { readOptions } from './source'
 import type { Plan } from './edl'
+import { hdrCodec } from './hdr'
+import { canDecodeVideo } from './hevc'
 import type { Track } from './project'
 import { tr } from './i18n'
 import { frameAt } from './frameRate'
@@ -55,7 +57,13 @@ export function movieAdvice(video: Meta, seconds: number, disk: boolean, codecs?
       : ''
   return { rows, available, best, message }
 }
-type SourceCapabilities = { codec: string | null; hdr: boolean; decodable: boolean }
+type SourceCapabilities = {
+  codec: string | null
+  hdr: boolean
+  decodable: boolean
+  /** The source that this browser can export in HDR, if there is one. */
+  hdrVideo?: Meta
+}
 type Check = SourceCapabilities & { video: Meta; seconds: number; codecs: Resolution[] }
 export function mediaNote(check?: SourceCapabilities) {
   if (!check) return ''
@@ -69,10 +77,15 @@ export function mediaNote(check?: SourceCapabilities) {
     )
   if (check.hdr)
     notes.push(
-      tr(
-        '检测到 HDR。网页 MP4 导出为 SDR，色彩会变化。如需保留 HDR 用于调色，请导出 XML 时间轴并重连原片。',
-        'HDR source. Browser MP4 exports are SDR and colors can change. For HDR grading, export XML and relink the original.',
-      ),
+      check.hdrVideo
+        ? tr(
+            '检测到 HDR。默认导出 SDR，色彩会变化。导出 MP4 时可选择 HDR，保留原片的 10 位色彩。',
+            'HDR source. The default export is SDR and colors can change. To keep the 10-bit colors, choose HDR when you export the MP4.',
+          )
+        : tr(
+            '检测到 HDR。网页 MP4 导出为 SDR，色彩会变化。如需保留 HDR 用于调色，请导出 XML 时间轴并重连原片。',
+            'HDR source. Browser MP4 exports are SDR and colors can change. For HDR grading, export XML and relink the original.',
+          ),
     )
   return notes.join(' ')
 }
@@ -106,7 +119,8 @@ export async function inspectVideos(
     seconds = duration,
     codec: string | null = null,
     hdr = false,
-    decodable = true
+    decodable = true,
+    hdrVideo: Meta | undefined
   for (const file of files) {
     signal?.throwIfAborted()
     const input = new m.Input({
@@ -130,7 +144,7 @@ export async function inspectVideos(
       }
       seconds ??= (await v.getDurationFromMetadata()) ?? 0
       const [canRead, kind, highRange] = await Promise.all([
-        v.canDecode().catch(() => false),
+        canDecodeVideo(v).catch(() => false),
         v.getCodec().catch(() => null),
         v.hasHighDynamicRange().catch(() => false),
       ])
@@ -140,6 +154,21 @@ export async function inspectVideos(
         decodable = false
       } else if (decodable) codec ??= kind
       hdr ||= highRange
+      if (highRange && canRead && files.length === 1) {
+        const [width, height] = await Promise.all([v.getCodedWidth(), v.getCodedHeight()])
+        const { fps, bitrate } = videoSettings({ ...video, width, height }, 'source')
+        const fullCodecString = hdrCodec(width, height, fps)
+        const options = {
+          width,
+          height,
+          fullCodecString,
+          quality: new m.Quality({ bitrate }),
+          frameRate: fps,
+        }
+        if (await m.canEncodeVideo('vp9', { ...options, latencyMode: 'quality' }).catch(() => false))
+          // The project takes its size from its first video, which may be another one.
+          hdrVideo = { ...video, width: await v.getDisplayWidth(), height: await v.getDisplayHeight() }
+      }
     } finally {
       signal?.removeEventListener('abort', dispose)
       if (!signal?.aborted) dispose()
@@ -160,7 +189,7 @@ export async function inspectVideos(
         codecs.push(value)
     }
   }
-  return { video, seconds, codecs, decodable, codec, hdr }
+  return { video, seconds, codecs, decodable, codec, hdr, hdrVideo }
 }
 
 type Sources = File | File[]

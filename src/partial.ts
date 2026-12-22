@@ -2,6 +2,9 @@ import { tokenize, type History, type Patch, type Token, type Word } from './edl
 import { tr } from './i18n'
 import { isLocalModel, type LocalModel } from './localModel'
 
+/** A development build offered Whisper Small for a short time. */
+export const savedModel = (model?: string) => (model === 'small' ? 'base' : model)
+
 export type PartialTranscript = { seconds: number; language: 'auto' | 'en' | 'zh'; model?: LocalModel }
 
 function invalid() {
@@ -11,7 +14,8 @@ function invalid() {
 /** v0.4.0 previews have no explicit model. */
 export function readPartial(value: unknown, duration: number): PartialTranscript | undefined {
   if (value === undefined) return
-  const { seconds, language, model } = (value ?? {}) as PartialTranscript
+  const { seconds, language, model: saved } = (value ?? {}) as PartialTranscript
+  const model = savedModel(saved)
   if (
     !Number.isFinite(seconds) ||
     seconds <= 0 ||
@@ -20,7 +24,7 @@ export function readPartial(value: unknown, duration: number): PartialTranscript
     (model !== undefined && !isLocalModel(model))
   )
     throw invalid()
-  return { seconds, language, ...(model !== undefined ? { model } : {}) }
+  return { seconds, language, ...(isLocalModel(model) ? { model } : {}) }
 }
 
 /** Never infer silence in unprocessed audio, even when less than 400 ms remains.
