@@ -16,6 +16,7 @@ public/ort/
 !scripts/
 !scripts/build-tools.mjs
 !scripts/prepare-local.mjs
+!scripts/localMetrics.ts
 !tools/
 !tools/*.ts
 !tools/README.md

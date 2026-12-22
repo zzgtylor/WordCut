@@ -136,6 +136,8 @@ Open the URL printed by Vite. Both `npm run dev` and `npm run build` prepare the
 
 The **EN / 中文** switch remembers your preference. Click a speaker’s name to update every paragraph and caption for that speaker. Use **⌘ / Ctrl + Z** to undo, **⌘ / Ctrl + Shift + Z** to redo, **⌘ / Ctrl + F** to search and **?** for shortcuts. Selecting deleted words and pressing Backspace restores them.
 
+**Optional LangSmith metrics (local development only).** Off by default. Use a trusted, private loopback server. Set `WORDCUT_LANGSMITH_API_KEY` securely in the server process, `WORDCUT_LANGSMITH_TRACING=true`, and `WORDCUT_LANGSMITH_REGION` to `us`, `eu`, `apac` or `aws` (AWS US). Set `WORDCUT_LANGSMITH_WORKSPACE_ID` for a key spanning multiple workspaces. Start `npm run dev -- --host 127.0.0.1`. Never put credentials in `VITE_*`. Each local transcription can send model, language setting, rounded media length, word count, timing and status to the `wordcut` project, not file names, media, transcript or error text. Check `wordcut.transcribe_local` in LangSmith; uploads are best effort. Restart without the flag to stop. Production builds and preview servers do not enable this integration.
+
 ## Automate an edit
 
 [Download the packages and schemas](https://github.com/zzgtylor/WordCut/releases/latest) or build them from source. The Python wrapper also needs Node.js 22.12 or newer. Media import and rendering use FFmpeg and ffprobe.
@@ -236,6 +238,8 @@ Can you test a short timeline in your video editor, or share a case where a fill
 [开发者指南](./docs/developers.md#中文快速上手) 提供 JS/TS、Python、命令行、MCP 和 Docker 示例。用同一份 [JSON 任务](./examples/two-takes.json) 可复现剪点、生成字幕、在本机渲染成片，并将工程带回网页继续剪辑。
 
 ### 本地启动与试剪
+
+**LangSmith 指标仅限本机开发，默认关闭。** 在受信任的本机进程中安全设置 `WORDCUT_LANGSMITH_API_KEY`、`WORDCUT_LANGSMITH_TRACING=true` 和工作区对应的 `WORDCUT_LANGSMITH_REGION`（`us`、`eu`、`apac` 或 AWS 美国区 `aws`）；多工作区密钥另设 `WORDCUT_LANGSMITH_WORKSPACE_ID`。运行 `npm run dev -- --host 127.0.0.1`。密钥不要放在 `VITE_*` 中。本地转写只向 `wordcut` 项目发送模型、语言设置、取整后的媒体时长、词数、计时和状态，不发送文件名、媒体、文稿或错误原文。请在 LangSmith 中核对 `wordcut.transcribe_local`，上报失败不影响转写。移除开关后重启即可关闭。生产构建和预览服务不启用此功能。
 
 安装 Node.js 24，在项目根目录执行 `npm ci` 和 `npm run dev`，打开终端显示的本地地址。首次启动或构建会联网拉取并校验模型文件，也可以提前执行 `npm run prepare:local`。首次打开会按浏览器语言显示界面，顶栏可切换中英文。通过「导入」可以随时打开两段免密钥示例。未配置密钥时，示例的 AI 工具直接使用本地预置结果。英文示例标出「Wait, let me start over.」，中文示例标出迟疑语气词。播客章节会跟随剪辑后的时间轴更新。
 

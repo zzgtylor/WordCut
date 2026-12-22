@@ -95,14 +95,18 @@ function localError(loading: boolean) {
 /** Sequential local inference. Only a bounded mono window enters the worker.
  * Termination also cancels in-flight model downloads or synchronous WASM inference. */
 export async function transcribeLocal(source: AudioSource, options: LocalAsrOptions = {}): Promise<Word[]> {
-  const startTime = new Date()
-  const inputs = { model: options.model ?? 'tiny', language: options.language ?? 'auto', duration_s: Math.round(source.duration) }
+  const start = Date.now()
+  const inputs = {
+    model: options.model ?? 'tiny',
+    language: options.language ?? 'auto',
+    duration_s: Math.round(source.duration),
+  }
   try {
     const words = await transcribeLocalInner(source, options)
-    void traceRun('wordcut.transcribe_local', inputs, { word_count: words.length }, startTime)
+    void traceRun(inputs, 'ok', Date.now() - start, words.length)
     return words
   } catch (err) {
-    void traceRun('wordcut.transcribe_local', inputs, {}, startTime, err)
+    void traceRun(inputs, options.signal?.aborted ? 'cancelled' : 'error', Date.now() - start)
     throw err
   }
 }
