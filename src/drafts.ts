@@ -57,13 +57,15 @@ export function draftRevision(history: History) {
 
 class DraftError extends Error {}
 export class NeedsOriginal extends DraftError {
-  constructor() {
-    super(
-      tr(
-        '剪辑已保存。请在草稿箱里重新选择原片。',
-        'Edits saved. Choose the original media again in Drafts.',
-      ),
-    )
+  /** Every source index the user has to choose again. */
+  constructor(
+    readonly missing: number[],
+    message = tr(
+      '剪辑已保存。请在草稿箱里重新选择原片。',
+      'Edits saved. Choose the original media again in Drafts.',
+    ),
+  ) {
+    super(message)
   }
 }
 function timedOut() {
@@ -285,6 +287,59 @@ async function byteCache(id: string, revision: number, assets: Track[]) {
 
 function storedBlob(value: Blob | ArrayBuffer | undefined) {
   return value instanceof ArrayBuffer ? new Blob([value]) : value
+}
+
+// Browsers can evict a cached file, or lose the bytes behind its metadata,
+// while the transcript and edits remain. Those edits only need the original.
+async function cacheState(blob: Blob | undefined, bytes: number) {
+  if (!blob || blob.size !== bytes) return 'lost'
+  try {
+    await blob.slice(-1).arrayBuffer()
+    return 'ready'
+  } catch {
+    return 'unreadable'
+  }
+}
+async function findMissing(row: DraftSummary, blobs: (Blob | undefined)[]) {
+  const missing = new Set(row.external)
+  const lost: number[] = []
+  for (const [i, blob] of blobs.entries()) {
+    if (missing.has(i)) continue
+    const state = await cacheState(blob, row.sources?.[i]?.bytes ?? row.bytes)
+    if (state === 'ready') continue
+    missing.add(i)
+    if (state === 'lost') lost.push(i)
+  }
+  // Record only a definite loss. A read can fail temporarily, and marking
+  // that copy external would lock the user out of media that still exists.
+  if (lost.length) await markLost(row, lost).catch(() => {})
+  return [...missing].sort((a, b) => a - b)
+}
+function markLost(row: DraftSummary, lost: number[]) {
+  return transact<void>('readwrite', ['drafts', 'media'], ({ store, read }, done) => {
+    const index = store('drafts'),
+      media = store('media')
+    read(index.get(row.id), (latest?: DraftSummary) => {
+      if (latest?.revision !== row.revision) throw conflict()
+      const external = new Set(latest.external)
+      let left = lost.length
+      for (const i of lost) {
+        const key = i ? [row.id, i] : row.hash
+        // Another tab may have cached this original again since the first read.
+        read(media.get(key), (value?: Blob | ArrayBuffer) => {
+          if (storedBlob(value)?.size !== (row.sources?.[i]?.bytes ?? row.bytes)) {
+            external.add(i)
+            // A truncated copy would stop another draft from caching a good one.
+            media.delete(key)
+          }
+          if (--left) return
+          if (external.size > (latest.external?.length ?? 0))
+            index.put({ ...latest, external: [...external].sort((a, b) => a - b) })
+          done()
+        })
+      }
+    })
+  })
 }
 
 // Completing a preview or correcting an old duration can replace word geometry. Ordinary edits rewrite
@@ -764,7 +819,6 @@ export async function loadDraft(
   }>('readonly', STORES, ({ store, read }, result) => {
     read(store('drafts').get(id), (row?: DraftSummary) => {
       if (!row) throw conflict()
-      if (row.external?.length && !originals.length) throw new NeedsOriginal()
       const script = store('scripts').get(id)
       const edits = store('edits').get(id)
       const related = row.sources?.slice(1).map((_, i) => store('media').get([id, i + 1])) ?? []
@@ -782,9 +836,12 @@ export async function loadDraft(
   })
   signal?.throwIfAborted()
   let blob = cached
-  if (row.external?.length) {
+  const external = await findMissing(row, [cached, ...extraBlobs])
+  signal?.throwIfAborted()
+  if (external.length) {
+    if (!originals.length) throw new NeedsOriginal(external)
     // Match by verified bytes, never by a filename, selection order or size alone.
-    const wanted = row.external.map((i) => row.sources?.[i] ?? (i === 0 ? row : undefined))
+    const wanted = external.map((i) => row.sources?.[i] ?? (i === 0 ? row : undefined))
     if (wanted.some((s) => !s)) throw damaged()
     const missing = new Map(wanted.map((s) => [s!.hash, s!.bytes]))
     const verified = new Map<string, File>()
@@ -800,13 +857,14 @@ export async function loadDraft(
     }
     signal?.throwIfAborted()
     if (missing.size)
-      throw new DraftError(
+      throw new NeedsOriginal(
+        external,
         tr(
           '文件与草稿不匹配。请选择列出的所有原片，未修改草稿。',
           'Selection does not match. Choose all listed originals. Your draft is unchanged.',
         ),
       )
-    row.external.forEach((i, n) => {
+    external.forEach((i, n) => {
       const original = verified.get(wanted[n]!.hash)!
       if (i === 0) blob = original
       else extraBlobs[i - 1] = original
@@ -894,7 +952,7 @@ export async function loadDraft(
       await verify(false)
     }
     signal?.throwIfAborted()
-    if (row.external?.length) compact.add(history)
+    if (external.length) compact.add(history)
     const partial = readPartial(row.partial, track.duration)
     return {
       track: { ...track, title: row.title, demoLang: row.demoLang, partial },

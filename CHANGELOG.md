@@ -2,6 +2,21 @@
 
 See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versioned downloads. Changes on `main` can precede a release.
 
+## Unreleased
+
+- If the browser clears or loses a draft's cached media, WordCut asks for the original again instead of reporting damaged data. The transcript, cuts and undo history are kept. A temporary read failure never discards the cached copy.
+- Drafts shows an estimate of the space left and whether the browser may clear drafts by itself. After saving your own media WordCut asks the browser to keep it, at most once per visit. The browser can decline or show a prompt.
+- Scrolling with the scrollbar or the keyboard during playback pauses following, as the wheel already did.
+- **Next match** continues from the last cut when cuts are hidden. Showing or hiding cuts keeps the search position, or moves to the nearest match if that one is hidden.
+- SRT files keep a plain `&`, so “Q&A” no longer appears as `Q&amp;A` in players. WebVTT escaping is unchanged. Subtitle import keeps text such as “3 < 5 > 2”.
+- Optional Mandarin review can suggest identical longer phrases that include a negation, such as 不知道, and words such as 一些. Every suggestion still needs individual approval. [Measured results](./docs/evaluate-retakes.md#public-mandarin-conversations).
+- Cancelling a cloud transcription reports when removal of the uploaded audio could not be confirmed, while the import window is open.
+- Optional LangSmith metrics for local development go through a loopback relay. The key stays in the server process. Production builds exclude the integration.
+
+### 中文
+
+浏览器清掉草稿里的原片缓存后，会提示重新选择原片，文稿、剪辑和撤销记录都保留。草稿箱会显示估计的剩余空间，以及浏览器是否可能自动清理。播放时拖滚动条或按键滚动会暂停跟随。隐藏已删内容时，「下一处」从刚剪的位置继续。SRT 直接写入 `&`，播放器不再显示 `&amp;`。中文补查能提示含「不」或「一」的较长重复，仍需逐条确认。取消云端转写时，若无法确认远端音频已删除，会在导入窗口提示。LangSmith 指标只经本机转发，生产构建不含此功能。
+
 ## v0.6.1 · 2026-12-21
 
 - Keep the playing word visible when a long transcript reflows or whole deleted paragraphs are hidden. Search and seek now align the word after its paragraph appears. A manual scroll or a newer jump takes priority.

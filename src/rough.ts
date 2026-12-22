@@ -723,7 +723,12 @@ export function roughItems(
     }
   })
   if (moreChinese) {
-    for (const { first, end, last, onlyFirst } of pairs) {
+    // These extra phrases exist only in the optional list. Everything found
+    // above keeps its words, so default proposals and filler edits never change.
+    const extra = tokens.some((t) => t.kind === 'word' && han.test(t.text))
+      ? moreChinesePairs(tokens, (i) => !!(quoted[i] || reserved[i] || claimed[i]), true)
+      : []
+    for (const { first, end, last, onlyFirst } of [...pairs, ...extra]) {
       if (claimed.subarray(first, last + 1).some(Boolean)) continue
       const row = add(
         'repeat',

@@ -53,6 +53,10 @@ Only new local Mandarin transcriptions can adjust the edges of an explicit resta
 | Test, v0.6.0 with extra review | 553 | 280 | 209 | 145 | 22 | 42 | 408 |
 | Validation, v0.6.1 with extra review | 588 | 359 | 271 | 175 | 55 | 41 | 413 |
 | Test, v0.6.1 with extra review | 553 | 280 | 209 | 145 | 22 | 42 | 408 |
+| Validation, unreleased with extra review | 588 | 359 | 281 | 184 | 56 | 41 | 404 |
+| Test, unreleased with extra review | 553 | 280 | 216 | 150 | 22 | 44 | 403 |
+
+**Unreleased, Node.js 26.15.1.** Any negation or number used to block the optional pass, even inside a longer phrase where both takes read the same. In the training split 300 of the 336 unproposed adjacent pairs were labeled. The pass can now offer identical phrases of three or more characters that contain a negation, plus a few words such as 一些 and 最近. Real numbers such as 第一名 and 星期一, counted repeats such as 一个一个, and short emphatic forms such as 没有没有 still stay out. On the training split this added 43 exact and 8 unmatched suggestions. The test split gained five exact and two unmatched suggestions. It was run twice: a review after the first run found that numbers ending in 一 were being offered, and the rule was tightened. Earlier versions also reused that split, so it is not independent evidence. Default counts were unchanged, and default proposals were identical to v0.6.1 across 60,000 generated transcripts.
 
 **v0.6.1, Node.js 26.15.1.** Rerunning v0.6.0 on this runtime reproduced both splits. The optional pass now considers repeated function words in context (他｜被｜被｜选中了) and a separately timed pronoun before a joined restart (我｜我当时还在北京). The latter can only offer the isolated pronoun and is covered by [handwritten tests](../tests/moreRepeats.test.ts), not the character-timed scorer. After development on training and validation examples, validation gained three exact matches; the test split showed no aggregate improvement. Default counts were unchanged. All proposals on these splits still required individual confirmation.
 
@@ -104,3 +108,5 @@ Only the transcript enters detection. Each Unicode code point gets 0.25 seconds 
 例如“经｜经｜济方面”中的两个“经”都有独立时间戳时，补查会检查剪掉一个字后“经济”是否完整。“读读书”这类正常叠词会跳过。已发布版本的表格使用 Node.js 24.18.1，浏览器的中文分词结果可能不同。即使浏览器无法判断词界，也会阻止模型建议同时剪掉这两个相邻的字。
 
 **v0.6.1（Node.js 26.15.1）**：在同一环境复测 v0.6.0，结果与表格一致。补查结合后文识别“他｜被｜被｜选中了”一类重复。遇到“我｜我当时还在北京”，只提示试听单独的第一个“我”，不剪后面共用时间戳的整句。后者由手写样例验证，逐字计时的语料不能衡量这种情况。补查在验证集多命中 3 处，测试集仍为 145/553，未匹配建议仍为 42 条；默认模式的统计没有变化。
+
+**未发布版本（Node.js 26.15.1）**：补查以前遇到否定词或数字就停止，现在可以提示三个字以上、两遍完全相同的短语，例如「我不知道｜我不知道」，也包括「一些」「最近」等词。真实数字、「一个一个」和「没有没有」仍不提示。验证集精确命中从 175 增至 184，未匹配保持 41 条；测试集从 145 增至 150，未匹配从 42 增至 44。测试集运行了两次：第一次之后的复查发现「第一名」「星期一」这类数字也会被提示，因此收紧了规则。这批文字此前也多次使用，不算独立证据。默认建议在 6 万份随机文稿上与 v0.6.1 完全一致。每条建议仍需单独确认。

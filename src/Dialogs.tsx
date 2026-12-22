@@ -627,6 +627,8 @@ export function ImportDialog({
       }
     } catch (e) {
       if (!signal.aborted) setError([message(e), ...warnings].join(' '))
+      // A cancelled upload may still be on Google's servers.
+      else if (mode === 'gemini' && warnings.length && !ab.current) setError(warnings.join(' '))
     } finally {
       if (!used) {
         controller.abort()

@@ -299,8 +299,19 @@ const particleContinuations: Record<string, RegExp> = {
 const clipped =
   /^(?:所[以有]|自[己身]|每[个個次天年周月]|反正|另外|特[别別]|[当當][然时時初]|可[能以]|只[有是要]|[虽雖]然|[应應][该該]|其[实實]|[现現]在|[然以][后後]|比[较較]|因[为為]|如果|而且|包括|或[者是]|[总總]之)/u
 const protectedText = /[不勿未没沒别別無无非莫甭禁唔零〇一二三四五六七八九十百千万萬亿億两兩]/u
+// In the optional list both takes read the same, so keeping either one preserves
+// a negation inside a longer phrase. Real numbers, and the short forms people
+// repeat on purpose (没有没有, 一个一个), still never become suggestions.
+const number = /[零〇一二三四五六七八九十百千万萬亿億两兩]/u
+const notCounted = /[周期第]一|一(?:些|般|直|[样樣]|起|定)|[有是]一[个個]/gu
+function safeToRepeat(text: string) {
+  const rest = text.replace(notCounted, (s) => (/^[周期第]/u.test(s) ? s : ''))
+  if (!protectedText.test(rest)) return true
+  return !number.test(rest) && text.length >= 3
+}
 const deliberate =
   /^(?:非常|特别|特別|真的|小心|注意|加油|再[见見]|[谢謝][谢謝]|[对對]的|[可真]好|太好|[请請]停|停下|快点|快點|[赶趕][紧緊]|重要|[很更最].*)$/u
+const recent = /^最[近後后終终初]/u
 
 // A repeated verb can be an invitation to do something briefly (读读书).
 // Segmenters can also split nouns at common suffixes (办公 | 室). In either
@@ -340,7 +351,7 @@ function repeatsWordStart(before: string, syllable: string, after: string) {
   return remaining?.index === pos && remaining.segment === word
 }
 
-export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) => boolean) {
+export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) => boolean, wide = false) {
   const pairs: { first: number; end: number; last: number; width: number; onlyFirst?: boolean }[] = []
   // Do not bridge punctuation, edited gaps or uncertain time boundaries.
   const parts = tokens.map((t, i) => {
@@ -487,9 +498,14 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
     let text = ''
     for (let j = i; parts[j] && (j === i || (!comma(j - 1) && follows(j))); j++) {
       text += parts[j]
-      if (text.length > 8 || protectedText.test(text)) break
+      if (text.length > 8 || (!wide && protectedText.test(text))) break
+      if (wide && !safeToRepeat(text)) continue
       if (!parts[j + 1] || parts[j + 1][0] !== text[0]) continue
-      if (text.length > 1 && (/^(.+)\1+$/u.test(text) || deliberate.test(text))) continue
+      if (
+        text.length > 1 &&
+        (/^(.+)\1+$/u.test(text) || (deliberate.test(text) && !(wide && recent.test(text))))
+      )
+        continue
       let second = '',
         last = j
       while (second.length < text.length && parts[last + 1] && !comma(last + 1) && follows(last + 1)) {

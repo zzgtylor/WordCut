@@ -50,7 +50,8 @@ export function parseCaptions(input: string, duration: number): Word[] {
       .trim()
     const voice = /^<v(?:\.[^\s>]*)?\s+([^>]+)>/i.exec(raw)?.[1]?.trim()
     const text = raw
-      .replace(/<[^>]*>/g, '')
+      // Voice, style and karaoke time tags. A bare "3 < 5" is speech.
+      .replace(/<\/?(?:[a-z]|\d{2,}:)[^>]*>/gi, '')
       .replace(
         /&(amp|lt|gt|quot|nbsp|#39);/gi,
         (_, code: string) =>

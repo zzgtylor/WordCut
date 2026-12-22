@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { tokenize } from '../src/edl'
-import { findMatches, rematch } from '../src/matches'
+import { findMatches, rematch, resumeMatch, stepMatch } from '../src/matches'
 const words = (...text: string[]) =>
   tokenize(
     text.map((text, i) => ({ text, speaker: 'A', start: i, end: i + 1 })),
@@ -49,4 +49,46 @@ test('a match spanning an unlabelled pause or a hidden edit also needs scope rev
   assert.equal(findMatches(p, 'one two', true).length, 0)
   p[1] = { ...p[1], kind: 'pause', text: '', deleted: false }
   assert.ok(findMatches(p, 'one two', true)[0].partial)
+})
+
+test('after a hidden cut, next and previous continue from the cut instead of skipping a match', () => {
+  const p = words('x', 'a', 'x', 'b', 'x', 'c', 'x')
+  const all = findMatches(p, 'x', false)
+  assert.equal(stepMatch(all, all[1], 1), 2)
+  assert.equal(stepMatch(all, all[1], -1), 0)
+  assert.equal(stepMatch(all, all[3], 1), 0)
+  assert.equal(stepMatch(all, all[0], -1), 3)
+  p[2].deleted = true
+  const left = findMatches(p, 'x', false)
+  assert.equal(left.length, 3)
+  // The word at token 2 is gone. Next is token 4 and previous is token 0.
+  assert.equal(left[stepMatch(left, all[1], 1)].anchor, 4)
+  assert.equal(left[stepMatch(left, all[1], -1)].anchor, 0)
+  assert.equal(stepMatch([], all[1], 1), -1)
+  assert.equal(stepMatch(left, undefined, 1), 0)
+})
+test('stepping visits every repeated hit inside one long cue', () => {
+  const p = words('先前', '面包店面包店。', '面包店')
+  const hits = findMatches(p, '面包店', true)
+  assert.equal(stepMatch(hits, hits[0], 1), 1)
+  assert.equal(stepMatch(hits, hits[1], 1), 2)
+  assert.equal(stepMatch(hits, hits[2], -1), 1)
+})
+test('showing or hiding cuts resumes at the same hit or its nearest neighbor', () => {
+  const cue = words('先前', '面包店面包店。', '面包店')
+  const from = findMatches(cue, '面包店', true)[1]
+  assert.equal(resumeMatch(findMatches(cue, '面包店', false), from), 1)
+  const p = words('x', 'a', 'x', 'b', 'x', 'c', 'x')
+  const last = findMatches(p, 'x', true)[3]
+  p[6].deleted = true
+  // Nothing follows the removed last hit. Stay near the end, not at the start.
+  assert.equal(resumeMatch(findMatches(p, 'x', false), last), 2)
+  assert.equal(resumeMatch([], last), -1)
+  assert.equal(resumeMatch(findMatches(p, 'x', false), undefined), 0)
+})
+test('stepping reaches every hit in a token made of punctuation', () => {
+  const hits = findMatches(words('!!', 'b', 'aaa'), '!', true)
+  assert.equal(hits.length, 2)
+  assert.equal(stepMatch(hits, hits[0], 1), 1)
+  assert.equal(stepMatch(hits, hits[1], -1), 0)
 })

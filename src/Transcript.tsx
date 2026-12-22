@@ -34,7 +34,7 @@ import {
   Keyboard,
 } from 'lucide-react'
 import { fmt, lastBefore, type Token, paragraphs, needsSpace, type Paragraph, type History } from './edl'
-import { findMatches, type Sel } from './matches'
+import { findMatches, resumeMatch, stepMatch, type Sel } from './matches'
 export type { Sel } from './matches'
 export function bounds(sel: Sel) {
   return [Math.min(sel.anchor, sel.edge), Math.max(sel.anchor, sel.edge)]
@@ -513,9 +513,12 @@ export function Transcript({
       cancelAnimationFrame(frame)
     }
   }, [])
+  // Remember the place, not the index. A cut can remove the visited hit.
+  const visited = useRef<Sel | undefined>(undefined)
   function selectMatch(index: number) {
     setMatch(index)
     const hit = matches[index]
+    visited.current = hit
     setSel(hit ?? null)
     if (hit) reveal(hit.anchor, true)
   }
@@ -523,7 +526,12 @@ export function Transcript({
   const selectFirst = useEffectEvent(() => selectMatch(0))
   useEffect(() => {
     if (search) selectFirst()
-  }, [q, show, search])
+  }, [q, search])
+  // Showing or hiding cuts must not send a long search back to the start.
+  const keepPlace = useEffectEvent(() => selectMatch(Math.max(0, resumeMatch(matches, visited.current))))
+  useEffect(() => {
+    if (search) keepPlace()
+  }, [show])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.isComposing || document.querySelector('dialog[open]')) return
@@ -543,8 +551,13 @@ export function Transcript({
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [])
-  const cycle = (n: number) => {
-    if (matches.length) selectMatch((match + n + matches.length) % matches.length)
+  const cycle = (step: 1 | -1) => {
+    if (matches.length) selectMatch(stepMatch(matches, visited.current, step))
+  }
+  // Reading ahead during playback must not be undone by the next word.
+  function scrollAway() {
+    cancelReveal()
+    if (playing) setFollow(false)
   }
   function startDrag(e: PointerEvent<HTMLDivElement>) {
     if (!e.isPrimary || e.button !== 0) return
@@ -562,6 +575,10 @@ export function Transcript({
     }
     if (!el) {
       setSel(null)
+      const view = e.currentTarget
+      const right = view.getBoundingClientRect().left + view.clientLeft + view.clientWidth
+      // Overlay scrollbars have no width of their own.
+      if (target === view && e.clientX >= right - 16) scrollAway()
       return
     }
     const idx = Number(el.dataset.idx),
@@ -770,7 +787,14 @@ export function Transcript({
       <div
         className={drop ? 'page reordering' : 'page'}
         onKeyDown={(e) => {
-          if (e.target !== e.currentTarget || e.nativeEvent.isComposing) return
+          if (e.nativeEvent.isComposing) return
+          // A focused timestamp button scrolls the page too. A text field does not.
+          if (
+            ['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key) &&
+            !(e.target as Element).closest('input, textarea, select, [contenteditable]')
+          )
+            scrollAway()
+          if (e.target !== e.currentTarget) return
           if ((e.key === 'Enter' || e.key === 'F2') && onCorrect && !e.repeat) {
             e.preventDefault()
             beginCorrection()
@@ -796,14 +820,8 @@ export function Transcript({
             setDrop(null)
           }
         }}
-        onWheel={() => {
-          cancelReveal()
-          if (playing) setFollow(false)
-        }}
-        onTouchMove={() => {
-          cancelReveal()
-          if (playing) setFollow(false)
-        }}
+        onWheel={scrollAway}
+        onTouchMove={scrollAway}
         onClick={(e) => {
           const speaker = (e.target as HTMLElement).closest<HTMLElement>('[data-rename]')
           if (speaker?.dataset.rename) {

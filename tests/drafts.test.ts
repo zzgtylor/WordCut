@@ -11,6 +11,7 @@ import {
   latestDraft,
   listDrafts,
   loadDraft,
+  NeedsOriginal,
   saveDraft,
 } from '../src/drafts'
 import { fromTrack } from '../src/sequence'
@@ -738,4 +739,126 @@ test('the writer keeps the last confirmed revision across a stale save', async (
   await checkDraftRevision('stale', 2)
   await deleteDraft('stale', 2)
   await assert.rejects(checkDraftRevision('stale', 2), /另一标签页/)
+})
+
+// Browsers can evict or lose the cached file while keeping the small records.
+async function changeMedia(key: IDBValidKey, value?: Blob) {
+  await new Promise<void>((resolve, reject) => {
+    const req = indexedDB.open('wordcut-drafts', 1)
+    req.onerror = () => reject(req.error)
+    req.onsuccess = () => {
+      const db = req.result
+      const tx = db.transaction(['media'], 'readwrite')
+      if (value) tx.objectStore('media').put(value, key)
+      else tx.objectStore('media').delete(key)
+      tx.oncomplete = () => {
+        db.close()
+        resolve()
+      }
+      tx.onerror = () => reject(tx.error)
+    }
+  })
+}
+for (const [cause, replacement] of [
+  ['evicted', undefined],
+  ['truncated', new Blob(['voice'])],
+] as const) {
+  test('edits survive ' + cause + ' cached media by asking for the original again', async () => {
+    const source = { ...track(), hash: await fingerprint(file) }
+    const after = edit(history(), { type: 'toggle', indices: [0] })
+    await saveDraft('lost', 0, source, history())
+    await saveDraft('lost', 1, source, after)
+    await changeMedia(source.hash, replacement)
+
+    await assert.rejects(open('lost'), (error) => error instanceof NeedsOriginal)
+    // The library must now offer the relink action instead of a dead end.
+    const [row] = await listDrafts()
+    assert.deepEqual(row.external, [0])
+    assert.equal(row.revision, 2)
+    assert.deepEqual(await rawStore('media'), [])
+    const restored = await loadDraft(
+      'lost',
+      undefined,
+      undefined,
+      async (f) => ({ ...source, file: f }),
+      true,
+      [file],
+    )
+    assert.deepEqual(restored.history, after)
+    assert.deepEqual(edit(restored.history, { type: 'undo' }).tokens, history().tokens)
+    assert.equal(await saveDraft('lost', 2, source, history()), 3)
+  })
+}
+
+test('one unreadable source in a multi-source draft is requested without discarding the others', async (t) => {
+  const first = { ...track(), hash: await fingerprint(file) }
+  const extra = new File(['second audio'], 'extra.wav', { type: 'audio/wav' })
+  const second = { ...track(), file: extra, name: extra.name, hash: await fingerprint(extra) }
+  const h = { ...history(), sequence: fromTrack(history().tokens, 5).sequence }
+  await saveDraft('pair', 0, { ...first, assets: [first, second] }, h)
+  // Metadata and size survive, but the file behind the Blob is gone.
+  const read = Blob.prototype.arrayBuffer
+  const broken = t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
+    const bytes = await read.call(this)
+    if (new Uint8Array(bytes).at(-1) === 'o'.charCodeAt(0))
+      throw new DOMException('gone', 'NotReadableError')
+    return bytes
+  })
+  const decodeAny = async (f: File) => {
+    const source = f.name === extra.name ? second : first
+    return { ...source, file: f }
+  }
+  const loadPair = (originals?: File[]) =>
+    loadDraft('pair', undefined, undefined, decodeAny, true, originals)
+  await assert.rejects(
+    loadPair(),
+    (error) => error instanceof NeedsOriginal && error.missing.join() === '1',
+  )
+  assert.equal((await loadPair([extra])).extras?.length, 1)
+  broken.mock.restore()
+  // The failure may be temporary, so the cached copy must stay usable.
+  assert.equal((await listDrafts())[0].external, undefined)
+  const restored = await loadPair()
+  assert.equal(restored.extras?.length, 1)
+  assert.deepEqual(restored.history.tokens, h.tokens)
+})
+
+test('another tab restoring the same original is not undone by an earlier failed read', async (t) => {
+  const first = { ...track(), hash: await fingerprint(file) }
+  const extra = new File(['second audio'], 'extra.wav', { type: 'audio/wav' })
+  const second = { ...track(), file: extra, name: extra.name, hash: await fingerprint(extra) }
+  const h = { ...history(), sequence: fromTrack(history().tokens, 5).sequence }
+  await saveDraft('pair', 0, { ...first, assets: [first, second] }, h)
+  await changeMedia(first.hash, undefined)
+  // While this tab checks the second source, another tab saves the first one again.
+  const read = Blob.prototype.arrayBuffer
+  let raced = false
+  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
+    if (!raced) {
+      raced = true
+      await saveDraft('other', 0, first, history())
+    }
+    return read.call(this)
+  })
+  const decodeAny = async (f: File) => ({ ...(f.name === extra.name ? second : first), file: f })
+  const loadAny = (id: string) => loadDraft(id, undefined, undefined, decodeAny, true)
+  await assert.rejects(loadAny('pair'), (error) => error instanceof NeedsOriginal)
+  assert.ok(raced)
+  assert.deepEqual((await loadAny('other')).history.tokens, history().tokens)
+  assert.deepEqual((await loadAny('pair')).history.tokens, h.tokens)
+  assert.ok((await listDrafts()).every((row) => !row.external))
+})
+
+test('a second lost original is listed together with one already known to be missing', async () => {
+  const first = { ...track(), hash: await fingerprint(file) }
+  const extra = new File(['second audio'], 'extra.wav', { type: 'audio/wav' })
+  const second = { ...track(), file: extra, name: extra.name, hash: await fingerprint(extra) }
+  const h = { ...history(), sequence: fromTrack(history().tokens, 5).sequence }
+  await saveDraft('pair', 0, { ...first, assets: [first, second] }, h)
+  const lists = (missing: string) => (error: unknown) =>
+    error instanceof NeedsOriginal && error.missing.join() === missing
+  await changeMedia(['pair', 1], undefined)
+  await assert.rejects(open('pair'), lists('1'))
+  await changeMedia(first.hash, undefined)
+  await assert.rejects(open('pair'), lists('0,1'))
 })

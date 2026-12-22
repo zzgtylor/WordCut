@@ -9,6 +9,7 @@ import {
   refreshSelection,
   selectedFiller,
   quickEditGuards,
+  filterModelRetakes,
 } from '../src/rough'
 
 function timed(parts: string[]) {
@@ -706,4 +707,56 @@ test('a familiar connective needs a short context and an untouched completion to
     assert.deepEqual(extra(t), [])
   }
   assert.deepEqual(extra(timed(['请先'.repeat(32768), '所', '所', '有文件。'])), [])
+})
+
+test('identical phrases that contain a negation or 一 can be reviewed without touching real quantities', () => {
+  for (const [parts, end] of [
+    [['后来', '有一个', '有一个', '朋友来了。'], 1],
+    [['他', '是', '一个', '是', '一个', '老师。'], 2],
+    [['我', '不', '知道', '我', '不', '知道', '怎么回事。'], 2],
+    [['他们', '没办法', '没办法', '去看电视。'], 1],
+    [['引导了', '一些', '一些', '人去看。'], 1],
+    [['我', '最近', '最近', '感觉很好。'], 1],
+  ] as [string[], number][]) {
+    const tokens = timed(parts)
+    const more = extra(tokens)
+    assert.equal(more.length, 1, parts.join('|'))
+    assert.equal(more[0].reviewFirst, true)
+    assert.equal(more[0].end, end, parts.join('|'))
+    assert.equal(selectRows(new Set(), more, true).size, 0)
+    assert.deepEqual(edit(initial(tokens), roughAction(more)).tokens, tokens)
+  }
+  for (const parts of [
+    ['他们', '一个', '一个', '走进来。'],
+    ['我们', '一步', '一步', '往前走。'],
+    ['一共', '三十三', '三十三', '个人。'],
+    ['付了', '一百块', '一百块', '给他。'],
+    ['电话是', '一二三', '一二三', '四五六。'],
+    ['他是', '第一名', '第一名', '真棒。'],
+    ['我们', '星期一', '星期一', '去开会。'],
+    ['电话是', '幺一一', '幺一一', '接线员。'],
+    ['往前', '走一步', '走一步', '再停下。'],
+    ['我们', '下周一', '下周一', '起床。'],
+    ['价格', '就是一', '就是一', '百块钱。'],
+    ['真的', '没有', '没有', '这回事。'],
+    ['这里', '很多', '很多', '人来过。'],
+    ['他说：', '我不要', '我不要', '回家。'],
+  ])
+    assert.deepEqual(extra(timed(parts)), [], parts.join('|'))
+})
+
+test('the wider phrases never change default proposals or replace a filler edit', () => {
+  const filler = timed(['后来', '呃', '有一个', '呃', '有一个', '朋友来了。'])
+  const found = roughItems(filler, [], { ...options, fillers: ['呃'] })
+  assert.deepEqual(
+    found.map((r) => [r.kind, r.start]),
+    [
+      ['filler', 1],
+      ['filler', 3],
+    ],
+  )
+  const spoken = timed(['我', '不', '知道', '我', '不', '知道', '怎么回事。'])
+  const hits = [{ start: 0, end: 2, reason: 'model' }]
+  assert.deepEqual(filterModelRetakes(spoken, hits), hits)
+  assert.deepEqual(roughItems(spoken), [])
 })

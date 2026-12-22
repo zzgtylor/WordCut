@@ -6,12 +6,19 @@ import {
   draftMessage,
   listDrafts,
   loadDraft,
+  NeedsOriginal,
   type DraftProject,
   type DraftSummary,
 } from './drafts'
 import { fmt } from './edl'
 import { tr, language } from './i18n'
+import { keepStorage, storageState, type StorageState } from './storage'
 import './drafts.css'
+
+const size = (bytes: number) =>
+  bytes >= 2 ** 30
+    ? (bytes / 2 ** 30).toFixed(1) + ' GiB'
+    : Math.max(1, Math.round(bytes / 2 ** 20)) + ' MiB'
 
 type Props = {
   currentId: string
@@ -25,9 +32,14 @@ export function DraftDialog({ currentId, currentRevision, close, load }: Props) 
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
+  const [space, setSpace] = useState<StorageState>()
+  const [declined, setDeclined] = useState(false)
   const cancel = useRef<AbortController | null>(null)
   useEffect(() => {
     let active = true
+    void storageState().then((state) => {
+      if (active) setSpace(state)
+    })
     listDrafts()
       .then((items) => {
         if (active) setRows(items)
@@ -59,7 +71,10 @@ export function DraftDialog({ currentId, currentRevision, close, load }: Props) 
     try {
       if (remove) {
         await deleteDraft(row.id, row.revision)
-        if (!signal.aborted) setRows((items) => items?.filter((item) => item.id !== row.id) ?? [])
+        if (!signal.aborted) {
+          setRows((items) => items?.filter((item) => item.id !== row.id) ?? [])
+          setSpace(await storageState())
+        }
       } else {
         const project = await loadDraft(
           row.id,
@@ -77,7 +92,15 @@ export function DraftDialog({ currentId, currentRevision, close, load }: Props) 
         } else load(project)
       }
     } catch (e) {
-      if (!signal.aborted) setError(draftMessage(e))
+      if (signal.aborted) return
+      // The cache may be gone although the list still expected it. Offer the
+      // file picker for exactly the sources this draft is missing.
+      if (e instanceof NeedsOriginal)
+        setRows(
+          (items) =>
+            items?.map((item) => (item.id === row.id ? { ...item, external: e.missing } : item)) ?? null,
+        )
+      setError(draftMessage(e))
     } finally {
       if (!signal.aborted) {
         setBusy('')
@@ -99,6 +122,44 @@ export function DraftDialog({ currentId, currentRevision, close, load }: Props) 
           'Edits are stored here. Some drafts need the originals again. Clearing site data or closing a private session removes drafts. Keep your originals and JSON backups.',
         )}
       </p>
+      {space && (
+        <p className="draft-space">
+          {space.usage !== undefined &&
+            space.free !== undefined &&
+            tr(
+              `本站已用 ${size(space.usage)}，浏览器估计还可用 ${size(space.free)}。`,
+              `This site uses ${size(space.usage)}. The browser estimates ${size(space.free)} left. `,
+            )}
+          {space.persisted ? (
+            tr('浏览器不会自动清理草稿。', 'The browser will not clear drafts by itself.')
+          ) : (
+            <>
+              {tr(
+                '空间紧张时，浏览器可能自动清理草稿。',
+                'The browser may clear drafts when space runs low. ',
+              )}
+              {declined ? (
+                <span role="status">
+                  {tr('浏览器未同意长期保留，请备份 JSON。', 'The browser declined. Back up JSON instead.')}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() =>
+                    void keepStorage().then(async (kept) => {
+                      setDeclined(!kept)
+                      setSpace(await storageState())
+                    })
+                  }
+                >
+                  {tr('申请长期保留', 'Ask to keep them')}
+                </button>
+              )}
+            </>
+          )}
+        </p>
+      )}
       {busy && (
         <div className="draft-busy" role="status">
           <LoaderCircle className="spin" size={16} />

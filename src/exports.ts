@@ -30,6 +30,16 @@ function escapeText(s: string) {
   return s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
 
+// SRT has no escape syntax, and players such as FFmpeg show "AT&amp;T" as is.
+// Escape only what a parser would otherwise drop as a tag, decode as an entity
+// or read as a time line. WebVTT requires the full set.
+function srtText(s: string) {
+  return s
+    .replace(/&(?=(?:amp|lt|gt|quot|nbsp|#39);)/gi, '&amp;')
+    .replace(/<(?=\/?(?:[a-z]|\d{2,}:)[^>]*>)/gi, '&lt;')
+    .replaceAll('-->', '--&gt;')
+}
+
 function xml(s: string) {
   return escapeText(clean(s)).replaceAll('"', '&quot;').replaceAll("'", '&apos;')
 }
@@ -96,10 +106,11 @@ export function captions(tokens: Token[], plan: Plan, format: Subtitle): string 
         'Restore at least one spoken word before exporting captions.',
       ),
     )
+  const escape = format === 'srt' ? srtText : escapeText
   const blocks = rows.map((cue, i) => {
     const when = timestamp(cue.start, format) + ' --> ' + timestamp(cue.end, format)
     const body = (cue.speaker ? '[' + cue.speaker + '] ' : '') + cue.text
-    return (format === 'srt' ? String(i + 1) + '\n' : '') + when + '\n' + escapeText(wrapSubtitle(body))
+    return (format === 'srt' ? String(i + 1) + '\n' : '') + when + '\n' + escape(wrapSubtitle(body))
   })
   return (format === 'vtt' ? 'WEBVTT\n\n' : '') + blocks.join('\n\n') + '\n\n'
 }

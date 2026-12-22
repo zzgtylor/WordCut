@@ -1,3 +1,4 @@
+import { parseCaptions } from '../src/intake'
 import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
 import { buildPlan, edit, initial, tokenize, type Plan, type Token } from '../src/edl'
@@ -48,6 +49,26 @@ test('WebVTT separates speakers, escapes markup and prevents fake cue injection'
   assert.equal(vtt.match(/-->/g)?.length, 3)
   assert.ok(vtt.includes('[Host &gt;] Look &lt;b&gt; &amp; 12 --&gt;'))
   assert.ok(vtt.endsWith('[Guest] 好。\n\n'))
+})
+test('SRT keeps a plain ampersand because players show entities literally, and still reimports exactly', () => {
+  const said = ['AT&T Q&A, 3 < 5 > 2.', 'Use <b> or &lt; here.', 'Then 12 --> 13.']
+  const lines = tokenize(
+    said.map((text, i) => ({ start: i, end: i + 1, speaker: 'R&D', text })),
+    3,
+  )
+  const srt = captions(lines, buildPlan(lines, 3), 'srt')
+  assert.ok(srt.includes('[R&D] AT&T Q&A, 3 < 5 > 2.'), srt)
+  // Only text a parser would swallow as a tag, entity or time line is escaped.
+  assert.ok(srt.includes('Use &lt;b> or &amp;lt; here.'), srt)
+  assert.equal(srt.match(/-->/g)?.length, 3)
+  for (const format of ['srt', 'vtt'] as const) {
+    const back = parseCaptions(captions(lines, buildPlan(lines, 3), format), 3)
+    assert.deepEqual(
+      back.map((w) => [w.speaker, w.text]),
+      said.map((text) => ['R&D', text]),
+      format,
+    )
+  }
 })
 test('millisecond rounding carries across hours and does not collapse positive-length cues', () => {
   const lines = tokenize([{ text: '开始', start: 3599.9999, end: 3600.5851, speaker: 'A' }], 3601)
@@ -185,12 +206,17 @@ test('wrap mixed subtitles after shortening a gap without changing clocks or bre
       .map((x) => x.split('\n')[1]),
     ['00:00:00,000 --> 00:00:01,000', '00:00:01,250 --> 00:00:04,250', '00:00:04,250 --> 00:00:04,750'],
   )
-  assert.equal(vtt, 'WEBVTT\n\n' + srt.replace(/^\d+\n/gm, '').replace(/:(\d\d),(\d{3})/g, ':$1.$2'))
+  // Same cues and line breaks. Only WebVTT needs every special character escaped.
+  const plain = (s: string) => s.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
+  assert.equal(
+    plain(vtt),
+    'WEBVTT\n\n' + plain(srt.replace(/^\d+\n/gm, '').replace(/:(\d\d),(\d{3})/g, ':$1.$2')),
+  )
   const body = srt.split('\n\n')[1].split('\n').slice(2)
   assert.equal(body.length, 2, body.join('|'))
   assert.equal(
     body.join(''),
-    '[小林 &amp; Ana] 请打开最新版本的WordCut👩🏽‍💻，看看Cafe\u0301里的〈视频〉和 &lt;A&amp;B&gt;。',
+    '[小林 & Ana] 请打开最新版本的WordCut👩🏽‍💻，看看Cafe\u0301里的〈视频〉和 &lt;A&B>。',
   )
   assert.ok(body.some((line) => line.includes('WordCut')))
   assert.ok(body.some((line) => line.includes('👩🏽‍💻，')))
