@@ -91,6 +91,19 @@
   background: #f0fbf7;
   border-color: #c3e9da;
 }
+.review-scans {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.review-scan {
+  flex-wrap: nowrap;
+  text-align: left;
+  white-space: normal;
+}
+.review-scan svg {
+  flex: none;
+}
 .review-scan,
 .review-status {
   font-size: 0.82rem;

@@ -33,23 +33,24 @@
 1. 用上面的中英字幕示例搜索「面包店」。第一次命中的字幕从 6.973 秒到 10.047 秒。按退格键会先显示整段字幕和成片时长变化。两者相差约 0.16 秒，来自字词之间的空白和保留的起音。请先试听。译文的位置只能作为参考。
 2. 在确认框点「逐字对齐」。编辑器按文字估计时间，保留选区外沿。点一个字，试听它和相邻的字。可以拖动分界、输入精确到毫秒的时间或按波形重新估算。静音点也可能落在词里。「应用对齐」后，检查重新选中的几个字，再决定是否删除。
 3. 想改错别字，双击或选中连续文字后按回车。回车保存，Esc 取消。文字变化只影响文稿和字幕。字数改变时可以重新对齐。左右键移动文字光标，按住 Shift 扩展选区。用鼠标拖动已选文字会同步移动声音和画面。
-4. 选择「剪口微调 → 自动优化剪口」，循环试听再应用。多处剪辑可直接打开「复核剪口」，从此处连播或为待复核项寻找更安静的分界。逐个接受或恢复。只在这次窗口中保留复核进度。点击「应用复核」一次提交所有改动，撤销一次即可恢复。
+4. 选择「剪口微调 → 自动优化剪口」，循环试听再应用。多处剪辑可直接打开「复核剪口」，从此处连播。如果剪在一句话中间，点「让模型听剪口」：SenseVoice 在本机听每处剪口前后的字，发现旁边的字被剪伤或留下残音时，建议更清楚的分界。约四分之一的建议可能反而更差，请逐处试听。首次使用需下载模型。也可以只找更安静的分界。试听后逐个接受、全部接受或恢复。只在这次窗口中保留复核进度。点击「应用复核」一次提交所有改动，撤销一次即可恢复。
 
 请选同一人、同一来源的连续文字。每次最多 180 秒、240 项。先恢复选区内的删减，避开锁定发言和已标出的停顿。每项至少需 20 毫秒。粗剪提示共用时间戳时，可跳到对齐窗口，离开前未应用的选择会清除。对齐后再运行粗剪。
 
 遇到「这段剪掉重来」这类明确指令时，如果能分清同一人刚录的短句，粗剪会提供「只剪指令」和「连同上一句」。先试听，再勾选。切换范围会清除这条的确认，下一遍保留。
 
-### 十二个工具
+### 工具一览
 
 | 入口 | 操作和边界 |
 | --- | --- |
-| 导入 → 本地转写 → 运行模式 | 默认使用 CPU 兼容模式和 Whisper Base。开始识别后显示运行模式、当前段数和已用时间。Tiny 占用更小，Small 更准，耗时约为 Base 的 3 倍。可以尝试 WebGPU，失败时回到 CPU。先试剪 60 秒适合检查识别质量。 |
+| 导入 → 本地转写 → 运行模式 | 默认使用 CPU 兼容模式。中文界面在电脑上默认用 SenseVoice，其他情况默认用 Whisper Base。开始识别后显示运行模式、当前段数和已用时间。Tiny 占用更小。Whisper 可以尝试 WebGPU，失败时回到 CPU。先试剪 60 秒适合检查识别质量。                  |
 | 停顿检查 | 检测时间戳空白中的声音，跳过有风险的批量缩短。语音、音乐、噪声都可能触发提示。请试听后决定是否剪掉。它也会漏掉很轻的声音。 |
 | 选中内容 → 重新转写 | 先试听，再用本地模型处理选区。确认后只替换该段文稿。先恢复段内的删除和已缩短的停顿。重叠发言保持保护。 |
 | 剪口微调与波形剪辑 | 先删文字或缩短停顿，再循环试听，滑杆每步 1 毫秒，按钮每步 10 毫秒。没转成字的声音可直接点播放栏的「波形剪辑」处理。 |
 | 剪切片段、复制片段、粘贴 | 声音和画面随文字一起移动。剪切用 ⌘ / Ctrl + X。媒体剪贴板只对当前打开的工程有效。系统剪贴板只复制保留文字，关闭页面前先粘贴要用的片段。 |
 | 重排段落 | 支持拖动、上下按钮和键盘。拖动只改变待确认的顺序，确认后可用 ⌘ / Ctrl + Z 撤销。共享同一音轨的重叠发言不能从中间拆开。 |
 | 说话人 → 自动区分 | 用本机声纹模型分组，人数可自动判断或指定 1–10 人。模型无法加载时改按音高与音色分组，并会提示。试听并改正分组，再应用标签。短句、相似声线和背景噪声会降低准确性。 |
+| 快捷剪辑 → 检查明显更轻的话 | 只在有明显更轻的段落时出现，长录音要等音量读完。在本机比较声音，列出音量更轻、声音又和主讲人不同的段落，例如电视声或旁人说话。先试听，再选「只去掉文字」（声音和时长不变）或「剪掉这些段落」。和主讲人同时响起的背景声无法分开。离麦克风远的嘉宾也可能被列出。 |
 | 导入 → 选择 SRT / VTT | 用 UTF-8 字幕配对原片。默认以整句的起止时间剪辑，导入不会猜每个词的时间。需要细剪时重新转写该句，或直接导入逐词 JSON。 |
 | 自定义词库 | 每行一条规则，如 `Word Cat => WordCut`。先看匹配，取消误中的条目，再应用。修改影响文稿和字幕，原声保持不变。点「保存词库」后可在同一浏览器、同一站点复用。 |
 | 导出 → MP4 → 烧录字幕 | 选择半透明底、白字描边或金色描边，可调字号、位置和说话人姓名。字幕按剪后时间绘制，烧录后无法在播放器中单独关闭。需浏览器支持视频解码和 H.264 编码。 |
@@ -93,7 +94,7 @@ To try the same edit using translated captions, import [before.mp4](../public/ex
 1. Import [before.mp4](../public/examples/before.mp4) with [before.zh.srt](../public/examples/before.zh.srt). Search for **面包店** (bakery) and press Backspace. The first hit shares a 3.074-second cue. Check the preview before cutting. The output can shrink more because gaps between words also affect the join. This translation follows English audio.
 2. Choose **Align words**. Listen to a unit or a pair. Drag a boundary or type seconds to three decimal places. **Snap all to dips** looks for nearby quiet points. A quiet point can fall inside speech. Apply timing, check the reselected words and listen before deleting them. The outer edges stay fixed.
 3. Double-click or select a phrase and press Enter to correct it. Enter saves and Escape cancels. The recording stays intact. If the number of units changes, align again. With text selected, arrows move by word and Shift extends the selection. Drag an existing selection to move its sound and picture.
-4. Try **Fine trim → Optimize cut** and loop the preview. For several cuts, choose **Review cuts → Play through**. You can request quieter edges, discard a suggestion, accept a cut or restore the original media. Decisions last for this dialog. **Apply review** commits changes together. Undo once to reverse them.
+4. Try **Fine trim → Optimize cut** and loop the preview. For several cuts, choose **Review cuts → Play through**. For cuts inside a sentence, choose **Let the speech model find clearer edges**. SenseVoice hears the words around each cut on your device and suggests other edges where a neighboring word is damaged or a removed one can still be heard. About one suggestion in four can make it worse, so listen to each. The first use downloads the model. You can also ask for quieter edges only. Listen, then accept suggestions one by one or all at once, discard them, or restore the original media. Decisions last for this dialog. **Apply review** commits changes together. Undo once to reverse them.
 
 For explicit Mandarin discard cues such as “这段剪掉重来”, Rough Cut offers **Cue only** or **Include take** when it can isolate the same speaker’s previous short phrase. Preview before selecting the cut. Changing its scope clears your selection and keeps the replacement take.
 
@@ -103,13 +104,14 @@ Choose a continuous passage within one speaker and source, up to 180 seconds and
 
 | Where | What to expect |
 | --- | --- |
-| Import → On device → Processing mode | CPU compatibility and Whisper Base are the defaults. Follow the active engine, segment number and elapsed time as transcription runs. Tiny uses less memory. Small is more accurate and takes about three times as long as Base. Try WebGPU for acceleration with CPU fallback. Preview the first minute to check quality. |
+| Import → On device → Processing mode | CPU compatibility is the default. The default model is Whisper Base, or SenseVoice on computers when the interface is Chinese. Follow the active engine, segment number and elapsed time as transcription runs. Tiny uses less memory. Whisper can try WebGPU for acceleration with CPU fallback. Preview the first minute to check quality.                                                                                    |
 | Gap review | Activity in an untimed stretch can protect it from batch shortening. Listen before opting in. Music and noise can trigger flags and quiet speech can be missed. |
 | Select → Retranscribe | Listen, transcribe locally and apply the reviewed passage. Restore deletions and shortened gaps inside the selection first. Shared speech stays protected. |
 | Fine trim and waveform cut | Loop a splice after removing words or shortening a pause. Sliders move in 1 ms steps and buttons move 10 ms. Choose **Waveform cut** to remove unlabelled sounds. |
 | Cut, copy and paste | Use ⌘ / Ctrl + X to cut. Media travels with the words inside the open project. The system clipboard receives only retained text. Paste media before closing the project. |
 | Arrange paragraphs | Use drag handles, arrow buttons or the keyboard. Confirm and use ⌘ / Ctrl + Z to undo. Avoid splitting overlapping voices that share a single track. |
 | Speakers → Detect speakers | Groups passages with an on-device voice model. Choose Auto or 1–10 speakers. If the model cannot load, pitch and timbre are compared instead and the dialog says so. Listen, relabel and apply. Short turns, noisy speech and similar voices need review. |
+| Quick edits → Check much quieter passages | Shown only when some passages are much quieter, for a long recording once its volume has been read. Compares voices on your device and lists passages that are quieter and in another voice than the main speakers, such as a television or people nearby. Listen, then choose **Remove words only**, which keeps the sound and the timing, or **Cut passages**. A background voice under the speaker’s own cannot be separated. A guest far from the microphone can be listed too. |
 | Import → Choose SRT / VTT | Pair UTF-8 captions with the original. Each cue is a single editable unit. Retranscribe it or import word JSON for finer timing. |
 | Glossary | Enter one rule per line, such as `Word Cat => WordCut`. Review exceptions before applying. Only the text and captions change. Save explicitly to reuse on this browser and origin. |
 | Export → MP4 → Burn captions | Choose soft box, outline or gold, adjust size, position and speaker labels. Burned captions are permanent. The browser needs video decoding and H.264 encoding support. |

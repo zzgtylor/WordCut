@@ -57,23 +57,24 @@ function merge(prints: VoicePrint[], done: (clusters: Cluster[], best: number) =
   return clusters
 }
 
-/** Group passages by voice. A few stray seconds do not become a speaker. */
-export function groupVoices(prints: VoicePrint[], count = 0): { groups: number[]; uncertain: boolean[] } {
-  if (!prints.length) return { groups: [], uncertain: [] }
-  const all = prints.map((p) => ({ ...p, vector: unit(p.vector) }))
-  // An even step can hit the same person every time when people take turns.
-  const step = all.length / SAMPLE
-  const sample =
-    step <= 1
-      ? all
-      : Array.from({ length: SAMPLE }, (_, i) => all[Math.floor((i + ((i * 0.618034) % 1)) * step)])
+/** Take at most this many from the whole list. An even step could hit the same
+ * person every time when people take turns. */
+export function spread<T>(all: T[], most: number): T[] {
+  const step = all.length / most
+  return step <= 1
+    ? all
+    : Array.from({ length: most }, (_, i) => all[Math.floor((i + ((i * 0.618034) % 1)) * step)])
+}
+
+/** Learn the voices from a bounded sample of unit-length prints. */
+function learn(all: VoicePrint[], count: number): Cluster[] {
+  const sample = spread(all, SAMPLE)
   const total = sample.reduce((sum, p) => sum + p.weight, 0)
   const enough = Math.min(4, total * 0.1)
   const people = (clusters: Cluster[]) => clusters.filter((c) => c.weight >= enough)
   const largest = (clusters: Cluster[], n: number) =>
     clusters.sort((a, b) => b.weight - a.weight).slice(0, n)
 
-  let voices: Cluster[]
   if (count) {
     // Prefer the most merged result that still has this many real voices.
     let kept: Cluster[] | undefined
@@ -81,12 +82,30 @@ export function groupVoices(prints: VoicePrint[], count = 0): { groups: number[]
       if (people(clusters).length === count) kept = clusters.slice()
       return clusters.length <= count
     })
-    voices = largest(kept ? people(kept) : rest, count)
-  } else {
-    const clusters = merge(sample, (_, best) => best < SAME_VOICE)
-    const real = people(clusters)
-    voices = largest(real.length ? real : clusters, real.length ? MAX_SPEAKERS : 1)
+    return largest(kept ? people(kept) : rest, count)
   }
+  const clusters = merge(sample, (_, best) => best < SAME_VOICE)
+  const real = people(clusters)
+  return largest(real.length ? real : clusters, real.length ? MAX_SPEAKERS : 1)
+}
+
+/** Compare a print with every voice that has a real share of these prints. */
+export function likeness(prints: VoicePrint[]) {
+  const voices = learn(
+    prints.map((p) => ({ ...p, vector: unit(p.vector) })),
+    0,
+  )
+  return (vector: Float32Array) => {
+    const v = unit(vector)
+    return Math.max(-1, ...voices.map((voice) => dot(voice.center, v)))
+  }
+}
+
+/** Group passages by voice. A few stray seconds do not become a speaker. */
+export function groupVoices(prints: VoicePrint[], count = 0): { groups: number[]; uncertain: boolean[] } {
+  if (!prints.length) return { groups: [], uncertain: [] }
+  const all = prints.map((p) => ({ ...p, vector: unit(p.vector) }))
+  const voices = learn(all, count)
   const groups: number[] = []
   const uncertain = all.map((p) => {
     const scores = voices.map((v) => dot(v.center, p.vector))

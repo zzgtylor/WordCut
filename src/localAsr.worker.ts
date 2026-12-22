@@ -2,9 +2,19 @@ import { pipeline, Tensor, type AutomaticSpeechRecognitionPipeline } from '@hugg
 import { InferenceSession, Tensor as OrtTensor } from 'onnxruntime-web'
 import { whisperSamples } from './localAsrAudio'
 import { recognizeSpeech, type Activity, type Decoded } from './recognize'
-import { features, readMeta, readTokens, SENSE_LANGUAGES, senseWords, WITH_PUNCTUATION } from './senseVoice'
+import {
+  expectedTokens,
+  features,
+  pathLoss,
+  PLAIN,
+  readMeta,
+  readTokens,
+  SENSE_LANGUAGES,
+  senseWords,
+  WITH_PUNCTUATION,
+} from './senseVoice'
 import { openActivity } from './speechActivity'
-import type { AsrRequest, AsrResponse } from './localAsr'
+import type { AsrRequest, AsrResponse, HearRequest } from './localAsr'
 import { isLocalModel, modelPath, isModelCached, trackModel } from './localModel'
 import { cachedFile, runtimeBinary, useLocalFiles } from './speechRuntime'
 import manifest from './localModels.json' with { type: 'json' }
@@ -12,6 +22,7 @@ import manifest from './localModels.json' with { type: 'json' }
 const send = (msg: AsrResponse) => self.postMessage(msg)
 let engine: AutomaticSpeechRecognitionPipeline
 let decode: (samples: Float32Array) => Promise<Decoded>
+let sense: Awaited<ReturnType<typeof openSense>>
 let activity: Activity | undefined
 let language: string, fallback: string
 /** The language SenseVoice heard last. It decides again for every passage. */
@@ -41,8 +52,10 @@ async function load(args: Extract<AsrRequest, { type: 'load' }>) {
   const progress = trackModel(model, cached, (data) => send({ type: 'loading', device, ...data }))
   wasm.wasmBinary = await runtimeBinary(args.base, progress)
   try {
-    if (model === 'sense') decode = await openSense(modelPath(model, args.base), progress)
-    else
+    if (model === 'sense') {
+      sense = await openSense(modelPath(model, args.base), progress)
+      decode = decodeSense
+    } else
       engine = await pipeline<'automatic-speech-recognition'>(
         'automatic-speech-recognition',
         manifest.models[model].name,
@@ -58,6 +71,7 @@ async function load(args: Extract<AsrRequest, { type: 'load' }>) {
   } finally {
     wasm.wasmBinary = undefined
   }
+  if (args.listen) return
   if (model !== 'sense') decode = decodeWhisper
   activity = await openActivity(args.base).catch(() => undefined)
   language =
@@ -94,21 +108,33 @@ async function openSense(path: string, progress: (file: string, bytes: number) =
   const meta = readMeta(model)
   const session = await InferenceSession.create(model, { executionProviders: ['wasm'] })
   const int = (value: number) => new OrtTensor('int32', Int32Array.of(value), [1])
-  return async (samples: Float32Array): Promise<Decoded> => {
+  /** Raw scores for every 60 ms. They are only valid inside `use`. */
+  return async <T>(
+    samples: Float32Array,
+    { language, style }: { language?: string; style: number },
+    use: (scores: Float32Array, size: number, tokens: string[]) => T,
+  ) => {
     const { data, frames } = features(samples, meta)
-    if (!frames) return { text: '', chunks: [] }
+    if (!frames) return use(new Float32Array(), tokens.length, tokens)
     const { logits } = await session.run({
       x: new OrtTensor('float32', data, [1, frames, data.length / frames]),
       x_length: int(frames),
-      language: int(SENSE_LANGUAGES[language] ?? 0),
-      text_norm: int(WITH_PUNCTUATION),
+      language: int(SENSE_LANGUAGES[language ?? 'auto'] ?? 0),
+      text_norm: int(style),
     })
-    const result = senseWords(logits.data as Float32Array, logits.dims[2], tokens, samples)
+    const result = use(logits.data as Float32Array, logits.dims[2], tokens)
     logits.dispose()
-    heard = result.language ?? heard
-    send({ type: 'pass' })
     return result
   }
+}
+
+async function decodeSense(samples: Float32Array): Promise<Decoded> {
+  const result = await sense(samples, { language, style: WITH_PUNCTUATION }, (scores, size, tokens) =>
+    senseWords(scores, size, tokens, samples),
+  )
+  heard = result.language ?? heard
+  send({ type: 'pass' })
+  return result
 }
 
 async function decodeWhisper(samples: Float32Array): Promise<Decoded> {
@@ -124,12 +150,27 @@ async function decodeWhisper(samples: Float32Array): Promise<Decoded> {
   return output
 }
 
-self.onmessage = async ({ data }: MessageEvent<AsrRequest>) => {
+self.onmessage = async ({ data }: MessageEvent<AsrRequest | HearRequest>) => {
   try {
     if (data.type === 'load') {
       await load(data)
       send({ type: 'result', chunks: [] })
       return
+    }
+    if (data.type === 'expect') {
+      const { samples, words } = data
+      const result = await sense(samples, { style: PLAIN }, (scores, size, tokens) =>
+        expectedTokens(scores, size, tokens, words),
+      )
+      return send({ type: 'expected', ...result })
+    }
+    if (data.type === 'compare') {
+      const { language, ids } = data.expected
+      const style = { language, style: PLAIN }
+      return send({
+        type: 'loss',
+        loss: await sense(data.samples, style, (scores, size) => pathLoss(scores, size, ids)),
+      })
     }
     const samples = whisperSamples(data.pcm, data.rate)
     const before = language

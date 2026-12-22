@@ -107,7 +107,7 @@ export function validateArrangement(doc: Arrangement, durations: number[]) {
 }
 
 type TimedSpan = Span & { offset: number; stop: number }
-function timed(sequence: Span[]) {
+export function timed(sequence: Span[]) {
   let pos = 0
   return sequence.map((s) => {
     const offset = pos
@@ -354,7 +354,10 @@ function audioView(sources: AudioSource[], sequence: Span[]): AudioSource {
   const length = Math.round(duration * sampleRate)
   const peaks = new Float32Array(Math.min(180000, Math.max(256, Math.ceil(duration * 100))))
   const rates = new Map<number, ReturnType<typeof converter>>()
+  const complete = () => active.every((source) => source.peaksReady?.() !== false)
+  let whole = false
   function refresh() {
+    whole = complete()
     let n = 0
     for (let i = 0; i < peaks.length; i++) {
       const time = ((i + 0.5) * duration) / peaks.length
@@ -373,6 +376,11 @@ function audioView(sources: AudioSource[], sequence: Span[]): AudioSource {
     length,
     duration,
     peaks,
+    peaksReady() {
+      // A recording can be complete without anybody listening here.
+      if (!whole && complete()) refresh()
+      return whole
+    },
     onPeaks(cb) {
       const cleanup = active.map((source) =>
         source.onPeaks?.(() => {

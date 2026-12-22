@@ -60,6 +60,7 @@ export type DialogName =
   | 'wave'
   | 'terms'
   | 'voices'
+  | 'background'
   | 'highlights'
   | 'import'
   | 'export'

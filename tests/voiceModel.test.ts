@@ -1,36 +1,11 @@
-import test, { type TestContext } from 'node:test'
+import test from 'node:test'
 import assert from 'node:assert/strict'
 import { openVoiceModel } from '../src/voiceModel'
 import { modelMB } from '../src/localModel'
 import type { VoiceRequest, VoiceResponse } from '../src/voicePrint.worker'
+import { fakeWorker } from './fakeWorker'
 
-function simulate(t: TestContext, respond: (msg: VoiceRequest, reply: (r: VoiceResponse) => void) => void) {
-  const state = { opened: 0, closed: 0 }
-  class FakeWorker {
-    onmessage?: ((e: { data: VoiceResponse }) => void) | null
-    constructor() {
-      state.opened++
-    }
-    postMessage(msg: VoiceRequest) {
-      respond(msg, (data) => queueMicrotask(() => this.onmessage?.({ data })))
-    }
-    terminate() {
-      state.closed++
-    }
-  }
-  for (const [key, value] of Object.entries({
-    Worker: FakeWorker,
-    document: { baseURI: 'https://example.org/WordCut/' },
-  })) {
-    const prev = Object.getOwnPropertyDescriptor(globalThis, key)
-    Object.defineProperty(globalThis, key, { configurable: true, value })
-    t.after(() => {
-      if (prev) Object.defineProperty(globalThis, key, prev)
-      else Reflect.deleteProperty(globalThis, key)
-    })
-  }
-  return state
-}
+const simulate = fakeWorker<VoiceRequest, VoiceResponse>
 
 test('the voice model returns one vector per passage and closes on request', async (t) => {
   const state = simulate(t, (msg, reply) =>

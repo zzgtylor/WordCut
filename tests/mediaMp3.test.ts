@@ -10,6 +10,8 @@ import {
   type EncodedPacket,
 } from 'mediabunny'
 import { makeTrack } from '../src/media'
+import { renderTrack } from '../src/sequence'
+import { wholeOverview } from '../src/source'
 
 // Exercise the real MP3 demuxer and paged import in Node without requiring
 // WebCodecs. Only decoding is stubbed. Mark the last packet in the fake PCM.
@@ -513,3 +515,47 @@ for (const mode of ['ok', 'advanced'] as const) {
     },
   )
 }
+
+test('waiting for the whole overview ends once it is filled, given up or cancelled', async (t) => {
+  const open = async () => (await makeTrack(recording('cbr', 12000))).buffer
+  const never = new AbortController().signal
+  const track = await makeTrack(recording('cbr', 12000))
+  const source = track.buffer
+  // Two recordings in one document share the same reader of the overview.
+  const view = renderTrack(
+    [track],
+    [
+      { asset: 0, start: 0, end: 100 },
+      { asset: 0, start: source.duration - 100, end: source.duration },
+    ],
+  ).buffer
+  try {
+    assert.equal(source.peaksReady!(), false)
+    assert.equal(view.peaksReady!(), false)
+    await wholeOverview(source, never)
+    assert.equal(source.peaks.at(-1), 0.25)
+    assert.equal(view.peaksReady!(), true)
+    assert.ok(view.peaks.at(-1)! > 0)
+    await wholeOverview(source, never)
+    await wholeOverview(view, never)
+    await wholeOverview({ ...source, onPeaks: undefined, peaksReady: undefined }, never)
+  } finally {
+    source.dispose?.()
+  }
+
+  const cancelled = await open()
+  const controller = new AbortController()
+  const wait = wholeOverview(cancelled, controller.signal)
+  controller.abort()
+  await assert.rejects(wait, { name: 'AbortError' })
+  await assert.rejects(wholeOverview(cancelled, controller.signal), { name: 'AbortError' })
+  cancelled.dispose?.()
+
+  const broken = await open()
+  t.mock.method(AudioSampleSink.prototype, 'samples', () => {
+    throw new Error('broken')
+  })
+  await wholeOverview(broken, never)
+  assert.equal(broken.peaksReady!(), true)
+  broken.dispose?.()
+})

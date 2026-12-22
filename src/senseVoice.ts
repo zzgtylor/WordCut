@@ -23,6 +23,8 @@ export type SenseDecoded = Decoded & { chunks: Chunk[]; language?: string }
 export const SENSE_LANGUAGES: Record<string, number> = { auto: 0, zh: 3, en: 4, yue: 7, ja: 11, ko: 12 }
 /** Numbers as digits, with punctuation. */
 export const WITH_PUNCTUATION = 14
+/** Every word as it sounds. */
+export const PLAIN = 15
 
 /** The normalization values are stored as text at the end of the model. */
 export function readMeta(model: Uint8Array): SenseMeta {
@@ -273,4 +275,97 @@ export function senseWords(
     chunks,
     language: chunks.length ? language : undefined,
   }
+}
+
+function strongest(scores: Float32Array, size: number, frame: number) {
+  let best = 0
+  for (let i = 1; i < size; i++) if (scores[frame * size + i] > scores[frame * size + best]) best = i
+  return best
+}
+/** Marks between clauses depend on the sentence, which a cut changes. */
+const SENTENCE = /^[\s,.!?;:，。！？；：、…]+$/u
+const letters = (text: string) => [...text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')]
+
+export type Expected = { ids: number[]; language?: string }
+
+/** The model's own tokens for the kept words of a passage, matched by their
+ * text. `found` is the share of kept letters that the model read the same. */
+export function expectedTokens(
+  scores: Float32Array,
+  size: number,
+  tokens: string[],
+  words: { text: string; kept: boolean }[],
+): Expected & { found: number } {
+  const language = /^<\|([a-z]{2,3})\|>$/.exec(tokens[strongest(scores, size, 0)] ?? '')?.[1]
+  // Only the first letter of a token carries its id. An apostrophe goes with the
+  // letter before it, a separate word boundary with the one after it.
+  const heard: { letter: string; ids: number[] }[] = []
+  let ahead: number[] = []
+  let last = 0
+  for (let t = TAGS; t < scores.length / size; t++) {
+    const id = strongest(scores, size, t)
+    const text = tokens[id] ?? ''
+    if (id && id !== last && !/^<.*>$/.test(text) && !SENTENCE.test(text)) {
+      const spelled = letters(text)
+      if (spelled.length) {
+        spelled.forEach((letter, i) => heard.push({ letter, ids: i ? [] : [...ahead, id] }))
+        ahead = []
+      } else if (text.startsWith('▁') || ahead.length || !heard.length) ahead.push(id)
+      else heard.at(-1)!.ids.push(id)
+    }
+    last = id
+  }
+  const wanted = words.flatMap(({ text, kept }) => letters(text).map((letter) => ({ letter, kept })))
+  const rows = Array.from({ length: wanted.length + 1 }, (_, i) =>
+    Array.from({ length: heard.length + 1 }, (_, j) => (i ? (j ? 0 : i) : j)),
+  )
+  const swap = (i: number, j: number) =>
+    rows[i - 1][j - 1] + +(wanted[i - 1].letter !== heard[j - 1].letter)
+  for (let i = 1; i <= wanted.length; i++)
+    for (let j = 1; j <= heard.length; j++)
+      rows[i][j] = Math.min(swap(i, j), rows[i - 1][j] + 1, rows[i][j - 1] + 1)
+  const ids: number[] = []
+  let same = 0
+  for (let i = wanted.length, j = heard.length; i && j;) {
+    if (rows[i][j] === swap(i, j)) {
+      i--
+      j--
+      if (!wanted[i].kept) continue
+      if (wanted[i].letter === heard[j].letter) same++
+      ids.unshift(...heard[j].ids)
+    } else if (rows[i][j] === rows[i - 1][j] + 1) i--
+    else j--
+  }
+  return { ids, language, found: same / Math.max(1, wanted.filter((w) => w.kept).length) }
+}
+
+/** How much less likely these tokens are than the best reading of the sound,
+ * as a difference of log probabilities. Zero if they are the best reading. */
+export function pathLoss(scores: Float32Array, size: number, ids: number[]) {
+  const add = (a: number, b: number) => {
+    const most = Math.max(a, b)
+    return most === -Infinity ? most : most + Math.log1p(Math.exp(-Math.abs(a - b)))
+  }
+  // Blanks may stand before, between and after the tokens.
+  const states = 2 * ids.length + 1
+  const token = (s: number) => (s % 2 ? ids[(s - 1) / 2] : 0)
+  let paths = new Float64Array(states).fill(-Infinity)
+  paths[0] = 0
+  let best = 0
+  for (let t = TAGS; t < scores.length / size; t++) {
+    const row = scores.subarray(t * size, (t + 1) * size)
+    const top = row[strongest(row, size, 0)]
+    let sum = 0
+    for (let i = 0; i < size; i++) sum += Math.exp(row[i] - top)
+    const total = top + Math.log(sum)
+    best += top - total
+    paths = paths.map((_, s) => {
+      let p = add(paths[s], s ? paths[s - 1] : -Infinity)
+      // The same token twice needs a blank between the two.
+      if (s > 1 && s % 2 && token(s) !== token(s - 2)) p = add(p, paths[s - 2])
+      return p + row[token(s)] - total
+    })
+  }
+  const loss = best - add(paths[states - 1], states > 1 ? paths[states - 2] : -Infinity)
+  return Math.max(0, loss)
 }

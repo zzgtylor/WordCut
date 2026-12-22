@@ -15,6 +15,9 @@ import {
 } from 'lucide-react'
 import { HighlightsDialog } from './HighlightsDialog'
 import { SpeakerDialog } from './SpeakerDialog'
+import { BackgroundDialog } from './BackgroundDialog'
+import { hideWords, quietPassages } from './backgroundVoices'
+import { wholeOverview } from './source'
 import { TermsDialog } from './TermsDialog'
 import { WaveDialog } from './WaveDialog'
 import { CutReviewDialog } from './CutReviewDialog'
@@ -229,6 +232,22 @@ function Editor({
     return () => window.removeEventListener('beforeunload', prevent)
   }, [pending])
   const edited = useMemo(() => buildPlan(tokens, track.duration), [tokens, track.duration])
+  // The volume of a long recording is read in the background, but not during an export.
+  const [heard, setHeard] = useState<typeof track.buffer>()
+  const exporting = modal === 'export'
+  useEffect(() => {
+    if (exporting) return
+    const controller = new AbortController()
+    wholeOverview(track.buffer, controller.signal).then(
+      () => setHeard(track.buffer),
+      () => {},
+    )
+    return () => controller.abort()
+  }, [track.buffer, exporting])
+  const quiet = useMemo(
+    () => (locked || heard !== track.buffer ? 0 : quietPassages(doc, track.buffer.peaks).length),
+    [locked, heard, track.buffer, doc],
+  )
   const preset = useMemo(
     () => demoTools(track, tokens, edited, hasKey),
     [track, tokens, edited, hasKey, locale],
@@ -946,6 +965,7 @@ function Editor({
           checkWord={checkWord}
           tokens={tokens}
           duration={track.duration}
+          quiet={quiet}
           edited={edited}
           clear={(indices) => change(indices, true)}
           opened={mobileTools}
@@ -1098,6 +1118,31 @@ function Editor({
       )}
       {modal === 'voices' && (
         <SpeakerDialog doc={doc} buffer={track.buffer} close={close} apply={compose} />
+      )}
+      {modal === 'background' && (
+        <BackgroundDialog
+          doc={doc}
+          buffer={track.buffer}
+          close={close}
+          cut={(passages) => {
+            close()
+            change(
+              passages.flatMap((v) => span(v.first, v.last)),
+              true,
+            )
+          }}
+          hide={(passages) =>
+            compose(
+              hideWords(doc, passages),
+              [],
+              passages[0].first,
+              tr(
+                '已去掉这些文字，声音保留，可撤销',
+                'Words removed. Their sound was kept. Undo at any time.',
+              ),
+            )
+          }
+        />
       )}
       {modal === 'terms' && (
         <TermsDialog doc={doc} close={close} apply={(d, index) => compose(d, [], index)} />

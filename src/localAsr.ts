@@ -8,6 +8,7 @@ import { language, tr, type Language } from './i18n'
 import { decodingLoop, alignedWords, mergeWindow, readMono, windows, type Chunk } from './localAsrAudio'
 import type { AudioSource } from './source'
 import type { Span } from './recognize'
+import type { Expected } from './senseVoice'
 import { traceRun } from './tracing'
 
 export type LocalLanguage = 'auto' | Language
@@ -72,11 +73,19 @@ export type AsrRequest =
       fallback: Language
       model?: LocalModel
       detectedLanguage?: string
+      /** Only to hear cuts, without the voice detector. */
+      listen?: boolean
     }
   | { type: 'run'; pcm: Float32Array; rate: number; pause?: number }
+/** Hear cuts. See cutListener.ts. The samples have 16 kHz. */
+export type HearRequest =
+  | { type: 'expect'; samples: Float32Array; words: { text: string; kept: boolean }[] }
+  | { type: 'compare'; samples: Float32Array; expected: Expected }
 export type AsrResponse =
   | { type: 'loading'; device: Device; bytes: number; total?: number; cached?: boolean; eta?: number }
   | { type: 'result'; chunks: Chunk[]; detectedLanguage?: string; unread?: Span[]; skipped?: boolean }
+  | ({ type: 'expected'; found: number } & Expected)
+  | { type: 'loss'; loss: number }
   /** One decoding pass ended. A difficult window needs several. */
   | { type: 'pass' }
   | { type: 'error' }
@@ -183,7 +192,7 @@ async function transcribeLocalInner(source: AudioSource, options: LocalAsrOption
         if (msg.type === 'error') fail()
         else if (msg.type === 'result') resolve(msg)
         else if (msg.type === 'pass') resetTimeout()
-        else {
+        else if (msg.type === 'loading') {
           gpu = msg.device === 'webgpu'
           resetTimeout()
           onProgress?.(modelStatus(model, msg))

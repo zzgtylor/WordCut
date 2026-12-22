@@ -170,6 +170,7 @@ function pagedSource(
   const listeners = new Set<() => void>()
   let scanning = false
   let scanFrom = 0
+  let unreadable = false
 
   async function decodePage(page: number) {
     // Bound parallel seeks, including when scrubbing the waveform.
@@ -249,6 +250,7 @@ function pagedSource(
   async function scanPeaks() {
     if (scanning || closed || scanFrom >= duration) return
     scanning = true
+    unreadable = false
     let interrupted = false
     let stamp = performance.now(),
       lastYield = stamp
@@ -308,6 +310,8 @@ function pagedSource(
       for (const fn of listeners) fn()
     } catch {
       // A background scan is optional. Foreground reads propagate decode errors.
+      unreadable = true
+      if (!closed) for (const fn of listeners) fn()
     } finally {
       scanning = false
       // A listener can arrive while the old iterator is closing asynchronously.
@@ -337,6 +341,7 @@ function pagedSource(
       }
       return out
     },
+    peaksReady: () => unreadable || scanFrom >= duration,
     onPeaks(fn) {
       listeners.add(fn)
       void scanPeaks()

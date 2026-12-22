@@ -15,6 +15,7 @@ import {
   RotateCcw,
   ArrowUpRight,
   ScanText,
+  AudioLines,
 } from 'lucide-react'
 import { defaultFillers, fillerWords, fillerKey, gapStatus, type Token, type Plan, fmt } from './edl'
 import { tr } from './i18n'
@@ -26,13 +27,15 @@ import { slider } from './Timeline'
 import type { Suggestion } from './ai'
 interface Props {
   toolsLocked: boolean
-  studio: (v: 'terms' | 'voices' | 'highlights') => void
+  studio: (v: 'terms' | 'voices' | 'highlights' | 'background') => void
   rough: (options: RoughOptions) => void
   preview: (v: Set<number> | null) => void
   /** Select the next word that recognition was not sure about. */
   checkWord: () => void
   tokens: Token[]
   duration: number
+  /** How many passages are much quieter than the rest. */
+  quiet: number
   edited: Plan
   clear: (indices: number[]) => void
   shorten: (indices: number[], keep: number, threshold?: number) => void
@@ -52,6 +55,7 @@ export function Tools({
   checkWord,
   tokens,
   duration,
+  quiet,
   edited,
   clear,
   shorten,
@@ -188,6 +192,22 @@ export function Tools({
               {tr(
                 '核对 ' + doubts + ' 处可能听错的字词',
                 'Check ' + doubts + (doubts === 1 ? ' doubtful word' : ' doubtful words'),
+              )}
+            </button>
+          )}
+          {quiet > 0 && (
+            <button
+              className="batch check-voices"
+              title={tr(
+                '可能是电视声或旁人说话，会在本机比较声音后列出，由你决定是否去掉',
+                'Perhaps a television or people nearby. Compares the voices on this device and lets you decide.',
+              )}
+              onClick={() => studio('background')}
+            >
+              <AudioLines size={16} />
+              {tr(
+                '检查 ' + quiet + ' 段明显更轻的话',
+                'Check ' + quiet + ' much quieter ' + (quiet === 1 ? 'passage' : 'passages'),
               )}
             </button>
           )}

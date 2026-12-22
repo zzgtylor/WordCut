@@ -83,6 +83,40 @@ The similarity threshold was chosen on the first four meetings. Only the last tw
 
 With SenseVoice transcripts the voice model gave 96.2% to 98.9% of the transcribed time to the right person, 97.8% on average, and found two or three groups. The word times of SenseVoice end where the voice ends, so pauses inside a turn have no label. The transcribed share is therefore lower, 76.7%, and the total of 75.0% cannot be compared with the table.
 
+## Background voices
+
+A local model writes down everyone it can understand, also a television or people nearby. The volume of a passage and its voice can tell them apart. **Check much quieter passages** lists passages that are at least 8 dB quieter than the clear speech, in a voice that does not match any of the main ones. If a project has several recordings, each is compared with its own volume. Nothing is removed until you choose.
+
+It was tested on scenes mixed from [LibriSpeech](https://www.openslr.org/12) dev-clean, CC BY 4.0. One person speaks near the microphone. Other voices come from the same room with reverberation, or from a television with a narrow frequency range. The rules were chosen on scenes with 20 of the speakers. The table shows 12 scenes with the other 20. The words come from SenseVoice.
+
+| Background voices below the speaker | Background words transcribed |  Listed | Speaker words listed by mistake |
+| ----------------------------------- | ---------------------------: | ------: | ------------------------------: |
+| 6 dB                                |                          143 |     56% |                        5 of 417 |
+| 10 dB                               |                           90 |     92% |                        1 of 260 |
+| 14 dB                               |                           40 |     95% |                        0 of 387 |
+| 20 dB                               |                           47 |     96% |                        0 of 282 |
+| 26 dB                               |                           64 |     81% |                        0 of 498 |
+| **All**                             |                      **384** | **78%** |                   **6 of 1844** |
+
+Four more scenes had a guest instead of a background voice. Where the guest was as loud as the host or 4 dB quieter, nothing was listed. Where the guest was 8 dB quieter, 35 of 210 words were listed. Listen before removing anything if a guest sits far from the microphone. In the three meetings that were not used while developing, 2.1 s of 881 s were listed by mistake.
+
+A voice that is about as loud as the speaker is not listed. A voice that talks at the same time as the speaker cannot be separated, and its words can still replace the speaker’s. These scenes are mixed on a computer and in English. Real rooms were only tested for mistakes, with the Mandarin meetings.
+
+## Cuts inside a sentence
+
+People speak without pauses inside a sentence, so a cut there can damage the next word or leave a bit of the removed one. In Review cuts, **Let the speech model find clearer edges** moves the edges of such a cut by up to 100 ms and compares how clearly SenseVoice hears the words that stay. It makes a suggestion only for a clear gain.
+
+SenseVoice cannot be the judge of its own suggestions. The table uses Whisper Base instead. It compares how likely the kept words are in the sound before and after the change, as a difference of log-likelihoods. Zero means no difference, and more than zero means the words became clearer. Each cut removes one to four characters, or one to three English words, from the middle of a phrase.
+
+| Recordings                                        | Cuts | Changed | Clearer | Less clear |      Average gain |
+| ------------------------------------------------- | ---: | ------: | ------: | ---------: | ----------------: |
+| FLEURS Mandarin, not used to choose the limit     |  136 |      41 |      28 |          9 | 2.11 [1.05, 3.20] |
+| LibriSpeech English, not used to choose the limit |  246 |      77 |      56 |         19 | 1.95 [1.26, 2.67] |
+
+About one suggestion in four made the words less clear to Whisper, so listen to each one. The Mandarin half was measured once before with a lower limit. It then changed 69 cuts, 45 clearer and 20 less clear. The limit was raised after looking at the other half only. A plain transcription by Whisper Base was no better after the changes than before, at that earlier limit. Cantonese, Japanese and Korean were not tested. Nobody has compared the cuts by ear.
+
+For cuts between whole clauses there is little to gain. SenseVoice misread a word next to 1 of 39 such cuts, but next to 51 of the 136 Mandarin cuts inside a phrase. Part of the second number comes from sentences that no longer make sense. Where you can, cut at a pause.
+
 ## Reproduce
 
 Put `test.tsv` and the extracted `test/` folder of FLEURS in `<folder>/fleurs/` and `<folder>/fleurs/x/`. Put 16 kHz mono WAV files and their TextGrid files from AISHELL-4 in `<folder>/meet/`. FFmpeg must be installed.
@@ -125,3 +159,18 @@ SenseVoice 会给出每个字的把握程度，低于 80% 的字词会加波浪�
 改用 SenseVoice 的文稿后，已转写部分平均有 97.8% 归对人。它的词尾时间贴着人声，句中停顿不带说话人标签，因此已转写时间的占比较低，为 76.7%，不能和上表的总比例直接比较。
 
 另有一个很小的人声检测模型，会标出有人声却没有文字的位置。加入白噪声测试时，即使噪声和人声一样响，1 到 5 秒的片段也能找到 99% 以上，72 段只有噪声的停顿没有误报。背景里的说话声也会算作人声。
+
+本地模型会把听得懂的人声都写进文稿，包括电视声和旁人说话。「检查明显更轻的话」会列出比主讲人至少轻 8 分贝、声音又和主讲人对不上的段落，由你决定是否去掉。工程里有多段录音时，每段只和自己的音量比较。测试用 LibriSpeech 英语朗读混成的场景：一人离麦克风近，其他人声来自同一房间或电视。规则用其中 20 位说话人选定，再用另外 20 位的 12 个场景检验。背景人声被写成的 384 个词里找出 78%，主讲人的 1844 个词误列 6 个。背景声比主讲人轻 10 到 20 分贝时能找出 92% 到 96%，只轻 6 分贝时为 56%。
+
+另外四个场景把背景人声换成嘉宾。嘉宾只轻 4 分贝或一样响时没有误列，轻 8 分贝时 210 个词里误列 35 个，所以嘉宾离麦克风远时请先试听。开发时未使用的三场中文会议共 881 秒，误列 2.1 秒。和主讲人差不多响的旁人声不会列出，同时响起的人声也无法分开，仍可能让主讲人的字认错。这些场景由电脑混成，真实环境只用中文会议检查过误列。
+
+句子中间没有停顿，剪在那里容易剪伤旁边的字，或留下一点被剪掉的字音。「复核剪口」里的「让模型听剪口」会在 100 毫秒内移动分界，比较 SenseVoice 听保留文字的清楚程度，明显更清楚时才提出建议。SenseVoice 不能给自己的建议当裁判，所以改用 Whisper Base 比较改动前后保留文字的可能性（对数似然差，大于零表示更清楚）。
+
+| 录音                           | 剪口 | 有改动 | 更清楚 | 更不清楚 |          平均提升 |
+| ------------------------------ | ---: | -----: | -----: | -------: | ----------------: |
+| FLEURS 普通话，未用于选门槛    |  136 |     41 |     28 |        9 | 2.11 [1.05, 3.20] |
+| LibriSpeech 英语，未用于选门槛 |  246 |     77 |     56 |       19 | 1.95 [1.26, 2.67] |
+
+约四分之一的建议反而更不清楚，请逐处试听。这一半普通话录音先用较低的门槛测过一次，当时改动 69 处，45 处更清楚，20 处更不清楚。之后只看另一半录音提高了门槛。按当时的门槛，让 Whisper Base 直接转写，改动前后没有差别。粤语、日语和韩语没有测过，也还没有人用耳朵对比过这些剪口。
+
+整句之间的剪口本来就很少出错。SenseVoice 在 39 处这样的剪口里只有 1 处认错旁边的字，在 136 处句中剪口里有 51 处，其中一部分是因为剪完的句子不通顺。能剪在停顿处时，请优先剪在停顿处。
