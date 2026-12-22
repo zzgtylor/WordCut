@@ -1,6 +1,6 @@
 import { tokenize, type History, type Patch, type Token, type Word } from './edl'
 import { tr } from './i18n'
-import type { LocalModel } from './localModel'
+import { isLocalModel, type LocalModel } from './localModel'
 
 export type PartialTranscript = { seconds: number; language: 'auto' | 'en' | 'zh'; model?: LocalModel }
 
@@ -17,7 +17,7 @@ export function readPartial(value: unknown, duration: number): PartialTranscript
     seconds <= 0 ||
     seconds >= duration ||
     !['auto', 'en', 'zh'].includes(language) ||
-    (model !== undefined && model !== 'tiny' && model !== 'base')
+    (model !== undefined && !isLocalModel(model))
   )
     throw invalid()
   return { seconds, language, ...(model !== undefined ? { model } : {}) }
@@ -30,6 +30,7 @@ export function partialTokens(words: readonly Word[], duration: number, seconds:
   if (seconds >= duration) return tokenize(words, duration)
   if (!Number.isFinite(duration)) throw invalid()
   const tokens = tokenize(words, seconds)
+  const unread = words.at(-1)?.reviewAfter === true
   if (tokens.at(-1)!.kind === 'pause') tokens.pop()
   const last = tokens.at(-1)!
   tokens.push({
@@ -39,6 +40,7 @@ export function partialTokens(words: readonly Word[], duration: number, seconds:
     start: tokens.reduce((end, t) => Math.max(t.end, end), 0),
     end: duration,
     protected: true,
+    ...(unread ? { reviewBefore: true } : {}),
     deleted: false,
   })
   return tokens
@@ -85,6 +87,7 @@ export function completeHistory(
         'No clear speech detected in the remaining audio. Your preview edits and protected tail are intact.',
       ),
     )
+  if (history.tokens.at(-1)!.reviewBefore) input[0].reviewBefore = true
   const allWords: Word[] = prefix.filter((t) => t.kind === 'word')
   const tokens = tokenize(allWords.concat(input), duration)
   for (let i = 0; i < prefix.length; i++) tokens[i] = prefix[i]

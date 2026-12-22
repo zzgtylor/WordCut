@@ -4,7 +4,7 @@ import type { Plugin } from 'vite'
 import { z } from 'zod'
 
 const metric = z.strictObject({
-  model: z.enum(['tiny', 'base']),
+  model: z.enum(['tiny', 'base', 'small']),
   language: z.enum(['auto', 'zh', 'en']),
   duration_s: z.int().min(0).max(604800),
   elapsed_ms: z.int().min(0).max(604800000),

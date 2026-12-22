@@ -55,6 +55,10 @@ Only new local Mandarin transcriptions can adjust the edges of an explicit resta
 | Test, v0.6.1 with extra review | 553 | 280 | 209 | 145 | 22 | 42 | 408 |
 | Validation, unreleased with extra review | 588 | 359 | 281 | 184 | 56 | 41 | 404 |
 | Test, unreleased with extra review | 553 | 280 | 216 | 150 | 22 | 44 | 403 |
+| Validation, unreleased, also across a pause | 588 | 359 | 304 | 204 | 56 | 44 | 384 |
+| Test, unreleased, also across a pause | 553 | 280 | 236 | 165 | 22 | 49 | 388 |
+
+**Unreleased, repeats across a pause.** The optional pass now also compares two identical takes separated by a comma, a few hesitations such as 嗯, or a quiet pause of up to 0.75 seconds. A single syllable on both sides of a silence is not offered. We developed this on training and validation text. It added 20 exact and 3 unmatched suggestions on validation. The test split was run once with the finished rule and gained 15 exact and 5 unmatched suggestions. Default counts were unchanged. The corpus has no real pauses, so the silence rule is covered only by [handwritten tests](../tests/moreRepeats.test.ts). We also measured suggestions for changed openings, where the speaker restarts with different words. About 12% were correct, so they were left out.
 
 **Unreleased, Node.js 26.15.1.** Any negation or number used to block the optional pass, even inside a longer phrase where both takes read the same. In the training split 300 of the 336 unproposed adjacent pairs were labeled. The pass can now offer identical phrases of three or more characters that contain a negation, plus a few words such as 一些 and 最近. Real numbers such as 第一名 and 星期一, counted repeats such as 一个一个, and short emphatic forms such as 没有没有 still stay out. On the training split this added 43 exact and 8 unmatched suggestions. The test split gained five exact and two unmatched suggestions. It was run twice: a review after the first run found that numbers ending in 一 were being offered, and the rule was tightened. Earlier versions also reused that split, so it is not independent evidence. Default counts were unchanged, and default proposals were identical to v0.6.1 across 60,000 generated transcripts.
 
@@ -103,7 +107,7 @@ Only the transcript enters detection. Each Unicode code point gets 0.25 seconds 
 
 测试集共 553 处标注，其中 280 处紧邻相同文字。默认模式精确命中 23 处。看到这个结果后，我们用训练集、验证集和手写样例开发了补查功能，再用同一测试集复测。v0.5.1 加上补查后共精确命中 144 处，仍有 136 处相邻重复没能精确命中。另有 22 条建议指向另一遍，42 条未匹配，均不计为精确命中。两次结果来自同一批文字，尚需用新数据复验。
 
-在「AI Rough Cut · 一键智能粗剪」里，如果出现「补查短重复」，可以打开独立列表试听。两遍都要有明确的时间边界。切换要剪的一遍后请重新确认。v0.6.0 新增部分主语重复、未说完的开头和明确的更正提示。复测同一批文字，补查后的验证集精确命中从 168 增至 172，测试集从 144 增至 145，仍漏掉 408 处。测试集 209 条建议都需要单独勾选。补查仅应用当前列表里的选择，返回常规粗剪会清空补查勾选并保留原选择。此评估不衡量真实录音的转写准确率或剪口听感。
+在「AI Rough Cut · 一键智能粗剪」里，如果出现「补查短重复」，可以打开独立列表试听。两遍都要有明确的时间边界。切换要剪的一遍后请重新确认。v0.6.0 新增部分主语重复、未说完的开头和明确的更正提示。复测同一批文字，补查后的验证集精确命中从 168 增至 172，测试集从 144 增至 145，仍漏掉 408 处。测试集 209 条建议都需要单独勾选。补查仅应用当前列表里的选择，返回常规粗剪会清空补查勾选并保留原选择。未发布版本还会比较被逗号、「嗯」等语气词或 0.75 秒以内停顿隔开的相同重复，补查后的验证集精确命中增至 204，测试集增至 165，仍漏掉 388 处，未匹配的建议为 49 条。规则定稿后测试集只跑了一次。说话人换了说法的改口，实测只有约 12% 正确，因此没有加入。此评估不衡量真实录音的转写准确率或剪口听感。
 
 例如“经｜经｜济方面”中的两个“经”都有独立时间戳时，补查会检查剪掉一个字后“经济”是否完整。“读读书”这类正常叠词会跳过。已发布版本的表格使用 Node.js 24.18.1，浏览器的中文分词结果可能不同。即使浏览器无法判断词界，也会阻止模型建议同时剪掉这两个相邻的字。
 

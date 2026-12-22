@@ -79,6 +79,13 @@ export function RepairDialog({
       })
       signal.throwIfAborted()
       const local = await recognitionText(words, spoken, warn)
+      if (words.some((w) => w.reviewBefore || w.reviewAfter))
+        warn(
+          tr(
+            '部分人声未能识别，新文稿可能不完整。请先试听选区再应用。',
+            'Some voice could not be read, so the new transcript may be incomplete. Listen before applying it.',
+          ),
+        )
       const updated = await replaceWindow(buffer, tokens, a, b, local, signal)
       signal.throwIfAborted()
       setNext(updated)
@@ -129,6 +136,7 @@ export function RepairDialog({
           >
             <option value="base">Whisper Base</option>
             <option value="tiny">Whisper Tiny</option>
+            <option value="small">Whisper Small</option>
           </select>
         </label>
       </div>

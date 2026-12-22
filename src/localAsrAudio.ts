@@ -68,7 +68,9 @@ function joinText(a: string, b: string) {
 
 // Whisper's 20 ms alignment grid occasionally assigns two pieces the same tick.
 // Keep them in one selectable unit, without inventing an extra audio interval.
-export function alignedWords(chunks: Chunk[], window: AsrWindow, speaker: string): Word[] {
+// Speech without any usable time is an error, unless the caller collects its
+// approximate time in `lost`.
+export function alignedWords(chunks: Chunk[], window: AsrWindow, speaker: string, lost?: number[]): Word[] {
   const words: Word[] = []
   let pending = ''
   let pendingAt = 0,
@@ -82,12 +84,14 @@ export function alignedWords(chunks: Chunk[], window: AsrWindow, speaker: string
     if (last && owned(mid(last)) && close(pendingAt, last.end) && close(pendingEnd, last.end)) {
       last.text = joinText(last.text, pending)
     } else if (/[\p{L}\p{N}]/u.test(pending)) {
-      throw new Error(
-        tr(
-          '本段语音缺少有效时间戳。请指定录音语言或换用其他模型重试。',
-          'Speech has no usable timing in this segment. Choose the recording language or retry with another model.',
-        ),
-      )
+      if (lost) lost.push(pendingAt)
+      else
+        throw new Error(
+          tr(
+            '本段语音缺少有效时间戳。请指定录音语言或换用其他模型重试。',
+            'Speech has no usable timing in this segment. Choose the recording language or retry with another model.',
+          ),
+        )
     }
     pending = ''
   }
@@ -116,7 +120,12 @@ export function alignedWords(chunks: Chunk[], window: AsrWindow, speaker: string
     }
     if (pending && (!owned((start + end) / 2) || !close(start, pendingAt) || !close(start, pendingEnd)))
       finishPending()
-    words.push({ text: joinText(pending, text), start, end, speaker })
+    words.push({
+      text: joinText(pending, text),
+      start,
+      end,
+      speaker,
+    })
     pending = ''
   }
   if (pending) finishPending()
@@ -240,12 +249,17 @@ export function activeTail(samples: Float32Array, words: Chunk[]) {
   }
   const last = Math.ceil(end * 16000)
   if (samples.length - last < 4 * 16000) return false
-  let active = 0
-  for (let i = last + 4000; i + 320 <= samples.length; i += 320) {
+  // At least 800 ms of voice, excluding the edge of the last word.
+  return voicedFrames(samples, last + 4000, samples.length) >= 40
+}
+
+/** Count 20 ms frames above -40 dBFS. */
+export function voicedFrames(samples: Float32Array, from: number, to: number) {
+  let count = 0
+  for (let i = Math.round(from); i + 320 <= to; i += 320) {
     let energy = 0
     for (let j = i; j < i + 320; j++) energy += samples[j] ** 2
-    // At least 800 ms above -40 dBFS, excluding the edge of the last word.
-    if (energy > 0.0001 * 320 && ++active >= 40) return true
+    if (energy > 0.0001 * 320) count++
   }
-  return false
+  return count
 }

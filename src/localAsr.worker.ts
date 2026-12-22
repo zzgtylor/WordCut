@@ -1,67 +1,18 @@
-import { env, pipeline, Tensor, type AutomaticSpeechRecognitionPipeline } from '@huggingface/transformers'
-import { whisperSamples, quietSplit, activeTail, decodingLoop, type Chunk } from './localAsrAudio'
+import { pipeline, Tensor, type AutomaticSpeechRecognitionPipeline } from '@huggingface/transformers'
+import { whisperSamples } from './localAsrAudio'
+import { recognizeSpeech, type Decoded } from './recognize'
 import type { AsrRequest, AsrResponse } from './localAsr'
-import { modelPath, isModelCached, runtimeUrl, trackModel } from './localModel'
+import { isLocalModel, modelPath, isModelCached, trackModel } from './localModel'
+import { runtimeBinary, useLocalFiles } from './speechRuntime'
 import manifest from './localModels.json' with { type: 'json' }
 
 const send = (msg: AsrResponse) => self.postMessage(msg)
 let engine: AutomaticSpeechRecognitionPipeline
 let language: string, fallback: string
 
-// ORT normally loads WASM internally, outside the model progress callback.
-// Read its pinned binary once and share the browser cache between both models.
-async function runtimeBinary(base: string, progress: (name: string, bytes: number) => void) {
-  const url = runtimeUrl(base)
-  const { bytes, name } = manifest.runtime
-  let cache: Cache | undefined
-  try {
-    cache = await caches.open('transformers-cache')
-    const hit = await cache.match(url)
-    if (hit?.ok) {
-      const data = await hit.arrayBuffer()
-      if (data.byteLength === bytes) {
-        progress(name, bytes)
-        return data
-      }
-    }
-  } catch {
-    // CacheStorage can be denied in private or restricted browsing sessions.
-  }
-  const response = await fetch(url)
-  if (!response.ok || !response.body) throw new Error('runtime')
-  const reader = response.body.getReader()
-  const binary = new Uint8Array(bytes)
-  let offset = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    binary.set(value, offset)
-    offset += value.length
-    progress(name, offset)
-  }
-  if (offset !== bytes) throw new Error('runtime')
-  if (cache) await cache.put(url, new Response(binary)).catch(() => {})
-  return binary.buffer
-}
-
 async function load(args: Extract<AsrRequest, { type: 'load' }>) {
-  const base = new URL(args.base)
-  if (base.origin !== self.location.origin) throw new Error('origin')
-  env.allowLocalModels = true
-  env.allowRemoteModels = false
-  const model = args.model === 'base' ? 'base' : 'tiny'
-  env.localModelPath = modelPath(model, args.base)
-  // Both cache keys must refer to this revision on this origin.
-  env.remoteHost = env.localModelPath
-  env.remotePathTemplate = '{model}/'
-  try {
-    env.useBrowserCache = typeof caches !== 'undefined'
-  } catch {
-    env.useBrowserCache = false
-  }
-  const wasm = env.backends.onnx.wasm!
-  wasm.wasmPaths = new URL('.', runtimeUrl(args.base)).href
-  wasm.numThreads = 1
+  const model = isLocalModel(args.model) ? args.model : 'tiny'
+  const wasm = useLocalFiles(modelPath(model, args.base), args.base)
   type Adapter = {
     isFallbackAdapter?: boolean
     info?: { isFallbackAdapter?: boolean; architecture?: string; description?: string }
@@ -119,8 +70,7 @@ async function detect(samples: Float32Array) {
   return /^<\|([a-z]{2,3})\|>$/.exec(token)?.[1] ?? fallback
 }
 
-async function recognize(samples: Float32Array, retry = true, pause?: number): Promise<Chunk[]> {
-  if (samples.length < 1600 || !samples.some((x) => Math.abs(x) > 0.0001)) return []
+async function decode(samples: Float32Array): Promise<Decoded> {
   if (language === 'auto') language = await detect(samples)
   const output = await engine(samples, {
     language,
@@ -128,25 +78,9 @@ async function recognize(samples: Float32Array, retry = true, pause?: number): P
     return_timestamps: 'word',
     repetition_penalty: 1.03,
   })
-  if (Array.isArray(output) || (!output.chunks?.length && output.text.trim())) throw new Error('timings')
-  const loop = decodingLoop(output.text)
-  const chunks = output.chunks ?? []
-  if (!loop && (!retry || !activeTail(samples, chunks))) return chunks
-  if (!retry) throw new Error('loop')
-  const split = quietSplit(samples, pause)
-  const first = await recognize(samples.subarray(0, split), false)
-  const second = await recognize(samples.subarray(split), false)
-  const offset = split / 16000
-  for (const piece of first) {
-    if (piece.timestamp[1] !== null) piece.timestamp[1] = Math.min(offset, piece.timestamp[1])
-  }
-  for (const piece of second) {
-    piece.timestamp[0] += offset
-    if (piece.timestamp[1] !== null) piece.timestamp[1] += offset
-  }
-  const recovered = first.concat(second)
-  if (!loop && activeTail(samples, recovered) && recovered.length <= chunks.length) return chunks
-  return recovered
+  if (Array.isArray(output)) throw new Error('timings')
+  send({ type: 'pass' })
+  return output
 }
 
 self.onmessage = async ({ data }: MessageEvent<AsrRequest>) => {
@@ -156,8 +90,13 @@ self.onmessage = async ({ data }: MessageEvent<AsrRequest>) => {
       send({ type: 'result', chunks: [] })
       return
     }
-    const chunks = await recognize(whisperSamples(data.pcm, data.rate), true, data.pause)
-    send({ type: 'result', chunks, detectedLanguage: language === 'auto' ? undefined : language })
+    const samples = whisperSamples(data.pcm, data.rate)
+    const before = language
+    const { chunks, unread, skipped } = await recognizeSpeech(samples, data.pause, decode)
+    // An unreadable passage says nothing about the language of the next one.
+    if (skipped && !chunks.length) language = before
+    const detectedLanguage = language === 'auto' ? undefined : language
+    send({ type: 'result', chunks, unread, skipped, detectedLanguage })
   } catch {
     send({ type: 'error' })
   }

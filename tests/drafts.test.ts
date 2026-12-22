@@ -8,6 +8,7 @@ import {
   deleteDraft,
   draftMessage,
   draftRevision,
+  editsOnly,
   latestDraft,
   listDrafts,
   loadDraft,
@@ -861,4 +862,110 @@ test('a second lost original is listed together with one already known to be mis
   await assert.rejects(open('pair'), lists('1'))
   await changeMedia(first.hash, undefined)
   await assert.rejects(open('pair'), lists('0,1'))
+})
+
+async function pairDraft() {
+  const first = { ...track(), hash: await fingerprint(file) }
+  const extra = new File(['second audio'], 'extra.wav', { type: 'audio/wav' })
+  const second = { ...track(), file: extra, name: extra.name, hash: await fingerprint(extra) }
+  const h = { ...history(), sequence: fromTrack(history().tokens, 5).sequence }
+  await saveDraft('pair', 0, { ...first, assets: [first, second] }, h)
+  const load = (originals?: File[], signal?: AbortSignal) =>
+    loadDraft(
+      'pair',
+      signal,
+      undefined,
+      async (f) => ({ ...(f.name === extra.name ? second : first), file: f }),
+      true,
+      originals,
+    )
+  return { extra, load, h }
+}
+function room(t: TestContext, free: number) {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { storage: { estimate: async () => ({ usage: 0, quota: free }) } },
+  })
+  t.after(() => {
+    if (before) Object.defineProperty(globalThis, 'navigator', before)
+    else Reflect.deleteProperty(globalThis, 'navigator')
+  })
+}
+
+test('a copy that can never be read is replaced once by the verified original', async (t) => {
+  const { extra, load, h } = await pairDraft()
+  await changeMedia(['pair', 1], new Blob(['x'.repeat(extra.size)]))
+  const read = Blob.prototype.arrayBuffer
+  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
+    const bytes = await read.call(this)
+    if (new Uint8Array(bytes).at(-1) === 'x'.charCodeAt(0))
+      throw new DOMException('gone', 'NotReadableError')
+    return bytes
+  })
+  await assert.rejects(load(), (error) => error instanceof NeedsOriginal)
+  const relinked = await load([extra])
+  assert.equal(editsOnly(relinked.history), false)
+  // The next visit no longer asks.
+  const again = await load()
+  assert.equal(again.extras?.length, 1)
+  assert.deepEqual(again.history.tokens, h.tokens)
+  assert.equal((await listDrafts())[0].revision, 1)
+})
+
+test('an evicted original is kept again when the browser reports enough room', async (t) => {
+  const { extra, load } = await pairDraft()
+  await changeMedia(['pair', 1], undefined)
+  await assert.rejects(load(), (error) => error instanceof NeedsOriginal)
+  room(t, extra.size)
+  assert.equal(editsOnly((await load([extra])).history), true)
+  await assert.rejects(load(), (error) => error instanceof NeedsOriginal)
+  room(t, extra.size * 2)
+  assert.equal(editsOnly((await load([extra])).history), false)
+  assert.equal((await listDrafts())[0].external, undefined)
+  assert.equal((await load()).extras?.length, 1)
+})
+
+test('a full store cannot block opening a relinked draft', async (t) => {
+  const { extra, load, h } = await pairDraft()
+  await changeMedia(['pair', 1], undefined)
+  await assert.rejects(load(), (error) => error instanceof NeedsOriginal)
+  room(t, 1e9)
+  const put = IDBObjectStore.prototype.put
+  t.mock.method(
+    IDBObjectStore.prototype,
+    'put',
+    function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+      if (this.name === 'media' && args[1] !== undefined && !String(args[1]).startsWith('blob'))
+        throw new DOMException('disk full', 'QuotaExceededError')
+      return put.apply(this, args)
+    },
+  )
+  const opened = await load([extra])
+  assert.deepEqual(opened.history.tokens, h.tokens)
+  assert.equal(editsOnly(opened.history), true)
+  assert.deepEqual((await listDrafts())[0].external, [1])
+})
+
+test('a copy found lost in the same call also needs room, and canceling stops the copy', async (t) => {
+  const { extra, load } = await pairDraft()
+  await changeMedia(['pair', 1], undefined)
+  room(t, extra.size)
+  // The dialog can pass originals before the loss was ever recorded.
+  assert.equal(editsOnly((await load([extra])).history), true)
+  assert.deepEqual((await listDrafts())[0].external, [1])
+
+  room(t, 1e9)
+  const stop = new AbortController()
+  const put = IDBObjectStore.prototype.put
+  t.mock.method(
+    IDBObjectStore.prototype,
+    'put',
+    function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+      if (this.name === 'media' && String(args[1]) === 'pair,1') stop.abort()
+      return put.apply(this, args)
+    },
+  )
+  await assert.rejects(load([extra], stop.signal), { name: 'AbortError' })
+  assert.deepEqual((await listDrafts())[0].external, [1])
 })

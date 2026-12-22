@@ -767,6 +767,7 @@ export function ImportDialog({
                   >
                     <option value="tiny">{tr('Tiny · 快速', 'Tiny · Fast')}</option>
                     <option value="base">{tr('Base · 精细', 'Base · Detailed')}</option>
+                    <option value="small">{tr('Small · 最准，很慢', 'Small · Most accurate, slow')}</option>
                   </select>
                 </label>
                 <span>{cached === model ? tr('已缓存', 'Cached') : tr('免密钥', 'No key')}</span>
@@ -816,6 +817,11 @@ export function ImportDialog({
                   tr(
                     'Base 优先保证准确度，速度较慢。请复核人名和专业词。',
                     'Base favors accuracy over speed. Check names and technical terms. ',
+                  )}
+                {model === 'small' &&
+                  tr(
+                    'Small 识别最准，但很慢，也更占内存。建议先试转写第一分钟。',
+                    'Small is the most accurate but slow and uses more memory. Try the first minute first. ',
                   )}
                 {tr('逐词时间为估计值。', 'Word timings are approximate.')}{' '}
                 <button

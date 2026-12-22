@@ -43,13 +43,13 @@
 
 | 入口 | 操作和边界 |
 | --- | --- |
-| 导入 → 本地转写 → 运行模式 | 默认使用 CPU 兼容模式和 Whisper Base。开始识别后显示运行模式、当前段数和已用时间。Tiny 占用更小。可以尝试 WebGPU，失败时回到 CPU。先试剪 60 秒适合检查识别质量。 |
+| 导入 → 本地转写 → 运行模式 | 默认使用 CPU 兼容模式和 Whisper Base。开始识别后显示运行模式、当前段数和已用时间。Tiny 占用更小，Small 更准，耗时约为 Base 的 3 倍。可以尝试 WebGPU，失败时回到 CPU。先试剪 60 秒适合检查识别质量。 |
 | 停顿检查 | 检测时间戳空白中的声音，跳过有风险的批量缩短。语音、音乐、噪声都可能触发提示。请试听后决定是否剪掉。它也会漏掉很轻的声音。 |
 | 选中内容 → 重新转写 | 先试听，再用本地模型处理选区。确认后只替换该段文稿。先恢复段内的删除和已缩短的停顿。重叠发言保持保护。 |
 | 剪口微调与波形剪辑 | 先删文字或缩短停顿，再循环试听，滑杆每步 1 毫秒，按钮每步 10 毫秒。没转成字的声音可直接点播放栏的「波形剪辑」处理。 |
 | 剪切片段、复制片段、粘贴 | 声音和画面随文字一起移动。剪切用 ⌘ / Ctrl + X。媒体剪贴板只对当前打开的工程有效。系统剪贴板只复制保留文字，关闭页面前先粘贴要用的片段。 |
 | 重排段落 | 支持拖动、上下按钮和键盘。拖动只改变待确认的顺序，确认后可用 ⌘ / Ctrl + Z 撤销。共享同一音轨的重叠发言不能从中间拆开。 |
-| 说话人 → 自动区分 | 本机按音高与音色分组，人数可自动判断或指定 1–6 人。试听并改正分组，再应用标签。短句、相似声线和背景噪声会降低准确性。 |
+| 说话人 → 自动区分 | 用本机声纹模型分组，人数可自动判断或指定 1–10 人。模型无法加载时改按音高与音色分组，并会提示。试听并改正分组，再应用标签。短句、相似声线和背景噪声会降低准确性。 |
 | 导入 → 选择 SRT / VTT | 用 UTF-8 字幕配对原片。默认以整句的起止时间剪辑，导入不会猜每个词的时间。需要细剪时重新转写该句，或直接导入逐词 JSON。 |
 | 自定义词库 | 每行一条规则，如 `Word Cat => WordCut`。先看匹配，取消误中的条目，再应用。修改影响文稿和字幕，原声保持不变。点「保存词库」后可在同一浏览器、同一站点复用。 |
 | 导出 → MP4 → 烧录字幕 | 选择半透明底、白字描边或金色描边，可调字号、位置和说话人姓名。字幕按剪后时间绘制，烧录后无法在播放器中单独关闭。需浏览器支持视频解码和 H.264 编码。 |
@@ -103,13 +103,13 @@ Choose a continuous passage within one speaker and source, up to 180 seconds and
 
 | Where | What to expect |
 | --- | --- |
-| Import → On device → Processing mode | CPU compatibility and Whisper Base are the defaults. Follow the active engine, segment number and elapsed time as transcription runs. Tiny uses less memory. Try WebGPU for acceleration with CPU fallback. Preview the first minute to check quality. |
+| Import → On device → Processing mode | CPU compatibility and Whisper Base are the defaults. Follow the active engine, segment number and elapsed time as transcription runs. Tiny uses less memory. Small is more accurate and takes about three times as long as Base. Try WebGPU for acceleration with CPU fallback. Preview the first minute to check quality. |
 | Gap review | Activity in an untimed stretch can protect it from batch shortening. Listen before opting in. Music and noise can trigger flags and quiet speech can be missed. |
 | Select → Retranscribe | Listen, transcribe locally and apply the reviewed passage. Restore deletions and shortened gaps inside the selection first. Shared speech stays protected. |
 | Fine trim and waveform cut | Loop a splice after removing words or shortening a pause. Sliders move in 1 ms steps and buttons move 10 ms. Choose **Waveform cut** to remove unlabelled sounds. |
 | Cut, copy and paste | Use ⌘ / Ctrl + X to cut. Media travels with the words inside the open project. The system clipboard receives only retained text. Paste media before closing the project. |
 | Arrange paragraphs | Use drag handles, arrow buttons or the keyboard. Confirm and use ⌘ / Ctrl + Z to undo. Avoid splitting overlapping voices that share a single track. |
-| Speakers → Detect speakers | Experimental local grouping by pitch and timbre. Choose Auto or 1–6 speakers. Listen, relabel and apply. Short turns, noisy speech and similar voices need review. |
+| Speakers → Detect speakers | Groups passages with an on-device voice model. Choose Auto or 1–10 speakers. If the model cannot load, pitch and timbre are compared instead and the dialog says so. Listen, relabel and apply. Short turns, noisy speech and similar voices need review. |
 | Import → Choose SRT / VTT | Pair UTF-8 captions with the original. Each cue is a single editable unit. Retranscribe it or import word JSON for finer timing. |
 | Glossary | Enter one rule per line, such as `Word Cat => WordCut`. Review exceptions before applying. Only the text and captions change. Save explicitly to reuse on this browser and origin. |
 | Export → MP4 → Burn captions | Choose soft box, outline or gold, adjust size, position and speaker labels. Burned captions are permanent. The browser needs video decoding and H.264 encoding support. |

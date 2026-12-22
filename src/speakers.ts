@@ -1,6 +1,7 @@
 import { needsSpace, type Token } from './edl'
 import { tr } from './i18n'
 import { analyzer, type Observation } from './voiceFeatures'
+import { groupVoices, voiceClip, MAX_SPEAKERS, type Embed, type VoicePrint } from './voicePrints'
 type Source = import('./source').AudioSource
 export type Passage = { first: number; last: number; start: number; end: number; text: string }
 export type SpeakerTurn = Passage & { group: number | null; uncertain: boolean }
@@ -98,16 +99,26 @@ export async function detectSpeakers(
   count = 0,
   signal?: AbortSignal,
   progress?: (ratio: number) => void,
+  /** Without a voice model, compare pitch and timbre instead. */
+  embed?: Embed,
 ): Promise<SpeakerTurn[]> {
   signal?.throwIfAborted()
-  if (!Number.isInteger(count) || count < 0 || count > 6)
-    throw new Error(tr('可自动检测或指定 1–6 人。', 'Use Auto or choose 1–6 speakers.'))
+  if (!Number.isInteger(count) || count < 0 || count > MAX_SPEAKERS)
+    throw new Error(
+      tr(`可自动检测或指定 1–${MAX_SPEAKERS} 人。`, `Use Auto or choose 1–${MAX_SPEAKERS} speakers.`),
+    )
   const spans = speechPassages(tokens)
   const sample = analyzer(source),
-    observations: (Observation | null)[] = []
+    observations: (Observation | null)[] = [],
+    prints: VoicePrint[] = []
   let lastYield = performance.now()
   for (const [i, span] of spans.entries()) {
-    observations.push(await sample(span.start, span.end, signal))
+    const seen = await sample(span.start, span.end, signal)
+    observations.push(seen)
+    if (seen && embed) {
+      const vector = await embed(await voiceClip(source, span.start, span.end, signal))
+      prints.push({ vector, weight: Math.min(4, span.end - span.start) })
+    }
     if (performance.now() - lastYield > 36) {
       progress?.((i + 1) / spans.length)
       await new Promise<void>((resolve) => setTimeout(resolve, 0))
@@ -123,7 +134,8 @@ export async function detectSpeakers(
         'No clear voiced passages. Transcribe the recording or label speakers manually.',
       ),
     )
-  const { groups, centers } = cluster(points, count)
+  const voices = embed && groupVoices(prints, count)
+  const { groups, centers } = voices ? { groups: voices.groups, centers: [] } : cluster(points, count)
   const order = new Map<number, number>()
   let n = 0
   const result = spans.map((span, i) => {
@@ -131,6 +143,8 @@ export async function detectSpeakers(
     if (!point) return { ...span, group: null, uncertain: true }
     const group = groups[n++]
     if (!order.has(group)) order.set(group, order.size)
+    if (voices)
+      return { ...span, group: order.get(group)!, uncertain: point.weak || voices.uncertain[n - 1] }
     const d = distance(centers[group], point.vector)
     const uncertain =
       point.weak || centers.some((v, k) => k !== group && distance(v, point.vector) < d * 1.75 + 0.015)

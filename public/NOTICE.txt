@@ -310,12 +310,21 @@ See https://github.com/zzgtylor/WordCut/blob/main/docs/listening.md for attribut
 Local speech recognition
 ------------------------
 
-@huggingface/transformers 3.8.1, Xenova/whisper-tiny q8 and Xenova/whisper-base q8, Apache-2.0
+@huggingface/transformers 3.8.1, Xenova/whisper-tiny, whisper-base and whisper-small q8, Apache-2.0
 https://github.com/huggingface/transformers.js/tree/3.8.1
 https://huggingface.co/Xenova/whisper-tiny/tree/5332fcc35e32a33b86612b9a57a89be7906102b1
 https://huggingface.co/Xenova/whisper-base/tree/64da57285918e20ea79ea5c88eed7197933abaa8
+https://huggingface.co/Xenova/whisper-small/tree/2d67713f236afa48a18992566e7647f6ca848e13
 See licenses/Apache-2.0.txt and licenses/whisper-license.txt.
 The static build downloads these pinned model assets. They are served on demand.
+
+Speaker grouping · wespeaker-voxceleb-resnet34-LM, CC BY 4.0
+Model by the WeSpeaker authors, distributed by pyannote. ONNX conversion and
+8-bit quantization by onnx-community. WordCut uses the quantized file unchanged.
+https://github.com/wenet-e2e/wespeaker
+https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM
+https://huggingface.co/onnx-community/wespeaker-voxceleb-resnet34-LM/tree/6a61a1833ff2583aabeba044f5c8221f00b67ceb
+https://creativecommons.org/licenses/by/4.0/
 
 ONNX Runtime Web 1.22.0-dev.20250409-89f8206ba4 · MIT
 Copyright (c) Microsoft Corporation. See licenses/ORT-license.txt.

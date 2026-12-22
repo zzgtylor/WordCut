@@ -567,6 +567,179 @@ test('failed alignment cannot choose a language for a fresh CPU worker or discar
   }
   assert.deepEqual(loads, [undefined, undefined, undefined, 'en'])
 })
+test('each finished pass renews the time limit, but a stuck pass still ends', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  let passes = 0
+  simulate(t, (msg, reply) => {
+    if (msg.type === 'load') return reply({ type: 'result', chunks: [] })
+    const next = () => {
+      if (passes === 3) return reply({ type: 'result', chunks: [{ text: 'Hi', timestamp: [1, 2] }] })
+      passes++
+      reply({ type: 'pass' })
+      setTimeout(next, 200000)
+    }
+    setTimeout(next, 200000)
+  })
+  const settle = async (task: Promise<unknown>, step: number) => {
+    let done = false
+    task.then(
+      () => (done = true),
+      () => (done = true),
+    )
+    for (let i = 0; i < 40 && !done; i++) {
+      for (let j = 0; j < 20; j++) await Promise.resolve()
+      await new Promise(setImmediate)
+      t.mock.timers.tick(step)
+    }
+  }
+  const log: string[] = []
+  const slow = transcribeLocal(source(4), { device: 'cpu', onProgress: (s) => log.push(s) })
+  await settle(slow, 100000)
+  assert.deepEqual(
+    (await slow).map((w) => w.text),
+    ['Hi'],
+  )
+  assert.ok(!log.some((s) => /Whisper Tiny|NaN/.test(s)))
+  simulate(t, (msg, reply) =>
+    reply(msg.type === 'load' ? { type: 'result', chunks: [] } : { type: 'pass' }),
+  )
+  const stuck = transcribeLocal(source(4), { device: 'cpu' })
+  stuck.catch(() => {})
+  await settle(stuck, 100000)
+  await assert.rejects(stuck, /转写失败|transcription failed/)
+})
+test('one unusable window is left for review without discarding the rest of the recording', async (t) => {
+  const bad: Chunk[][] = [
+    [{ text: 'abc'.repeat(14), timestamp: [0, 1] }],
+    [{ text: 'Lost', timestamp: [3, 3] }],
+    [
+      { text: 'Lost', timestamp: [3, 3] },
+      { text: 'kept', timestamp: [8, 9] },
+    ],
+  ]
+  for (const [i, chunks] of bad.entries()) {
+    let runs = 0
+    simulate(t, (msg, reply) => {
+      if (msg.type === 'load') return reply({ type: 'result', chunks: [] })
+      runs++
+      reply({ type: 'result', chunks: runs === 2 ? chunks : [{ text: 'Hi' + runs, timestamp: [5, 6] }] })
+    })
+    const words = await transcribeLocal(source(60), { device: 'cpu' })
+    assert.deepEqual(
+      words.map((w) => [w.text, !!w.reviewBefore]),
+      i < 2
+        ? [
+            ['Hi1', false],
+            ['Hi3', true],
+          ]
+        : [
+            ['Hi1', false],
+            ['kept', true],
+            ['Hi3', false],
+          ],
+    )
+  }
+})
+test('the pause that holds unreadable voice is marked, not merely the next word', async (t) => {
+  const run = async (first: AsrResult, second: AsrResult, seconds = 40) => {
+    let runs = 0
+    simulate(t, (msg, reply) =>
+      reply(msg.type === 'load' ? { type: 'result', chunks: [] } : [first, second][runs++]),
+    )
+    const words = await transcribeLocal(source(seconds), { device: 'cpu' })
+    return tokenize(words, seconds).flatMap((x) =>
+      x.kind === 'pause' && x.reviewBefore ? [[x.start, x.end].map((v) => Math.round(v * 10) / 10)] : [],
+    )
+  }
+  type AsrResult = Extract<AsrResponse, { type: 'result' }>
+  const heard = (chunks: Chunk[], unread: [number, number][] = [], skipped = false): AsrResult => ({
+    type: 'result',
+    chunks,
+    unread,
+    skipped,
+  })
+  // The word after the gap straddles the window boundary at 20 s.
+  assert.deepEqual(
+    await run(
+      heard([{ text: 'a', timestamp: [15, 16.5] }], [[16.5, 22]]),
+      heard([
+        { text: 'b', timestamp: [1.8, 2.4] },
+        { text: 'c', timestamp: [10, 11] },
+      ]),
+    ),
+    [[16.5, 19.8]],
+  )
+  // Nothing in the second window could be read, but the first heard into it.
+  assert.deepEqual(
+    await run(
+      heard([
+        { text: 'a', timestamp: [18, 19.5] },
+        { text: 'b', timestamp: [19.5, 20.6] },
+      ]),
+      heard([], [[0, 22]], true),
+    ),
+    [[20.6, 40]],
+  )
+  // Without a pause at that place, the closest one carries the mark.
+  assert.deepEqual(
+    await run(
+      heard(
+        [
+          { text: 'a', timestamp: [0, 3] },
+          { text: 'b', timestamp: [5, 9] },
+          { text: 'c', timestamp: [9, 12] },
+          { text: 'd', timestamp: [18, 19] },
+        ],
+        [[9, 9.02]],
+      ),
+      heard([{ text: 'e', timestamp: [20, 22] }]),
+    ),
+    [[12, 18]],
+  )
+  assert.deepEqual(
+    await run(
+      heard(
+        [
+          { text: 'a', timestamp: [0, 3] },
+          { text: 'b', timestamp: [5, 15] },
+        ],
+        [[15, 15]],
+      ),
+      heard([]),
+      15,
+    ),
+    [[3, 5]],
+  )
+  // Resampling can place the end of the audio a few microseconds late.
+  assert.deepEqual(
+    await run(
+      heard(
+        [
+          { text: 'a', timestamp: [0, 3] },
+          { text: 'b', timestamp: [5, 15] },
+        ],
+        [[15.000004, 15.000004]],
+      ),
+      heard([]),
+      15,
+    ),
+    [[3, 5]],
+  )
+  // No later word exists to carry the mark.
+  assert.deepEqual(await run(heard([{ text: 'a', timestamp: [20, 22] }], [[22, 26]]), heard([]), 26), [
+    [22, 26],
+  ])
+})
+test('a recording where the decoder found only unusable speech is an error, not silence', async (t) => {
+  simulate(t, (msg, reply) =>
+    reply(
+      msg.type === 'load'
+        ? { type: 'result', chunks: [] }
+        : { type: 'result', chunks: [], skipped: true, unread: [[0, 22]] },
+    ),
+  )
+  await assert.rejects(transcribeLocal(source(50), { device: 'cpu' }), /异常|unreliable/i)
+})
 test('a persistent corrupt decode cannot silently become a usable transcript', async (t) => {
   simulate(t, (msg, reply) => {
     if (msg.type === 'load') reply({ type: 'result', chunks: [] })

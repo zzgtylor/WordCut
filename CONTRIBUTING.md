@@ -27,7 +27,7 @@ npm test
 npm run build
 ```
 
-For an end-to-end check after the build, run `npm run test:browser` with stable Chrome installed and port 4198 available. To use Chrome for Testing, point `WORDCUT_CHROME` to the browser executable. The tests use bundled media and need no API key.
+For an end-to-end check after the build, run `npm run test:browser` with stable Chrome installed and port 4198 available. To use Chrome for Testing, point `WORDCUT_CHROME` to the browser executable. `npm run test:safari` checks the core path in WebKit on desktop and phone screens after `npx playwright install webkit`. The tests use bundled media and need no API key.
 
 Describe what changed and how you verified it. For UI work, a screenshot of the bundled demo helps. Keep generated files, credentials and private media out of commits.
 

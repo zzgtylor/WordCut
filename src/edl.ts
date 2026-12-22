@@ -4,6 +4,8 @@ import { cutDetails, needsGapReview, type Trim } from './cutRanges'
 export interface Word {
   /** Source alignment was uncertain in the gap immediately before this word. */
   reviewBefore?: boolean
+  /** The same for the end of the recording. Only used on the last word. */
+  reviewAfter?: boolean
   text: string
   start: number
   end: number
@@ -128,7 +130,11 @@ export function tokenize(words: readonly Word[], duration: number): Token[] {
       text: '',
       start: prevEnd,
       end: duration,
-      ...(duration - prevEnd > TAIL_LIMIT + TIME_EPSILON ? { protected: true } : {}),
+      ...(duration - prevEnd > TAIL_LIMIT + TIME_EPSILON
+        ? { protected: true }
+        : words.at(-1)?.reviewAfter
+          ? { reviewBefore: true }
+          : {}),
       speaker: out.at(-1)!.speaker,
       deleted: false,
     })

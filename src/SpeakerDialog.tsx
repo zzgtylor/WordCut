@@ -7,6 +7,9 @@ import { buildPlan, fmt, type Arrangement } from './edl'
 import { usePlayer } from './player'
 import { previewPlan } from './repair'
 import type { AudioSource } from './source'
+import { openVoiceModel } from './voiceModel'
+import { MAX_SPEAKERS } from './voicePrints'
+import { modelMB } from './localModel'
 import { applySpeakers, defaultSpeaker, detectSpeakers, speakerNames, type SpeakerTurn } from './speakers'
 
 export function SpeakerDialog({
@@ -28,6 +31,7 @@ export function SpeakerDialog({
   const [limit, setLimit] = useState(40)
   const [error, setError] = useState('')
   const [playing, setPlaying] = useState(-1)
+  const [basic, setBasic] = useState(false)
   const plan = useMemo(() => buildPlan([], buffer.duration), [buffer])
   const p = usePlayer(buffer, plan, setError)
   const running = useRef<AbortController | null>(null)
@@ -38,9 +42,22 @@ export function SpeakerDialog({
     p.pause()
     setError('')
     setRatio(0)
+    setBasic(false)
     const ctrl = (running.current = new AbortController())
+    let model: Awaited<ReturnType<typeof openVoiceModel>>
     try {
-      const list = await detectSpeakers(buffer, tokens, amount, ctrl.signal, setRatio)
+      const detect = () => detectSpeakers(buffer, tokens, amount, ctrl.signal, setRatio, model?.embed)
+      model = await openVoiceModel(ctrl.signal)
+      let list: SpeakerTurn[]
+      try {
+        list = await detect()
+      } catch (e) {
+        if (ctrl.signal.aborted || !model?.failed()) throw e
+        model.close()
+        model = undefined
+        list = await detect()
+      }
+      setBasic(!model)
       ctrl.signal.throwIfAborted()
       const names = speakerNames(tokens, list)
       setTurns(list)
@@ -49,6 +66,7 @@ export function SpeakerDialog({
     } catch (e) {
       if (!ctrl.signal.aborted) setError(message(e))
     } finally {
+      model?.close()
       running.current = null
       if (!ctrl.signal.aborted) setRatio(null)
     }
@@ -83,8 +101,8 @@ export function SpeakerDialog({
     >
       <p className="studio-hint">
         {tr(
-          '本机分析音高与音色，不上传音频。实验功能，短句、相似声线和噪声容易混淆。重叠发言与已删内容保持原标签。',
-          'Experimental local analysis of pitch and timbre. No audio upload. Check short turns, similar voices and noisy passages. Overlaps and cuts keep their labels.',
+          `用声纹模型在本机分析，不上传音频，首次加载约 ${modelMB('voice')} MB。短句、相似声线和噪声仍可能混淆，请试听核对。重叠发言与已删内容保持原标签。`,
+          `A voice model runs on this device. No audio upload. First load is about ${modelMB('voice')} MB. Check short turns, similar voices and noisy passages. Overlaps and cuts keep their labels.`,
         )}
       </p>
       <div className="studio-row">
@@ -92,7 +110,7 @@ export function SpeakerDialog({
           {tr('预计人数', 'Speaker count')}
           <select disabled={pending} value={amount} onChange={(e) => setAmount(Number(e.target.value))}>
             <option value={0}>{tr('自动', 'Auto')}</option>
-            {[1, 2, 3, 4, 5, 6].map((i) => (
+            {Array.from({ length: MAX_SPEAKERS }, (_, i) => i + 1).map((i) => (
               <option key={i} value={i}>
                 {i}
               </option>
@@ -124,7 +142,7 @@ export function SpeakerDialog({
                 />
               </label>
             ))}
-            {labels.length < 6 && (
+            {labels.length < MAX_SPEAKERS && (
               <button className="link" onClick={add}>
                 <Plus size={15} />
                 {tr('新增一人', 'Add a speaker')}
@@ -137,6 +155,11 @@ export function SpeakerDialog({
               turns.length + ' passages. Listen and correct individual labels.',
             )}{' '}
             {tr('标记的片段请重点复核。', 'Review flagged passages closely.')}
+            {basic &&
+              tr(
+                ' 声纹模型未能加载，本次只比较了音高与音色，准确度较低。',
+                ' The voice model did not load. This result only compares pitch and timbre and is less accurate.',
+              )}
           </p>
           <ol className="passage-list">
             {turns.slice(0, limit).map((t, i) => {
@@ -206,5 +229,18 @@ export function SpeakerDialog({
   )
 }
 function tint(i: number | null) {
-  return i === null ? '#a3a3b8' : ['#6850e8', '#137e79', '#b64e24', '#9d4387', '#506896', '#6a7440'][i]
+  return i === null
+    ? '#a3a3b8'
+    : [
+        '#6850e8',
+        '#137e79',
+        '#b64e24',
+        '#9d4387',
+        '#506896',
+        '#6a7440',
+        '#a03648',
+        '#2f6f9f',
+        '#8a6414',
+        '#4f4f6b',
+      ][i]
 }

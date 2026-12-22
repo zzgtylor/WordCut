@@ -1,0 +1,86 @@
+import { expect, test, type Page } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+import { recordUnexpectedRequests } from './browserRequests'
+import { button, jsonFile } from './studioHelpers'
+
+// The core path in Safari's engine, desktop and phone. The larger suite runs in
+// Chrome only. Media here is WAV, so no codec from the system is needed.
+const word = (page: Page, i: number) => page.locator('[data-idx="' + i + '"]')
+
+async function open(page: Page) {
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const inputs = page.getByRole('dialog').locator('input[type=file]')
+  await inputs.first().setInputFiles('public/voice/before.wav')
+  await button(page, 'Project / JSON').click()
+  const words = JSON.parse(await readFile('public/voice/words.json', 'utf8'))
+  await inputs.last().setInputFiles(jsonFile(words))
+  await button(page, 'Open project').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('.draft-btn.saved')).toBeVisible()
+}
+
+test('edit, undo, recover after a reload and export the exact length', async ({ page }) => {
+  const errors: string[] = []
+  const outside: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('request', recordUnexpectedRequests(test.info().project.use.baseURL, outside))
+  await open(page)
+  const target = page.locator('.words .token:not(.silence)').nth(2)
+  const index = Number(await target.getAttribute('data-idx'))
+  await target.click()
+  // A phone has no Backspace key, so use the visible button on both.
+  await page.locator('.selection button').filter({ hasText: 'Cut' }).click()
+  await expect(word(page, index)).toHaveClass(/deleted/)
+  await button(page, 'Undo').click()
+  await expect(word(page, index)).not.toHaveClass(/deleted/)
+  await button(page, 'Redo').click()
+  await expect(word(page, index)).toHaveClass(/deleted/)
+  await expect(page.locator('.draft-btn.saved')).toBeVisible()
+  await page.reload()
+  await expect(word(page, index)).toHaveClass(/deleted/)
+
+  await button(page, 'Export').click()
+  const pending = page.waitForEvent('download')
+  await button(page, 'Export WAV').click()
+  const wav = await readFile(await (await pending).path())
+  const source = await readFile('public/voice/before.wav')
+  const seconds = (b: Buffer) => (b.length - 44) / b.readUInt32LE(28)
+  // Only the one word, 0.35 s, is gone.
+  expect(seconds(source) - seconds(wav)).toBeGreaterThan(0.2)
+  expect(seconds(source) - seconds(wav)).toBeLessThan(0.5)
+  expect(errors).toEqual([])
+  expect(outside).toEqual([])
+})
+
+test('the page fits the screen and playback moves', async ({ page }) => {
+  await open(page)
+  const width = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth])
+  expect(width[0]).toBeLessThanOrEqual(width[1] + 1)
+  const wave = page.locator('.wave')
+  const before = Number(await wave.getAttribute('aria-valuenow'))
+  await button(page, 'Play').first().click()
+  await expect.poll(async () => Number(await wave.getAttribute('aria-valuenow'))).toBeGreaterThan(before)
+})
+
+test('local transcription and speaker grouping run without a server', async ({ page }) => {
+  test.setTimeout(420000)
+  const outside: string[] = []
+  page.on('request', recordUnexpectedRequests(test.info().project.use.baseURL, outside))
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const d = page.getByRole('dialog')
+  await d.getByLabel('Local model').selectOption('tiny')
+  await d.locator('input[type=file]').first().setInputFiles('public/voice/before.wav')
+  await button(page, 'Transcribe locally').click()
+  await expect(d.getByRole('heading', { name: 'AI Rough Cut' })).toBeVisible({ timeout: 300000 })
+  await d.getByRole('button', { name: 'Close', exact: true }).click()
+  expect(await page.locator('.words .token:not(.silence)').count()).toBeGreaterThan(10)
+  // Phones keep the editing tools behind one button.
+  if (!(await button(page, 'Speakers').isVisible())) await button(page, 'Quick edits').click()
+  await button(page, 'Speakers').click()
+  await button(page, 'Detect speakers').click()
+  await expect(d.locator('.speaker-fields input')).not.toHaveCount(0, { timeout: 100000 })
+  await expect(d).not.toContainText('The voice model did not load')
+  expect(outside).toEqual([])
+})

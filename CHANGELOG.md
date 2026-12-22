@@ -4,7 +4,14 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 
 ## Unreleased
 
-- If the browser clears or loses a draft's cached media, WordCut asks for the original again instead of reporting damaged data. The transcript, cuts and undo history are kept. A temporary read failure never discards the cached copy.
+- Local transcription no longer discards a whole recording when one passage cannot be read. The rest is kept and the gap is marked for listening, also after a resumed job or a 60-second trial. A recording with nothing usable still reports an error. Two of three public Mandarin meetings failed completely in the previous build. Its rule would also have stopped two of three others. [Measurements](./docs/evaluate-asr.md).
+- Quiet speech is raised to a usable level before recognition. Steady noise is left alone. If part of it stays unreadable, the original volume is tried too. A voiced stretch without words is read once more, and words timed after the end of the audio are no longer dropped without notice. If there is no pause where voice was missed, the closest pause is marked.
+- **Whisper Small** is an optional local model. On three distant meetings it made about a third fewer mistakes than Base but takes about three times as long. The first use downloads about 273 MB.
+- **Detect speakers** compares voice prints with an on-device model and supports up to 10 people. On six public meetings the average share of single-voice time assigned to the right person rose from 70% to 86%. Speech that was never transcribed counts as wrong. If the model cannot load, WordCut uses the previous comparison and says so. The first use downloads about 28 MB, less if Whisper is already cached.
+- Optional Mandarin review finds identical repeats separated by a comma, a hesitation such as 嗯 or a short pause.
+- The core editing path has automated checks for WebKit on desktop and phone screens.
+- Self-hosted builds grow to about 420 MB because of the added models. Visitors only download the ones they use.
+- If the browser clears or loses a draft's cached media, WordCut asks for the original again instead of reporting damaged data. The transcript, cuts and undo history are kept. A temporary read failure never discards the cached copy. The original you choose replaces a copy that cannot be read, or is kept again if the browser reports enough room, so the next visit does not ask.
 - Drafts shows an estimate of the space left and whether the browser may clear drafts by itself. After saving your own media WordCut asks the browser to keep it, at most once per visit. The browser can decline or show a prompt.
 - Scrolling with the scrollbar or the keyboard during playback pauses following, as the wheel already did.
 - **Next match** continues from the last cut when cuts are hidden. Showing or hiding cuts keeps the search position, or moves to the nearest match if that one is hidden.
@@ -15,7 +22,11 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 
 ### 中文
 
-浏览器清掉草稿里的原片缓存后，会提示重新选择原片，文稿、剪辑和撤销记录都保留。草稿箱会显示估计的剩余空间，以及浏览器是否可能自动清理。播放时拖滚动条或按键滚动会暂停跟随。隐藏已删内容时，「下一处」从刚剪的位置继续。SRT 直接写入 `&`，播放器不再显示 `&amp;`。中文补查能提示含「不」或「一」的较长重复，仍需逐条确认。取消云端转写时，若无法确认远端音频已删除，会在导入窗口提示。LangSmith 指标只经本机转发，生产构建不含此功能。
+本地转写遇到个别无法识别的片段时，不再让整段录音作废。其余文稿会保留，空白处标为需要试听，续转或试剪后继续转写时标记也会保留。整段都没有可用文字时仍会报错。三场公开的中文会议录音中，旧版有两场完全失败。另外三场没有用旧版实测，按旧规则对照识别记录，也有两场会中止。声音偏小的录音会先放大，仍读不全时再用原音量试一次。漏掉的人声会再识别一次，时间戳落在录音之外的文字也不再被悄悄丢弃。漏掉人声的地方若没有停顿，会标在最近的停顿上。
+
+本地模型新增 Whisper Small，在三场远距离会议上比 Base 少错约三分之一，耗时约为 3 倍，首次下载约 273 MB。「自动区分」说话人改用本机声纹模型，最多 10 人，在六场公开会议上，单人发言时间归对人的比例平均从 70% 升到 86%，没转写出来的发言按错误计。模型无法加载时会改用旧方法并提示。中文补查能发现被逗号、「嗯」或短停顿隔开的相同重复。自托管构建增至约 420 MB，访客只下载用到的模型。[测量方法与结果](./docs/evaluate-asr.md)。
+
+浏览器清掉草稿里的原片缓存后，会提示重新选择原片，文稿、剪辑和撤销记录都保留。选好的原片会替换读不出的缓存，空间充足时也会重新存下，下次打开不必再选。草稿箱会显示估计的剩余空间，以及浏览器是否可能自动清理。播放时拖滚动条或按键滚动会暂停跟随。隐藏已删内容时，「下一处」从刚剪的位置继续。SRT 直接写入 `&`，播放器不再显示 `&amp;`。中文补查能提示含「不」或「一」的较长重复，仍需逐条确认。取消云端转写时，若无法确认远端音频已删除，会在导入窗口提示。LangSmith 指标只经本机转发，生产构建不含此功能。
 
 ## v0.6.1 · 2026-12-21
 

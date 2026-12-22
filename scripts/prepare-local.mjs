@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import manifest from '../src/localModels.json' with { type: 'json' }
 import { runtimeDir, loaderName } from '../src/runtimePath.ts'
 
-const { models, runtime } = manifest
+const { models, voice, runtime } = manifest
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const digest = (data) => createHash('sha256').update(data).digest('hex')
@@ -64,7 +64,7 @@ for (const [file, data] of [
     if (`ort/${entry.name}/` !== runtimeDir) await rm(join(parent, entry.name, file), { force: true })
   }
 }
-for (const model of Object.values(models)) {
+for (const model of [...Object.values(models), voice]) {
   const lengths = await Promise.all(Object.entries(model.files).map((file) => prepare(model, file)))
   if (lengths.reduce((sum, n) => sum + n, 0) !== model.bytes)
     throw new Error('Update the pinned size of ' + model.name + ' in src/localModels.json')

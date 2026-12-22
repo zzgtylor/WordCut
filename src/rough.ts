@@ -728,8 +728,12 @@ export function roughItems(
     const extra = tokens.some((t) => t.kind === 'word' && han.test(t.text))
       ? moreChinesePairs(tokens, (i) => !!(quoted[i] || reserved[i] || claimed[i]), true)
       : []
-    for (const { first, end, last, onlyFirst } of [...pairs, ...extra]) {
-      if (claimed.subarray(first, last + 1).some(Boolean)) continue
+    for (const { first, end, second, last, onlyFirst } of [...pairs, ...extra]) {
+      // A filler or pause between the takes can keep its own row.
+      if (
+        [claimed.subarray(first, end + 1), claimed.subarray(second, last + 1)].some((r) => r.some(Boolean))
+      )
+        continue
       const row = add(
         'repeat',
         first,
@@ -746,7 +750,7 @@ export function roughItems(
         true,
       )
       row.supplemental = true
-      if (!onlyFirst) row.alternate = { start: end + 1, end: last }
+      if (!onlyFirst) row.alternate = { start: second, end: last }
     }
   }
   return items.sort((a, b) => a.start - b.start)

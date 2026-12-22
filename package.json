@@ -18,7 +18,8 @@
     "prepare:local": "node scripts/prepare-local.mjs",
     "predev": "npm run prepare:local",
     "prebuild": "npm run prepare:local",
-    "test:browser": "playwright test"
+    "test:browser": "playwright test --project=chrome",
+    "test:safari": "playwright test --project=webkit --project=phone"
   },
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",

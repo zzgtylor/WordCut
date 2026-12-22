@@ -23,7 +23,7 @@ We prioritize loss of edits, incorrect timing, missing words and failed recovery
 
 | Question | Evidence so far | Smallest useful next result |
 | --- | --- | --- |
-| Does transcription keep what people say? | [Local recognition and tail checks](./e2e/local.spec.ts) and [cloud fixtures](./tests/gemini.test.ts) | Compare the last sentence of a consented recording with a local transcript. For optional live Gemini evidence, see [#1](https://github.com/zzgtylor/WordCut/issues/1). |
+| Does transcription keep what people say? | [Error rates on public Mandarin recordings](./docs/evaluate-asr.md), [local recognition and tail checks](./e2e/local.spec.ts) and [cloud fixtures](./tests/gemini.test.ts) | Compare the last sentence of a consented recording with a local transcript. For optional live Gemini evidence, see [#1](https://github.com/zzgtylor/WordCut/issues/1). |
 | Can I recover a long edit? | [Desktop Safari and Chrome at 1, 3 and 8 hours, including recovery after a quota failure](./docs/benchmarks.md) | [#2](https://github.com/zzgtylor/WordCut/issues/2) Try a long conversation on a different computer or tablet and check undo after reload. |
 | Will picture and sound stay together? | [Phone recordings in Studio and the CLI](./docs/benchmarks.md#phone-recordings) and [a synthetic Final Cut Pro round trip](./docs/edit-safety.md) | [#3](https://github.com/zzgtylor/WordCut/issues/3) Relink phone footage in Final Cut Pro or Premiere and report drift in frames. |
 | Can I hear the join? | [Randomized, level-matched playback](./docs/listening.md#blind-listening-with-matched-playback-levels) | [#4](https://github.com/zzgtylor/WordCut/issues/4) Report one blind comparison of preview, WAV or MP3, including a result where both sound the same. |

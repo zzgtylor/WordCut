@@ -1,5 +1,6 @@
 import { validateArrangement, sequenceLength, fromTrack } from './sequence'
 import { applySplice, TAIL_LIMIT, type History, type Patch, type Token } from './edl'
+import { storageState } from './storage'
 import { tr, type Language } from './i18n'
 import { fingerprint, validCorrection, type Track } from './project'
 import { correctDuration, DECODER_DRIFT, isMp3, scriptDuration, unsafeRecovery } from './mp3Recovery'
@@ -152,6 +153,7 @@ async function transact<T>(
   mode: IDBTransactionMode,
   stores: string[],
   run: (access: Access, result: (value: T) => void) => void,
+  signal?: AbortSignal,
 ): Promise<T> {
   const db = await connect()
   try {
@@ -161,20 +163,31 @@ async function transact<T>(
       // A sleeping tab may deliver a completion late. Report an unknown
       // outcome, never save over it. The next attempt must still match revision.
       let expired = false
-      const timer = setTimeout(() => {
+      const stop = (reason: unknown) => {
         expired = true
-        reject(timedOut())
+        release()
+        reject(reason)
         try {
           tx.abort()
         } catch {
           /* The browser may already be committing. */
         }
-      }, 90000)
+      }
+      const cancel = () => stop(signal!.reason)
+      const timer = setTimeout(() => stop(timedOut()), 90000)
+      const release = () => {
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', cancel)
+      }
+      if (signal?.aborted) return cancel()
+      signal?.addEventListener('abort', cancel, { once: true })
       function guard(fn: () => void) {
         if (expired) return
         try {
           fn()
         } catch (error) {
+          // Canceled inside this callback: already aborted.
+          if (expired) return
           problem = error
           tx.abort()
         }
@@ -186,11 +199,11 @@ async function transact<T>(
         },
       }
       tx.oncomplete = () => {
-        clearTimeout(timer)
+        release()
         resolve(result)
       }
       tx.onabort = () => {
-        clearTimeout(timer)
+        release()
         reject(problem ?? tx.error)
       }
       guard(() =>
@@ -303,17 +316,19 @@ async function cacheState(blob: Blob | undefined, bytes: number) {
 async function findMissing(row: DraftSummary, blobs: (Blob | undefined)[]) {
   const missing = new Set(row.external)
   const lost: number[] = []
+  const unreadable = new Set<number>()
   for (const [i, blob] of blobs.entries()) {
     if (missing.has(i)) continue
     const state = await cacheState(blob, row.sources?.[i]?.bytes ?? row.bytes)
     if (state === 'ready') continue
     missing.add(i)
     if (state === 'lost') lost.push(i)
+    else unreadable.add(i)
   }
   // Record only a definite loss. A read can fail temporarily, and marking
   // that copy external would lock the user out of media that still exists.
   if (lost.length) await markLost(row, lost).catch(() => {})
-  return [...missing].sort((a, b) => a - b)
+  return { missing: [...missing].sort((a, b) => a - b), unreadable }
 }
 function markLost(row: DraftSummary, lost: number[]) {
   return transact<void>('readwrite', ['drafts', 'media'], ({ store, read }, done) => {
@@ -340,6 +355,37 @@ function markLost(row: DraftSummary, lost: number[]) {
       }
     })
   })
+}
+
+// The user just supplied verified originals. Keep them, so the next visit does
+// not ask again. Replacing an unreadable copy takes no extra room. Anything
+// else, such as a draft that never fitted, is only tried with room to spare.
+async function keepOriginals(
+  row: DraftSummary,
+  files: Map<number, Blob>,
+  unreadable: Set<number>,
+  signal?: AbortSignal,
+): Promise<number[] | undefined> {
+  const absent = [...files].filter(([i]) => !unreadable.has(i))
+  const bytes = absent.reduce((sum, [, file]) => sum + file.size, 0)
+  if (absent.length && ((await storageState()).free ?? 0) < 2 * bytes)
+    for (const [i] of absent) files.delete(i)
+  if (!files.size || !(await supportsBlobs())) return
+  const save = ({ store, read }: Access, done: (left: number[]) => void) => {
+    const index = store('drafts')
+    read(index.get(row.id), (latest?: DraftSummary) => {
+      if (latest?.revision !== row.revision) throw conflict()
+      const external = new Set(latest.external)
+      for (const [i, file] of files) {
+        store('media').put(file.slice(0, file.size, file.type), i ? [row.id, i] : row.hash)
+        external.delete(i)
+      }
+      const left = [...external].sort((a, b) => a - b)
+      index.put({ ...latest, external: left.length ? left : undefined })
+      done(left)
+    })
+  }
+  return transact<number[]>('readwrite', ['drafts', 'media'], save, signal)
 }
 
 // Completing a preview or correcting an old duration can replace word geometry. Ordinary edits rewrite
@@ -836,7 +882,7 @@ export async function loadDraft(
   })
   signal?.throwIfAborted()
   let blob = cached
-  const external = await findMissing(row, [cached, ...extraBlobs])
+  const { missing: external, unreadable } = await findMissing(row, [cached, ...extraBlobs])
   signal?.throwIfAborted()
   if (external.length) {
     if (!originals.length) throw new NeedsOriginal(external)
@@ -952,7 +998,13 @@ export async function loadDraft(
       await verify(false)
     }
     signal?.throwIfAborted()
-    if (external.length) compact.add(history)
+    if (external.length) {
+      const files = new Map(external.map((i) => [i, i ? extraBlobs[i - 1]! : blob!]))
+      const keep = () => keepOriginals(row, files, unreadable, signal).catch(() => undefined)
+      const left = (touch && (await keep())) || external
+      signal?.throwIfAborted()
+      if (left.length) compact.add(history)
+    }
     const partial = readPartial(row.partial, track.duration)
     return {
       track: { ...track, title: row.title, demoLang: row.demoLang, partial },

@@ -1,7 +1,8 @@
+import type { LocalModel } from './localModel'
 // Only the local dev server can opt in. The browser never sees a LangSmith credential.
 declare const __WORDCUT_LOCAL_METRICS__: boolean
 
-type Inputs = { model: 'tiny' | 'base'; language: 'auto' | 'zh' | 'en'; duration_s: number }
+type Inputs = { model: LocalModel; language: 'auto' | 'zh' | 'en'; duration_s: number }
 
 export async function traceRun(
   inputs: Inputs,

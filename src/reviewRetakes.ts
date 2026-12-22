@@ -351,8 +351,19 @@ function repeatsWordStart(before: string, syllable: string, after: string) {
   return remaining?.index === pos && remaining.segment === word
 }
 
+type Pair = {
+  first: number
+  end: number
+  /** Start of the other take. A hesitation between the two belongs to neither. */
+  second: number
+  last: number
+  width: number
+  onlyFirst?: boolean
+}
+const hesitation = /^(?:[嗯啊呃额額哦唉哎]{1,2}[,，]?|[,，、])$/u
+
 export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) => boolean, wide = false) {
-  const pairs: { first: number; end: number; last: number; width: number; onlyFirst?: boolean }[] = []
+  const pairs: Pair[] = []
   // Do not bridge punctuation, edited gaps or uncertain time boundaries.
   const parts = tokens.map((t, i) => {
     if (
@@ -401,6 +412,38 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
       if (/[。！？.!?，,]/u.test(part)) break
     }
     return text
+  }
+  // The optional list can look past a comma, a hesitation or a short quiet
+  // pause between two takes. None of these is part of either proposed cut,
+  // so each can keep its own filler or pause row.
+  function otherStart(end: number, width: number) {
+    const next = end + 1
+    if (parts[next] && follows(next) && !(wide && hesitation.test(tokens[next].text.trim()))) return next
+    if (!wide) return -1
+    let spoken = false
+    for (let i = next; i < Math.min(next + 4, tokens.length); i++) {
+      const t = tokens[i]
+      if (
+        t.speaker !== tokens[end].speaker ||
+        t.start < tokens[i - 1].end - 1e-6 ||
+        t.end - tokens[end].end > 1.8 ||
+        t.protected ||
+        t.mediaOnly ||
+        t.deleted ||
+        t.breakBefore ||
+        t.reviewBefore ||
+        t.keep !== undefined ||
+        t.trim ||
+        t.waveCut
+      )
+        return -1
+      if (t.kind === 'pause') {
+        if (needsGapReview(t) || t.end - t.start > 0.75 + TIME_EPSILON) return -1
+      } else if (hesitation.test(t.text.trim())) spoken = true
+      // One syllable on both sides of a silence is too often a real answer.
+      else return parts[i] && (spoken || width > 1) ? i : -1
+    }
+    return -1
   }
   // A run of clipped subjects can lead into one intact sentence. The
   // second take is not interchangeable when its timestamp also contains
@@ -487,7 +530,7 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
           .join('') === lead
       )
         continue
-      pairs.push({ first: i, end: j, last, width: opening.length, onlyFirst: true })
+      pairs.push({ first: i, end: j, second: j + 1, last, width: opening.length, onlyFirst: true })
       return
     }
   }
@@ -500,14 +543,15 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
       text += parts[j]
       if (text.length > 8 || (!wide && protectedText.test(text))) break
       if (wide && !safeToRepeat(text)) continue
-      if (!parts[j + 1] || parts[j + 1][0] !== text[0]) continue
+      const from = otherStart(j, text.length)
+      if (from < 0 || comma(from) || parts[from][0] !== text[0]) continue
       if (
         text.length > 1 &&
         (/^(.+)\1+$/u.test(text) || (deliberate.test(text) && !(wide && recent.test(text))))
       )
         continue
-      let second = '',
-        last = j
+      let second = parts[from],
+        last = from
       while (second.length < text.length && parts[last + 1] && !comma(last + 1) && follows(last + 1)) {
         second += parts[++last]
       }
@@ -577,7 +621,7 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
           /(?:[告给給让讓教找帮幫对對问問听聽看请請诉訴爱愛]|喜[欢歡]|支持|[认認][识識])$/u.test(before))
       )
         continue
-      pairs.push({ first: i, end: j, last, width: text.length })
+      pairs.push({ first: i, end: j, second: from, last, width: text.length })
     }
   }
   // A single repeated character can straddle a word boundary. Prefer

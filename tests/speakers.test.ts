@@ -86,7 +86,7 @@ test('explicit counts, manual reassignment, editable names and grouped original 
   assert.throws(() => applySpeakers(t, p, ['A', 'B']))
   assert.throws(() => applySpeakers(t, p, ['A', ' ', 'C']))
   assert.throws(() => applySpeakers(t, p, ['A', 'A', 'C']))
-  await assert.rejects(detectSpeakers(recording([110, 225]), transcript(2), 7))
+  await assert.rejects(detectSpeakers(recording([110, 225]), transcript(2), 11))
 })
 test('skip locked, deleted or untimed material and never read it as a speech sample', async () => {
   const t = transcript(5)
