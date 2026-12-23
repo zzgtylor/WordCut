@@ -22,6 +22,15 @@ async function openFile(page: Page, path: string) {
   await page.locator('.import-dialog').waitFor({ state: 'detached' })
 }
 
+/** Chrome leaves HEVC to an encoder of the system, which Linux does not have.
+ * Ask the browser, not the app, so that a format missing in the app still fails. */
+const writesHevc = (page: Page) =>
+  page.evaluate(async () => {
+    const config = { codec: 'hvc1.1.6.L120.B0', width: 320, height: 180, bitrate: 1e6, framerate: 25 }
+    return !!(await VideoEncoder.isConfigSupported(config)).supported
+  })
+const NO_HEVC = 'This browser cannot write HEVC'
+
 async function describe(path: string) {
   const input = new Input({ source: new BlobSource(new Blob([await readFile(path)])), formats: [MP4] })
   const video = (await input.getPrimaryVideoTrack())!
@@ -42,6 +51,10 @@ test('an upright HDR recording can stay HDR and still exports SDR by default', a
   const dialog = page.getByRole('dialog')
   const color = dialog.getByLabel('Color')
   await expect(color).toHaveValue('sdr')
+  const offered = await color
+    .locator('option')
+    .evaluateAll((all) => all.map((o) => (o as HTMLOptionElement).value))
+  expect(offered).toEqual((await writesHevc(page)) ? ['sdr', 'hevc', 'vp9'] : ['sdr', 'vp9'])
   await exportMovie(page, info.outputPath('sdr.mp4'))
   const sdr = await describe(info.outputPath('sdr.mp4'))
   expect(sdr).toMatchObject({ hdr: false, size: [180, 320], audio: 'aac' })
@@ -86,6 +99,7 @@ async function brightPixels(page: Page, path: string) {
 for (const format of ['hevc', 'vp9'])
   test(`captions are burned into an upright ${format} HDR movie`, async ({ page }, info) => {
     await open(page)
+    test.skip(format === 'hevc' && !(await writesHevc(page)), NO_HEVC)
     await button(page, 'Export').click()
     const dialog = page.getByRole('dialog')
     await dialog.getByLabel('Color').selectOption(format)
@@ -105,10 +119,11 @@ for (const format of ['hevc', 'vp9'])
 
 test('an HEVC movie without captions can follow one with captions', async ({ page }, info) => {
   await open(page)
+  const format = (await writesHevc(page)) ? 'hevc' : 'vp9'
   const dialog = page.getByRole('dialog')
   for (const captions of [true, false]) {
     if (!(await dialog.isVisible())) await button(page, 'Export').click()
-    await dialog.getByLabel('Color').selectOption('hevc')
+    await dialog.getByLabel('Color').selectOption(format)
     await dialog.getByRole('checkbox', { name: /caption/i }).setChecked(captions)
     await exportMovie(page, info.outputPath(`${captions}.mp4`))
     const result = await describe(info.outputPath(`${captions}.mp4`))
@@ -126,6 +141,8 @@ test('an exported 8-bit HDR movie can be edited again, before a 10-bit one', asy
       /^(hvc1|hev1)\.1\./.test(config.codec) ? { supported: false, config } : ask(config)
   })
   await open(page)
+  // VP9 has ten bits, so only HEVC makes the 8-bit movie.
+  test.skip(!(await writesHevc(page)), NO_HEVC)
   const dialog = page.getByRole('dialog')
   await button(page, 'Export').click()
   await dialog.getByLabel('Color').selectOption('hevc')
@@ -153,11 +170,12 @@ test('captions keep the proportions of a picture with wide pixels', async ({ pag
   await writeFile(info.outputPath('wide.mp4'), bytes)
   await page.goto('./')
   await openFile(page, info.outputPath('wide.mp4'))
+  const format = (await writesHevc(page)) ? 'hevc' : 'vp9'
   const dialog = page.getByRole('dialog')
   const sizes = []
   for (const captions of [false, true]) {
     if (!(await dialog.isVisible())) await button(page, 'Export').click()
-    await dialog.getByLabel('Color').selectOption('hevc')
+    await dialog.getByLabel('Color').selectOption(format)
     await dialog.getByRole('checkbox', { name: /caption/i }).setChecked(captions)
     const path = info.outputPath(`${captions}.mp4`)
     await exportMovie(page, path)
