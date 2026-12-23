@@ -1,5 +1,6 @@
 import type { Chunk } from './localAsrAudio'
 import type { Decoded } from './recognize'
+import { quietLimit, soundEnd } from './wordSound'
 
 /** Reads the output of SenseVoice Small, a model that hears a whole passage
  * at once and names the most likely token for every 60 ms. It cannot repeat
@@ -154,29 +155,13 @@ const SURE = 0.8
 const USUAL = 0.28
 /** Longer sounds stay outside the word, so that missed voice can be found. */
 const LONGEST = 0.6
+/** One token can be as long as "manufacturer". This is time for each letter. */
+const LETTER = 0.08
 
-/** Where the sound that starts with a word ends, at most `LONGEST` later. */
-function voiceEnd(samples: Float32Array, from: number, limit: number) {
-  const size = HZ / 50
-  let at = Math.round((from + USUAL) * HZ)
-  const until = Math.min(samples.length, Math.round((from + LONGEST) * HZ))
-  for (; at + size <= until; at += size) {
-    let energy = 0
-    for (let i = at; i < at + size; i++) energy += samples[i] ** 2
-    if (Math.sqrt(energy / size) <= limit) break
-  }
-  return at / HZ
-}
-
-function quietLimit(samples: Float32Array) {
-  const levels: number[] = []
-  for (let i = 0; i + 320 <= samples.length; i += 320) {
-    let energy = 0
-    for (let j = i; j < i + 320; j++) energy += samples[j] ** 2
-    levels.push(Math.sqrt(energy / 320))
-  }
-  levels.sort((a, b) => a - b)
-  return Math.max(0.01, 2 * (levels[Math.floor(levels.length / 10)] ?? 0))
+/** Where the sound of a token that starts at `from` ends. */
+function voiceEnd(samples: Float32Array, from: number, limit: number, text: string) {
+  const letters = text.match(/\p{Script=Latin}/gu)?.length ?? 0
+  return soundEnd(samples, from + USUAL, from + Math.max(LONGEST, LETTER * letters), limit)
 }
 
 const letter = /[\p{Script=Latin}'’]/u
@@ -184,48 +169,55 @@ const hangul = /\p{Script=Hangul}/u
 /** Not currency signs, which start a number. */
 const PUNCTUATION = /^[\p{P}\p{Sm}\p{Sk}\p{So}]+$/u
 
-/** Turn the scores for every 60 ms into timed words. */
-export function senseWords(
-  scores: Float32Array,
-  size: number,
-  tokens: string[],
-  samples: Float32Array,
-): SenseDecoded {
-  const frames = Math.floor(scores.length / size)
+/** What the model finds most likely in one step of 60 ms. `share` is how much of
+ * the probability it has, blanks included. */
+export type Frame = { id: number; share: number }
+/** A word as the model heard it. `from`, `to` and `last` count steps. `last` is
+ * where the last piece starts, `piece` its text. */
+export type Heard = {
+  text: string
+  from: number
+  to: number
+  last: number
+  piece: string
+  share: number
+  unsure?: true
+}
+/** The steps of a passage without its tags, and the words in them. */
+export type Passage = { frames: Frame[]; words: Heard[]; language?: string }
+/** Samples in one step. */
+export const STEP_SAMPLES = HOP * STEP
+
+/** The model leaves out the word boundary where a sentence starts. A pause or a
+ * capital letter shows it. The pieces of one word follow each other closely. */
+const separate = (word: Heard, text: string, from: number) =>
+  from - word.to > 9 || (from - word.to > 3 && /^\p{Lu}/u.test(text) && /\p{Ll}$/u.test(word.text))
+
+/** Turn the scores for every 60 ms into words. */
+export function readPassage(scores: Float32Array, size: number, tokens: string[]): Passage {
+  const frames: Frame[] = []
   const pieces: { text: string; from: number; to: number; share: number }[] = []
-  let language: string | undefined
+  const language = /^<\|([a-z]{2,3})\|>$/.exec(tokens[strongest(scores, size, 0)] ?? '')?.[1]
   let last = 0
-  for (let t = 0; t < frames; t++) {
-    let best = 0
-    for (let i = 1; i < size; i++) if (scores[t * size + i] > scores[t * size + best]) best = i
-    const text = tokens[best] ?? ''
-    if (t < TAGS) {
-      const tag = /^<\|([a-z]{2,3})\|>$/.exec(text)?.[1]
-      if (!t && tag) language = tag
-      continue
-    }
-    if (!best) {
-      last = best
-      continue
-    }
-    // How much of the probability the best token has, blanks included.
+  for (let t = TAGS; t < Math.floor(scores.length / size); t++) {
+    const id = strongest(scores, size, t)
     let sum = 0
-    for (let i = 0; i < size; i++) sum += Math.exp(scores[t * size + i] - scores[t * size + best])
+    for (let i = 0; i < size; i++) sum += Math.exp(scores[t * size + i] - scores[t * size + id])
     const share = 1 / sum
-    const from = Math.max(0, (t - TAGS - 0.5) * SECONDS)
-    const to = (t - TAGS + 0.5) * SECONDS
+    const at = frames.push({ id, share }) - 1
+    const text = tokens[id] ?? ''
     // The same token in a row is one sound. A blank between them makes two.
     const piece = pieces.at(-1)
-    if (best === last) {
+    if (id && id === last) {
       if (piece) {
-        piece.to = to
+        piece.to = at
         piece.share = Math.max(piece.share, share)
       }
-    } else if (!/^<.*>$/.test(text)) pieces.push({ text, from, to, share })
-    last = best
+    } else if (id && !/^<.*>$/.test(text)) pieces.push({ text, from: at, to: at, share })
+    last = id
   }
 
-  const words: { text: string; from: number; to: number; last: number; share: number }[] = []
+  const words: Heard[] = []
   let boundary = false
   for (const { text: raw, from, to, share } of pieces) {
     let text = raw.replace(/▁/g, ' ')
@@ -246,28 +238,43 @@ export function senseWords(
     const joins =
       word &&
       ((PUNCTUATION.test(text) && !starts) ||
-        (!starts && letter.test(text[0]) && letter.test(end)) ||
+        (!starts && letter.test(text[0]) && letter.test(end) && !separate(word, text, from)) ||
         (!starts && hangul.test(text[0]) && hangul.test(end)) ||
         // 15% or 3.5, but not two numbers with a pause between them.
-        (!starts && /^\d/.test(text) && /(\d[.,:]?|\p{Sc})$/u.test(word.text) && from - word.to < 0.4))
+        (!starts &&
+          /^\d/.test(text) &&
+          /(\d[.,:]?|\p{Sc})$/u.test(word.text) &&
+          (from - word.to - 1) * SECONDS < 0.4))
     if (word && joins) {
       word.text += text
       // The time of a mark says nothing about the sound of the word.
       if (!PUNCTUATION.test(text)) {
         word.to = to
         word.last = from
+        word.piece = text
         word.share = Math.min(word.share, share)
       }
-    } else words.push({ text, from, to, last: from, share })
+    } else words.push({ text, from, to, last: from, piece: text, share })
   }
+  return { frames, words, language }
+}
 
+const start = (step: number) => Math.max(0, (step - 0.5) * SECONDS)
+/** Where the sound of a word ends, in steps. `limit` is the level that counts as quiet. */
+export const heardUntil = ({ to, last, piece }: Heard, samples: Float32Array, limit: number) =>
+  Math.max(to + 0.5, voiceEnd(samples, start(last), limit, piece) / SECONDS)
+
+/** Give the words their times in the audio. */
+export function timedWords(words: Heard[], samples: Float32Array, language?: string): SenseDecoded {
   const limit = quietLimit(samples)
-  const chunks = words.map(({ text, from, to, last, share }, i): Chunk => {
-    const next = words[i + 1]?.from ?? samples.length / HZ
+  const chunks = words.map((word, i): Chunk => {
+    const { text, from, share, unsure } = word
+    const next = i + 1 < words.length ? start(words[i + 1].from) : samples.length / HZ
+    const end = heardUntil(word, samples, limit) * SECONDS
     return {
       text,
-      timestamp: [from, Math.min(next, Math.max(to, voiceEnd(samples, last, limit)))],
-      ...(share < SURE ? { unsure: true } : {}),
+      timestamp: [start(from), Math.min(next, end)],
+      ...(unsure || share < SURE ? { unsure: true } : {}),
     }
   })
   return {

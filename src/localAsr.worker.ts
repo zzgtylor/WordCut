@@ -10,10 +10,12 @@ import {
   readMeta,
   readTokens,
   SENSE_LANGUAGES,
-  senseWords,
+  readPassage,
   WITH_PUNCTUATION,
 } from './senseVoice'
+import { readMixed } from './mixedSpeech'
 import { openActivity } from './speechActivity'
+import { recognizeWhisper } from './whisperTiming'
 import type { AsrRequest, AsrResponse, HearRequest } from './localAsr'
 import { isLocalModel, modelPath, isModelCached, trackModel } from './localModel'
 import { cachedFile, runtimeBinary, useLocalFiles } from './speechRuntime'
@@ -22,6 +24,7 @@ import manifest from './localModels.json' with { type: 'json' }
 const send = (msg: AsrResponse) => self.postMessage(msg)
 let engine: AutomaticSpeechRecognitionPipeline
 let decode: (samples: Float32Array) => Promise<Decoded>
+let whisper: 'tiny' | 'base' | undefined
 let sense: Awaited<ReturnType<typeof openSense>>
 let activity: Activity | undefined
 let language: string, fallback: string
@@ -72,7 +75,10 @@ async function load(args: Extract<AsrRequest, { type: 'load' }>) {
     wasm.wasmBinary = undefined
   }
   if (args.listen) return
-  if (model !== 'sense') decode = decodeWhisper
+  if (model !== 'sense') {
+    decode = decodeWhisper
+    whisper = model
+  }
   activity = await openActivity(args.base).catch(() => undefined)
   language =
     model !== 'sense' && args.language === 'auto' && /^[a-z]{2,3}$/.test(args.detectedLanguage ?? '')
@@ -129,11 +135,12 @@ async function openSense(path: string, progress: (file: string, bytes: number) =
 }
 
 async function decodeSense(samples: Float32Array): Promise<Decoded> {
-  const result = await sense(samples, { language, style: WITH_PUNCTUATION }, (scores, size, tokens) =>
-    senseWords(scores, size, tokens, samples),
-  )
+  const result = await readMixed(samples, language, async (part, language) => {
+    const passage = await sense(part, { language, style: WITH_PUNCTUATION }, readPassage)
+    send({ type: 'pass' })
+    return passage
+  })
   heard = result.language ?? heard
-  send({ type: 'pass' })
   return result
 }
 
@@ -174,7 +181,9 @@ self.onmessage = async ({ data }: MessageEvent<AsrRequest | HearRequest>) => {
     }
     const samples = whisperSamples(data.pcm, data.rate)
     const before = language
-    const { chunks, unread, skipped } = await recognizeSpeech(samples, data.pause, decode, activity)
+    const { chunks, unread, skipped } = await (whisper
+      ? recognizeWhisper(samples, data.pause, decode, activity, whisper)
+      : recognizeSpeech(samples, data.pause, decode, activity))
     // An unreadable passage says nothing about the language of the next one.
     if (skipped && !chunks.length) language = before
     const detectedLanguage = language === 'auto' ? heard : language

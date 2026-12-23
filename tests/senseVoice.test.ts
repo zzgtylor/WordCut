@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { features, readMeta, readTokens, senseWords } from '../src/senseVoice'
+import { features, readMeta, readPassage, readTokens, timedWords } from '../src/senseVoice'
 
 const HZ = 16000
 const meta = { negMean: new Float32Array(560), invStd: new Float32Array(560).fill(1) }
@@ -28,7 +28,13 @@ const vocab = [
   '는',
   '▁학교',
   '▁',
+  '▁interpretation',
+  'So',
 ]
+function senseWords(scores: Float32Array, size: number, tokens: string[], samples: Float32Array) {
+  const { words, language } = readPassage(scores, size, tokens)
+  return timedWords(words, samples, language)
+}
 /** One row of scores per 60 ms, the best token first. */
 function logits(ids: number[]) {
   const data = new Float32Array(ids.length * vocab.length).fill(-9)
@@ -149,6 +155,35 @@ test('a word ends with its voice, not at the next word after a pause', () => {
   assert.ok(quiet.chunks[0].timestamp[1]! <= 0.35)
 })
 
+test('a closed consonant inside a word is not its end, a short pause is', () => {
+  const sound = (quietFrom: number, quietTo: number, end: number) => {
+    const samples = new Float32Array(3 * HZ)
+    samples.set(loud(end))
+    return samples.fill(0, quietFrom * HZ, quietTo * HZ)
+  }
+  const end = (samples: Float32Array<ArrayBuffer>) =>
+    read([at('▁world'), ...new Array(40).fill(0)], samples).chunks[0].timestamp[1]!
+  // The tongue stops the air for a moment before the last sound of "world".
+  assert.ok(Math.abs(end(sound(0.36, 0.42, 0.54)) - 0.54) < 0.03, String(end(sound(0.36, 0.42, 0.54))))
+  assert.ok(Math.abs(end(sound(0.4, 0.52, 0.6)) - 0.4) < 0.03, String(end(sound(0.4, 0.52, 0.6))))
+})
+
+test('a long word can last longer than a character', () => {
+  /** The end of the first word if there is sound for the given time. */
+  const end = (sound: number, ...ids: number[]) => {
+    const samples = new Float32Array(3 * HZ)
+    samples.set(loud(sound))
+    return read([...ids, ...new Array(40).fill(0)], samples).chunks[0].timestamp[1]!
+  }
+  const near = (got: number, want: number) => assert.ok(Math.abs(got - want) < 0.021, `${got} ${want}`)
+  near(end(1, at('▁interpretation')), 1)
+  // Voice that goes on much longer belongs to words that are missing. The limit
+  // is 80 ms for each letter of the last piece, or 0.6 s if that is more.
+  near(end(2, at('▁interpretation')), 14 * 0.08)
+  near(end(2, at('你')), 0.6)
+  near(end(2, at('▁interpretation'), 0, at('llo')), 0.09 + 0.6)
+})
+
 test('silence gives no words and no language', () => {
   assert.deepEqual(read([0, 0, 0]), { text: '', chunks: [], language: undefined })
   assert.deepEqual(senseWords(new Float32Array(0), vocab.length, vocab, new Float32Array(0)).chunks, [])
@@ -214,4 +249,18 @@ test('one clear frame is enough, but one doubtful piece marks the whole word', (
   assert.deepEqual(doubt([at('你'), at('你')], 0), [false])
   assert.deepEqual(doubt([at('你'), at('你')], 0, 1), [true])
   assert.deepEqual(doubt([at('▁he'), at('llo'), at('▁world')], 1), [true, false])
+})
+
+test('English words after a pause or with a capital letter are not glued to the word before', () => {
+  const pause = (n: number) => new Array(n).fill(0)
+  const text = (ids: number[]) => read(ids).chunks!.map((c) => c.text.trim())
+  assert.deepEqual(text([at('▁he'), ...pause(8), at('llo')]), ['hello'])
+  assert.deepEqual(text([at('▁he'), ...pause(9), at('llo')]), ['he', 'llo'])
+  // The model leaves out the word boundary at the start of a sentence.
+  assert.deepEqual(text([at('▁world'), ...pause(3), at('So')]), ['world', 'So'])
+  assert.deepEqual(text([at('▁world'), at('So')]), ['worldSo'])
+  // A sound that is held is not a pause.
+  const held = (name: string, n: number) => new Array(n).fill(at(name))
+  assert.deepEqual(text([...held('▁he', 12), at('llo')]), ['hello'])
+  assert.deepEqual(text([...held('▁world', 6), at('So')]), ['worldSo'])
 })
