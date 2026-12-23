@@ -40,9 +40,14 @@ def _fps(fps: Optional[float]) -> list[str]:
     return [] if fps is None else ["--fps", str(fps)]
 
 
-def init(script: PathLike, media: Iterable[PathLike]) -> Job:
-    """Read a local transcript or EDL and fingerprint the originals. Needs ffprobe."""
-    return json.loads(_run(["init", str(Path(script).resolve()), *_media(media)]))
+def init(script: PathLike, media: Iterable[PathLike], *, listen: bool = False) -> Job:
+    """Read a local transcript or EDL and fingerprint the originals. Needs ffprobe.
+
+    Use listen=True to mark pauses in which somebody may speak. rough_cut() shortens
+    the other pauses only after this check. It needs FFmpeg.
+    """
+    args = ["init", str(Path(script).resolve()), *_media(media)]
+    return json.loads(_run([*args, "--listen"] if listen else args))
 
 
 def plan(job: Job) -> dict[str, Any]:
@@ -56,7 +61,10 @@ def validate(job: Job) -> dict[str, Any]:
 
 
 def rough_cut(job: Job) -> dict[str, Any]:
-    """Apply the suggestions that need no listening. Return the job and what is left to review."""
+    """Apply the suggestions that need no listening. Return the job and what is left to review.
+
+    Pauses are only shortened after init(..., listen=True).
+    """
     return json.loads(_run(["rough", "-"], job))
 
 

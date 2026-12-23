@@ -168,3 +168,33 @@ test('more volume never clips, and leaves everything below the limit in proporti
   for (let i = 0; i < soft.length; i += 11)
     if (Math.abs(i - RATE) > RATE / 4) assert.ok(Math.abs(plain[i] - 4 * soft[i]) < 1e-6)
 })
+
+test('surround sound is weighted like in the broadcast standard, without the bass channel', () => {
+  const rate = 48000
+  const tone = Float32Array.from(
+    { length: 3 * rate },
+    (_, i) => 0.1 * Math.sin((2 * Math.PI * 997 * i) / rate),
+  )
+  const alone = (channel: number, count: number) => {
+    const meter = loudnessMeter(rate, count)
+    meter.add(
+      Array.from({ length: count }, (_, c) => (c === channel ? tone : new Float32Array(tone.length))),
+    )
+    return meter.result()
+  }
+  const front = alone(0, 2)
+  const side = front + 10 * Math.log10(1.41)
+  for (const [count, expected] of [
+    [4, [front, front, side, side]],
+    [5, [front, front, front, side, side]],
+    [6, [front, front, front, -Infinity, side, side]],
+    [8, [front, front, front, -Infinity, side, side, side, side]],
+  ] as const)
+    expected.forEach((level, channel) => {
+      const measured = alone(channel, count)
+      assert.ok(
+        measured === level || Math.abs(measured - level) < 0.01,
+        `${channel + 1}/${count}: ${measured}`,
+      )
+    })
+})

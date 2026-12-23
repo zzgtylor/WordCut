@@ -15,14 +15,25 @@ export function mayDownloadEarly() {
 }
 
 /** Put the files of a model into the browser cache, where the recognizer looks
- * first. False if it did not work. Then the recognizer downloads them itself. */
+ * first. False if it did not work, or if nothing arrived for `idle` ms. Then
+ * the recognizer downloads them itself. */
 export async function downloadModel(
   model: LocalModel,
   status: (text: string) => void,
   signal: AbortSignal,
   base = document.baseURI,
+  idle = 30000,
 ) {
+  const request = new AbortController()
+  const stop = () => request.abort(signal.reason)
+  signal.addEventListener('abort', stop)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const waiting = (on: boolean) => {
+    clearTimeout(timer)
+    if (on) timer = setTimeout(() => request.abort(), idle)
+  }
   try {
+    signal.throwIfAborted()
     const cache = await caches.open('transformers-cache')
     const present = new Set((await cache.keys()).map((r) => r.url))
     const folder = modelPath(model, base) + models[model].name + '/'
@@ -36,7 +47,8 @@ export async function downloadModel(
     for (const { url } of files.filter((f) => present.has(f.url)))
       progress(url, Number((await cache.match(url))?.headers.get('content-length')) || 0)
     for (const { url, bytes } of missing) {
-      const response = await fetch(url, { signal })
+      waiting(true)
+      const response = await fetch(url, { signal: request.signal })
       if (!response.ok || !response.body) return false
       const expected =
         bytes ??
@@ -44,25 +56,27 @@ export async function downloadModel(
       const reader = response.body.getReader()
       // Large blobs can move to the disk, unlike one buffer for the whole model.
       const parts: Blob[] = []
-      let waiting: Uint8Array<ArrayBuffer>[] = []
+      let recent: Uint8Array<ArrayBuffer>[] = []
       let size = 0,
         held = 0
       for (;;) {
         const { done, value } = await reader.read()
         signal.throwIfAborted()
         if (value) {
-          waiting.push(value)
+          waiting(true)
+          recent.push(value)
           held += value.length
           size += value.length
           progress(url, size)
         }
         if (done || held >= PART) {
-          parts.push(new Blob(waiting))
-          waiting = []
+          parts.push(new Blob(recent))
+          recent = []
           held = 0
         }
         if (done) break
       }
+      waiting(false)
       if (expected != null && Number(expected) !== size) return false
       // The recognizer allocates its memory from this header.
       await cache.put(url, new Response(new Blob(parts), { headers: { 'content-length': String(size) } }))
@@ -71,6 +85,9 @@ export async function downloadModel(
     return true
   } catch {
     return false
+  } finally {
+    waiting(false)
+    signal.removeEventListener('abort', stop)
   }
 }
 

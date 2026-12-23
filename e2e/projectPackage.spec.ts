@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { stat } from 'node:fs/promises'
+import { packProject } from '../src/projectPackage'
 import { button, openMovie } from './studioHelpers'
 
 test('one file moves the edit and its recording to another computer', async ({ page, browser }, info) => {
@@ -47,4 +48,49 @@ test('one file moves the edit and its recording to another computer', async ({ p
   } finally {
     await context.close()
   }
+})
+
+test('a package that is still being read never replaces a later choice', async ({ page }) => {
+  await page.addInitScript(() => {
+    const { slice, arrayBuffer } = Blob.prototype
+    const slow = new WeakSet<Blob>()
+    const gate = new Promise<void>((open) => Object.assign(window, { open }))
+    File.prototype.slice = function (...range) {
+      const part = slice.apply(this, range)
+      if (this.name === 'slow.wordcut.zip') slow.add(part)
+      return part
+    }
+    Blob.prototype.arrayBuffer = async function () {
+      if (slow.has(this)) await gate
+      return arrayBuffer.call(this)
+    }
+  })
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const input = page.locator('.import-dialog input[type=file]').first()
+  const packed = await packProject('{}', [])
+  const buffer = Buffer.from(await packed.arrayBuffer())
+  await input.setInputFiles({ name: 'slow.wordcut.zip', mimeType: 'application/zip', buffer })
+  await input.setInputFiles('public/voice/before.wav')
+  await expect(button(page, 'Transcribe locally')).toBeEnabled()
+  await page.evaluate(() => (window as unknown as { open: () => void }).open())
+  await page.waitForTimeout(500)
+  await expect(button(page, 'Transcribe locally')).toBeEnabled({ timeout: 1000 })
+  await expect(page.locator('.import-dialog')).toContainText('before.wav')
+  await expect(page.locator('.import-dialog')).not.toContainText('project.wordcut.json')
+  // Chosen last, the same package is opened.
+  await input.setInputFiles({ name: 'slow.wordcut.zip', mimeType: 'application/zip', buffer })
+  await expect(page.locator('.import-dialog')).toContainText('project.wordcut.json')
+
+  // An import that was started and canceled in the meantime does not bring it back.
+  await page.reload()
+  await button(page, 'Import').click()
+  await input.setInputFiles('public/voice/before.wav')
+  await input.setInputFiles({ name: 'slow.wordcut.zip', mimeType: 'application/zip', buffer })
+  await button(page, 'Transcribe locally').click()
+  await page.locator('.import-dialog').getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.evaluate(() => (window as unknown as { open: () => void }).open())
+  await page.waitForTimeout(500)
+  await expect(page.locator('.import-dialog')).not.toContainText('project.wordcut.json')
+  await expect(button(page, 'Transcribe locally')).toBeEnabled({ timeout: 1000 })
 })

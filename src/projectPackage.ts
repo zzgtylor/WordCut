@@ -5,8 +5,10 @@ import type { Track } from './project'
 // smaller, and every computer can take them out again without WordCut.
 export const isPackage = (file: { name: string }) => /\.zip$/i.test(file.name)
 const PROJECT = 'project.wordcut.json'
+const isProject = (name: string) => /\.json$/i.test(name)
 const LIMIT = 0xffffffff
 const CHUNK = 4 * 1024 ** 2
+const MOST = 10000
 
 /** The recordings that a project backup refers to, in the same order. */
 export function usedRecordings(track: Track): Track[] {
@@ -165,6 +167,8 @@ export async function packProject(
   progress?: (fraction: number) => void,
 ): Promise<Blob> {
   signal?.throwIfAborted()
+  if (recordings.length >= MOST)
+    throw new Error(tr('录音太多，一个工程包放不下。', 'Too many recordings for one package.'))
   const files = [
     { path: PROJECT, data: new Blob([project]) },
     ...recordings.map((data, i) => {
@@ -227,12 +231,14 @@ export async function unpackProject(file: File): Promise<File[]> {
     size = Number(end.getBigUint64(40, true))
     start = Number(end.getBigUint64(48, true))
   }
-  if (count > 1000 || size > 1024 ** 2) throw incomplete()
+  if (count > MOST || size > 16 * 1024 ** 2) throw incomplete()
   const directory = await view(start, size)
   const files: File[] = []
   for (let p = 0, i = 0; i < count; i++) {
     if (p + 46 > size || directory.getUint32(p, true) !== 0x02014b50) throw incomplete()
+    const locked = directory.getUint16(p + 8, true) & 1
     const method = directory.getUint16(p + 10, true)
+    const crc = directory.getUint32(p + 16, true)
     const packed = directory.getUint32(p + 20, true)
     let length = directory.getUint32(p + 24, true)
     const [name, extra, comment] = [28, 30, 32].map((n) => directory.getUint16(p + n, true))
@@ -255,11 +261,11 @@ export async function unpackProject(file: File): Promise<File[]> {
     p += 46 + name + extra + comment
     // Folders, and the notes that macOS adds when it packs a folder again.
     if (path.endsWith('/') || /(?:^|\/)(?:__MACOSX\/|\._|\.DS_Store$)/.test(path)) continue
-    if (method)
+    if (method || locked)
       throw new Error(
         tr(
-          '这个压缩包被其他软件重新压缩过。请先解压，再同时选择里面的 JSON 和原片。',
-          'Another program has compressed this package. Unpack it, then choose the JSON file together with the recordings.',
+          '这个压缩包被其他软件重新压缩或加密过。请先解压，再同时选择里面的 JSON 和原片。',
+          'Another program has compressed or locked this package. Unpack it, then choose the JSON file together with the recordings.',
         ),
       )
     const header = await view(offset, 30)
@@ -267,12 +273,15 @@ export async function unpackProject(file: File): Promise<File[]> {
     const from = offset + 30 + header.getUint16(26, true) + header.getUint16(28, true)
     if (from + length > file.size) throw incomplete()
     const title = path.slice(path.lastIndexOf('/') + 1)
-    const type = title.endsWith('.json')
+    const type = isProject(title)
       ? 'application/json'
       : (types[/[^.]*$/.exec(title)![0].toLowerCase()] ?? '')
-    files.push(new File([file.slice(from, from + length)], title, { type }))
+    const data = file.slice(from, from + length)
+    // Recordings are compared by their SHA-256 when the project is opened.
+    if (isProject(title) && (await checksum(data, undefined, () => {})) !== crc) throw incomplete()
+    files.push(new File([data], title, { type }))
   }
-  if (!files.some((f) => f.name.endsWith('.json')))
+  if (!files.some((f) => isProject(f.name)))
     throw new Error(tr('这个压缩包里没有 WordCut 工程。', 'There is no WordCut project in this archive.'))
   return files
 }

@@ -1,6 +1,6 @@
-import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
-import { exportEdit, plan, roughCut, type Format, type Job } from '../src/sdk'
+import { link, mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, resolve } from 'node:path'
+import { exportEdit, plan, roughCut, type Format } from '../src/sdk'
 import { initialize, markVoices, render } from './media'
 
 export const batchFormats = ['txt', 'srt', 'vtt', 'fcpxml', 'xml'] as const
@@ -32,42 +32,65 @@ const exists = (path: string) =>
     () => false,
   )
 
-async function cutOne(script: string, media: string, target: string, options: BatchOptions): Promise<Item> {
-  const { formats, media: ext, clean } = options
-  const opened = await markVoices(await initialize(script, [media]), [media])
-  const { job: cut, applied, review } = roughCut(opened)
-  // The finished project replaces the list of steps, so nothing is replayed.
-  const project = exportEdit(cut, 'edl')
-  const job: Job = { version: 1, sources: opened.sources, project: JSON.parse(project) }
-  const made: string[] = []
-  const write = async (path: string, text: string) => {
-    await writeFile(path, text, { flag: 'wx' })
-    made.push(path)
-  }
+/** A stopped run leaves either the whole file or none. Never replaces one. */
+async function publish(path: string, text: string) {
+  const dir = await mkdtemp(join(dirname(path), '.wordcut-'))
   try {
-    if (ext) {
-      const path = target + '.' + ext
-      await render(job, [media], path, { clean })
+    await writeFile(join(dir, 'file'), text)
+    await link(join(dir, 'file'), path)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+async function cutOne(
+  script: string,
+  media: string,
+  target: string,
+  { formats, media: ext, clean }: BatchOptions,
+): Promise<Omit<Item, 'name'>> {
+  const project = target + '.wordcut.json'
+  const wanted = [...new Set([...(ext ? [ext] : []), ...formats])]
+  const present = await Promise.all(wanted.map((format) => exists(target + '.' + format)))
+  const missing = wanted.filter((_, i) => !present[i])
+  const started = await exists(project)
+  if (started && !missing.length) return { skipped: true }
+  if (!started && missing.length < wanted.length)
+    throw new Error('Output already exists: ' + basename(target) + '.' + wanted[present.indexOf(true)])
+  const made: string[] = []
+  try {
+    let applied: number | undefined
+    if (!started) {
+      const opened = await markVoices(await initialize(script, [media]), [media])
+      const cut = roughCut(opened)
+      applied = cut.applied.length
+      // The project comes first. A stopped run continues from it, and so does
+      // one with more formats, including what was changed in Studio since.
+      await publish(project, exportEdit(cut.job, 'edl'))
+      made.push(project)
+    }
+    // The marks are in the project since the first run.
+    const job = { ...(await initialize(project, [media])), listened: true }
+    for (const format of missing) {
+      const path = target + '.' + format
+      if (format === ext) await render(job, [media], path, { clean })
+      else {
+        const timeline = format === 'xml' || format === 'fcpxml'
+        await publish(path, exportEdit(job, format as Format, timeline ? { paths: [media] } : {}))
+      }
       made.push(path)
     }
-    for (const format of formats) {
-      const timeline = format === 'xml' || format === 'fcpxml'
-      await write(target + '.' + format, exportEdit(job, format, timeline ? { paths: [media] } : {}))
+    return {
+      before: job.sources[0].duration,
+      after: plan(job).duration,
+      applied,
+      review: roughCut(job).review.length,
+      files: made,
     }
-    // The project comes last. It marks the recording as finished.
-    await write(target + '.wordcut.json', project)
   } catch (error) {
     // Files from before this run are never in this list.
     await Promise.all(made.map((path) => rm(path, { force: true })))
     throw error
-  }
-  return {
-    name: '',
-    before: opened.sources[0].duration,
-    after: plan(job).duration,
-    applied: applied.length,
-    review: review.length,
-    files: made,
   }
 }
 
@@ -79,7 +102,6 @@ export async function batch(
   progress: (line: string) => void = () => {},
 ) {
   const [from, to] = [resolve(folder), resolve(out)]
-  if (from === to) throw new Error('Choose another folder for --out')
   const names = (await readdir(from, { withFileTypes: true }))
     .filter((f) => f.isFile() && !f.name.startsWith('.'))
     .map((f) => f.name)
@@ -87,6 +109,10 @@ export async function batch(
   const scripts = names.filter((n) => transcripts.test(n))
   if (!scripts.length) throw new Error('No JSON, SRT or VTT transcripts in ' + from)
   await mkdir(to, { recursive: true })
+  // Also through a link, or in other letters on a disk that ignores case.
+  const [source, output] = [await stat(from), await stat(to)]
+  if (source.dev === output.dev && source.ino === output.ino)
+    throw new Error('Choose another folder for --out')
   const items: Item[] = []
   for (const key of new Set(scripts.map(same))) {
     const [own, media] = [scripts, names.filter((n) => recordings.test(n))].map((list) =>
@@ -99,11 +125,7 @@ export async function batch(
       if (own.length > 1) throw new Error('More than one transcript: ' + own.join(', '))
       if (!media.length) throw new Error('No recording with the same name')
       if (media.length > 1) throw new Error('More than one recording: ' + media.join(', '))
-      if (await exists(target + '.wordcut.json')) {
-        items.push({ name, skipped: true })
-        continue
-      }
-      items.push({ ...(await cutOne(join(from, own[0]), join(from, media[0]), target, options)), name })
+      items.push({ name, ...(await cutOne(join(from, own[0]), join(from, media[0]), target, options)) })
     } catch (error) {
       items.push({ name, error: error instanceof Error ? error.message : String(error) })
     }

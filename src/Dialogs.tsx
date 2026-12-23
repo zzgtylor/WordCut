@@ -449,18 +449,22 @@ export function ImportDialog({
   const sound = useRef<HTMLInputElement>(null),
     json = useRef<HTMLInputElement>(null)
   useEffect(() => () => ab.current?.abort(), [])
+  const choice = useRef(0)
   async function accept(list: File[]) {
     if (ab.current) return
+    const mine = ++choice.current
+    // Reading a package takes a moment. A later choice or a started import wins.
+    const late = () => mine !== choice.current
     setError('')
     const packed = list.find(isPackage)
     if (packed) {
       try {
         list = await unpackProject(packed)
       } catch (e) {
-        setError(message(e))
+        if (!late()) setError(message(e))
         return
       }
-      if (ab.current) return
+      if (late()) return
     }
     const audio = list.filter((f) => !isScript(f)),
       docs = list.filter(isScript)
@@ -484,6 +488,7 @@ export function ImportDialog({
   }
   async function start(demo?: Language, trial = false) {
     if (ab.current) return
+    choice.current++
     const controller = (ab.current = new AbortController()),
       signal = controller.signal
     let track: Track | undefined
@@ -521,6 +526,8 @@ export function ImportDialog({
         )
       if ((mode === 'device' && recordings.length > 1) || (mode === 'json' && scripts.length > 1)) {
         const batch = groupImports(mode === 'device' ? recordings : recordings.concat(scripts))
+        // Two downloads of one file at the same time can both fail in Chrome.
+        if (mode === 'device') await early.wait(progress, signal)
         const result = await readGroups(
           batch,
           0,

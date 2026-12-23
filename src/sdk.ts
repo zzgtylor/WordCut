@@ -10,7 +10,7 @@ import {
   type Edit,
   type Arrangement,
 } from './edl'
-import { withLanguage } from './i18n'
+import { tr, withLanguage } from './i18n'
 import { parseCaptions } from './intake'
 import { openDocument, projectData } from './project'
 import {
@@ -231,12 +231,20 @@ export function exportEdit(input: Job, format: Format, options: ExportOptions = 
 }
 
 /** Apply the suggestions that need no human ear, as in Studio's rough cut.
- * Everything else is returned for review and stays in the recording. */
+ * Everything else is returned for review and stays in the recording. There is
+ * no sound here, so pauses are only shortened if the job says that they were
+ * checked for voices, as `wordcut init --listen` does. */
 export function roughCut(input: Job) {
   const job = jobSchema.parse(input)
   return withLanguage(job.locale ?? 'en', () => {
     const { tokens } = prepare(job)
-    const rows = roughItems(tokens)
+    const reason = tr(
+      '还没有听过这段停顿，里面可能有文稿漏掉的话',
+      'Nobody has listened to this pause. It may hold words the transcript missed',
+    )
+    const rows = roughItems(tokens).map((row) =>
+      row.kind === 'gap' && !row.reviewFirst && !job.listened ? { ...row, reviewFirst: true, reason } : row,
+    )
     const safe = rows.filter((row) => !row.reviewFirst)
     const before = initial(tokens)
     let after = edit(before, roughAction(safe))

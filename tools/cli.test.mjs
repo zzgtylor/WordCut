@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import test from 'node:test'
@@ -547,8 +548,105 @@ test('render --clean lowers the noise and evens out the loudness in one pass ove
   assert.match(run(['plan', '-', '--clean'], job, false), /--clean/)
 })
 
+test('a decoder or encoder that crashes is reported instead of adding silence or waiting forever', async (t) => {
+  const path = await temporary(t)
+  const file = path('talk.wav')
+  const sine = ['-v', 'error', '-f', 'lavfi', '-i', 'sine=f=500:d=6:r=48000', file]
+  assert.equal(spawnSync('ffmpeg', sine).status, 0)
+  const script = path('words.json')
+  await writeFile(script, JSON.stringify([{ text: 'Hello.', start: 0, end: 6 }]))
+  const job = JSON.parse(run(['init', script, '--media', file]))
+  const real = spawnSync('which', ['ffmpeg'], { encoding: 'utf8' }).stdout.trim()
+  const env = { ...process.env, PATH: path('.') + delimiter + process.env.PATH }
+  for (const [end, crash] of [
+    ['pipe:1', `"${real}" "$@" | head -c 800000; kill -SEGV $$`],
+    ['pipe:0', 'head -c 800000 > /dev/null; kill -SEGV $$'],
+  ]) {
+    await writeFile(
+      path('ffmpeg'),
+      `#!/bin/sh\ncase "$*" in *${end}*) ${crash} ;; esac\nexec "${real}" "$@"\n`,
+    )
+    await chmod(path('ffmpeg'), 0o755)
+    const out = path('out.wav')
+    assert.match(run(['render', '-', '--media', file, '--out', out], job, false, env), /wordcut: ./, end)
+    assert.equal((await readdir(path('.'))).includes('out.wav'), false)
+  }
+})
+
 test('rough prints the same job as the SDK', () => {
   assert.deepEqual(JSON.parse(run(['rough', '-'], example)), roughCut(example))
+})
+
+test('init --listen marks voices without words, so a rough cut leaves them alone', async (t) => {
+  const path = await temporary(t)
+  const file = path('talk.wav')
+  // Somebody talks from 6 to 8 s, but the transcript has no words there.
+  const speech = 'between(t,0,2)+between(t,4,5)+between(t,6,8)+between(t,9,10)'
+  const made = spawnSync('ffmpeg', [
+    ...['-v', 'error', '-f', 'lavfi', '-i', 'sine=f=300:d=10:r=48000'],
+    ...['-af', `volume='${speech}':eval=frame`, file],
+  ])
+  assert.equal(made.status, 0)
+  const script = path('words.json')
+  await writeFile(
+    script,
+    JSON.stringify([
+      { text: 'Hello.', start: 0, end: 2 },
+      { text: 'Yes.', start: 4, end: 5 },
+      { text: 'Bye.', start: 9, end: 10 },
+    ]),
+  )
+  const gaps = (...listen) => {
+    const { applied, review } = JSON.parse(
+      run(['rough', '-'], JSON.parse(run(['init', script, '--media', file, ...listen]))),
+    )
+    return [applied, review].map((list) => list.filter((s) => s.kind === 'gap').map((s) => s.start))
+  }
+  assert.deepEqual(gaps(), [[], [1, 3]])
+  assert.deepEqual(gaps('--listen'), [[1], [3]])
+  assert.match(run(['plan', script, '--listen'], undefined, false), /--listen/)
+})
+
+test('init --listen compares every clip of a rearranged project with its own recording', async (t) => {
+  const path = await temporary(t)
+  // Only the second recording has a voice in its pause.
+  const files = ['a.wav', 'b.wav', 'c.wav', 'd.wav'].map((name, i) => {
+    const talk = 'between(t,0,2)+between(t,5,6)' + (i === 1 ? '+between(t,2.8,4.2)' : '')
+    const made = spawnSync('ffmpeg', [
+      ...['-v', 'error', '-f', 'lavfi', '-i', `sine=f=${300 + 50 * i}:d=6:r=48000`],
+      ...['-af', `volume='${talk}':eval=frame`, path(name)],
+    ])
+    assert.equal(made.status, 0)
+    return path(name)
+  })
+  const script = path('words.json')
+  await writeFile(
+    script,
+    JSON.stringify([
+      { text: 'Hello.', start: 0, end: 2 },
+      { text: 'Bye.', start: 5, end: 6 },
+    ]),
+  )
+  const sources = files.map((f) => JSON.parse(run(['init', script, '--media', f])).sources[0])
+  const doc = JSON.parse(exportEdit({ version: 1, sources: sources.slice(0, 3) }, 'edl'))
+  // The clips play in the order a, b, c, but the list says a, d, c, b, and d is not used.
+  const [a, b, c] = doc.assets
+  const { name, sha256, duration } = sources[3]
+  doc.assets = [a, { name, sha256, duration }, c, b]
+  for (const span of doc.sequence) span.asset = [0, 3, 2][span.asset]
+  const project = path('p.wordcut.json')
+  await writeFile(project, JSON.stringify(doc))
+  const media = files.flatMap((f) => ['--media', f])
+  const job = JSON.parse(run(['init', project, ...media, '--listen']))
+  const heard = plan(job).tokens.filter((w) => w.audible)
+  assert.deepEqual(
+    heard.map((w) => w.start),
+    [8],
+  )
+  assert.deepEqual(
+    job.sources.map((s) => s.name),
+    ['a.wav', 'b.wav', 'c.wav'],
+  )
 })
 
 test('batch cuts a folder of recordings, leaves doubtful pauses alone and continues after a failure', async (t) => {
@@ -626,4 +724,48 @@ test('batch cuts a folder of recordings, leaves doubtful pauses alone and contin
   assert.match(run(['batch', folder, '--out', folder], undefined, false), /another folder/i)
   assert.match(run(['batch', folder], undefined, false), /--out/)
   assert.match(run(['batch', folder, '--out', out, '--format', 'edl'], undefined, false), /--format txt/)
+})
+
+test('batch finishes interrupted and extended runs, and never writes into the source folder', async (t) => {
+  const path = await temporary(t)
+  const folder = path('in')
+  const out = path('out')
+  await mkdir(folder)
+  const sine = ['-v', 'error', '-f', 'lavfi', '-i', 'sine=f=300:d=4:r=48000', join(folder, 'a.wav')]
+  assert.equal(spawnSync('ffmpeg', sine).status, 0)
+  await writeFile(join(folder, 'a.json'), JSON.stringify([{ text: 'Hello.', start: 0, end: 4 }]))
+  const before = (await readdir(folder)).sort()
+  const cut = (...more) => JSON.parse(run(['batch', folder, '--out', out, ...more]))
+  // Naming a format twice is harmless.
+  assert.equal(cut('--format', 'txt', '--format', 'txt').done, 1)
+  assert.equal(cut('--format', 'txt').skipped, 1)
+  // Another format for a finished recording comes from its project.
+  const project = join(out, 'a.wordcut.json')
+  const edited = JSON.parse(await readFile(project, 'utf8'))
+  edited.tokens[0].text = 'Goodbye.'
+  await writeFile(project, JSON.stringify(edited))
+  await writeFile(join(out, 'a.txt'), 'edited by hand')
+  const more = cut('--format', 'txt', '--format', 'srt', '--render', 'wav')
+  assert.equal(more.done, 1)
+  assert.deepEqual(more.items[0].files.map((f) => f.slice(out.length + 1)).sort(), ['a.srt', 'a.wav'])
+  assert.match(await readFile(join(out, 'a.srt'), 'utf8'), /Goodbye/)
+  assert.equal(await readFile(join(out, 'a.txt'), 'utf8'), 'edited by hand')
+  assert.equal(cut('--format', 'srt', '--render', 'wav').skipped, 1)
+  // Stopped while the sound is being rendered, then started again.
+  await rm(out, { recursive: true })
+  const real = spawnSync('which', ['ffmpeg'], { encoding: 'utf8' }).stdout.trim()
+  await writeFile(
+    path('ffmpeg'),
+    `#!/bin/sh\ncase "$*" in *pipe:0*) kill -KILL $PPID ;; esac\nexec "${real}" "$@"\n`,
+  )
+  await chmod(path('ffmpeg'), 0o755)
+  const args = [cli, 'batch', folder, '--out', out, '--format', 'txt', '--render', 'wav']
+  const env = { ...process.env, PATH: path('.') + delimiter + process.env.PATH }
+  assert.equal(spawnSync(process.execPath, args, { env, timeout: 60000 }).signal, 'SIGKILL')
+  assert.equal(cut('--format', 'txt', '--render', 'wav').done, 1)
+  assert.ok(['a.txt', 'a.wav', 'a.wordcut.json'].every((f) => existsSync(join(out, f))))
+  // The same folder under another name.
+  await symlink(folder, path('link'))
+  assert.match(run(['batch', folder, '--out', path('link')], undefined, false), /another folder/i)
+  assert.deepEqual((await readdir(folder)).sort(), before)
 })

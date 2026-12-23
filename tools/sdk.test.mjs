@@ -55,7 +55,8 @@ test('a rough cut applies only suggestions that need no review, exactly like Stu
     ...[at('Today', 3.4, 3.8), at('we', 3.8, 3.9), at('talk', 3.9, 4.2), at('about', 4.2, 4.5)],
     ...[at('coffee.', 4.5, 5), at('Thanks.', 15, 15.5)],
   ]
-  const job = { version: 1, sources: [{ name: 'a.wav', duration: 16, words }] }
+  // "init --listen" has checked the recording for voices.
+  const job = { version: 1, listened: true, sources: [{ name: 'a.wav', duration: 16, words }] }
   const before = plan(job)
   const { job: cut, applied, review } = roughCut(job)
   assert.ok(applied.some((s) => s.kind === 'filler'))
@@ -81,6 +82,33 @@ test('a rough cut applies only suggestions that need no review, exactly like Stu
   // Undoing every step returns to the beginning.
   const undone = { ...cut, edits: [...cut.edits, ...cut.edits.map(() => ({ op: 'undo' }))] }
   assert.deepEqual(plan(undone).clips, before.clips)
+})
+
+test('a rough cut without the recording never shortens a pause, because nobody has listened', () => {
+  const words = [
+    ...[
+      { text: 'Um,', start: 0, end: 0.4 },
+      { text: 'hello.', start: 0.5, end: 1 },
+    ],
+    ...[{ text: 'Goodbye.', start: 3, end: 4 }],
+  ]
+  const source = { name: 'a.wav', duration: 4, sha256: 'a'.repeat(64) }
+  const list = { version: 1, sources: [{ ...source, words }] }
+  // A project made from a word list has not been heard either.
+  const project = { version: 1, sources: [source], project: JSON.parse(exportEdit(list, 'edl')) }
+  for (const unheard of [list, project]) {
+    const { job, applied, review } = roughCut(unheard)
+    assert.deepEqual(
+      applied.map((s) => s.kind),
+      ['filler'],
+    )
+    assert.deepEqual(
+      review.map((s) => [s.kind, s.reviewFirst]),
+      [['gap', true]],
+    )
+    assert.match(review[0].reason, /listen/i)
+    assert.ok(plan(job).clips.some((c) => c.start <= 1 && c.end >= 3))
+  }
 })
 
 test('the example for assistants runs as documented', () => {

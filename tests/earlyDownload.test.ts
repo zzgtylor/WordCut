@@ -101,6 +101,31 @@ test('a missing or truncated file is never stored and never reported as ready', 
   }
 })
 
+test('a download that stops delivering ends, so the recognizer can try it on its own', async (t) => {
+  for (const headers of [true, false]) {
+    const { stored } = browser(t, () => undefined)
+    replace(t, 'fetch', (_: string, { signal }: { signal: AbortSignal }) => {
+      const stalled = new Promise<never>((_, reject) =>
+        signal.addEventListener('abort', () => reject(signal.reason)),
+      )
+      if (!headers) return stalled
+      const body = new ReadableStream({
+        start: (stream) => stream.enqueue(new Uint8Array(5)),
+        pull: () => stalled,
+      })
+      return Promise.resolve(new Response(body))
+    })
+    const user = new AbortController()
+    // End the test also if nothing else does.
+    const limit = setTimeout(() => user.abort(), 1000)
+    const started = performance.now()
+    assert.equal(await downloadModel('tiny', () => {}, user.signal, base, 30), false)
+    clearTimeout(limit)
+    assert.ok(performance.now() - started < 500, 'It waited for the user')
+    assert.equal(stored.size, 0)
+  }
+})
+
 test('without a usable cache nothing is downloaded early', async (t) => {
   const { asked } = browser(t)
   replace(t, 'caches', {

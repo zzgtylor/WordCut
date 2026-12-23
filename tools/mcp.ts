@@ -70,7 +70,7 @@ serveStdio(() => {
     'wordcut_rough_cut',
     {
       description:
-        'Return the job with all suggestions applied that need no listening, plus the ones left for a person to review. Undo by dropping the added edits.',
+        'Return the job with all suggestions applied that need no listening, plus the ones left for a person to review. Pauses are only shortened in a job from "wordcut init --listen", which checks the recording for voices. Undo by dropping the added edits.',
       annotations,
       inputSchema,
     },

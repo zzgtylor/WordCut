@@ -1,7 +1,6 @@
 import { captionSeparator } from './captionWrap'
 import type { Word, Token } from './edl'
 import type { AudioSource } from './source'
-import { spread } from './voicePrints'
 import { tr } from './i18n'
 
 export function isCaptionFile(file: File) {
@@ -95,9 +94,13 @@ export function parseCaptions(input: string, duration: number): Word[] {
 
 const FRAME = 0.02
 const QUIET = 0.000064
+/** Pauses to compare with on each side. */
+const NEAR = 4
+/** A person has to check longer pauses anyway. */
+const LONG = 60
 
-/** Power of 20 ms frames, of the loudest channel and without DC. Bounded memory. */
-async function* framePower(source: AudioSource, lo: number, hi: number, signal?: AbortSignal) {
+/** Power of 20 ms frames without DC, for every channel. Bounded memory. */
+async function* framePower(source: AudioSource, [lo, hi]: number[], signal?: AbortSignal) {
   const frame = Math.max(1, Math.round(source.sampleRate * FRAME))
   const step = Math.min(
     2 * source.sampleRate,
@@ -109,19 +112,16 @@ async function* framePower(source: AudioSource, lo: number, hi: number, signal?:
     const data = await source.read(pos, end)
     signal?.throwIfAborted()
     if (!data.length || data.some((channel) => channel.length !== end - pos)) throw new Error('Short read')
-    for (let i = 0; i + frame <= end - pos; i += frame) {
-      let most = 0
-      for (const channel of data) {
+    for (let i = 0; i + frame <= end - pos; i += frame)
+      yield data.map((channel) => {
         let s = 0,
           sq = 0
         for (let j = i; j < i + frame; j++) {
           s += channel[j]
           sq += channel[j] ** 2
         }
-        most = Math.max(most, sq / frame - (s / frame) ** 2)
-      }
-      yield most
-    }
+        return sq / frame - (s / frame) ** 2
+      })
   }
 }
 
@@ -132,33 +132,55 @@ function inside(t: Token, source: AudioSource) {
   return [lo, Math.min(source.length, Math.round((t.end - margin) * source.sampleRate))]
 }
 
-/** A fan or a cheap microphone makes every pause as loud as a quiet voice.
- * Voices stand out from the quietest moments of the other pauses. */
-async function speechLevel(pauses: Token[], source: AudioSource, signal?: AbortSignal) {
-  if (pauses.length < 3) return QUIET
-  const levels: number[] = []
-  for (const t of spread(pauses, 40)) {
-    const [lo, hi] = inside(t, source)
-    const until = Math.min(hi, lo + 2 * source.sampleRate)
-    for await (const power of framePower(source, lo, until, signal)) levels.push(power)
+type Measured = { frames: number[][]; levels: number[] }
+
+/** The frames of one pause, and what steady noise stays below in every channel.
+ * Noise that varies gets a little more room, but speech has clear gaps between
+ * its syllables. */
+async function measure(t: Token, source: AudioSource, signal?: AbortSignal): Promise<Measured> {
+  const [lo, hi] = inside(t, source)
+  const frames: number[][] = []
+  const until = Math.min(hi, lo + LONG * source.sampleRate)
+  for await (const powers of framePower(source, [lo, until], signal)) frames.push(powers)
+  const levels = Array.from({ length: source.numberOfChannels }, (_, c) => {
+    const all = frames.map((powers) => powers[c]).sort((a, b) => a - b)
+    const at = (part: number) => all[Math.floor(all.length * part)] ?? 0
+    return Math.min(3 * at(0.1), 1.8 * at(0.5))
+  })
+  return { frames, levels }
+}
+
+/** Ignore isolated clicks. */
+function activity(need: number, quiet: (power: number, channel: number) => boolean) {
+  let active = 0
+  return (powers: number[]) => {
+    active = powers.every(quiet) ? Math.max(0, active - 1) : active + 1
+    return active >= need
   }
-  levels.sort((a, b) => a - b)
-  const floor = levels[Math.floor(levels.length / 10)] ?? 0
-  // 6 dB above the noise. Close to the volume of speech nobody can tell.
-  return floor * 4 <= 0.0025 ? Math.max(QUIET, floor * 4) : QUIET
 }
 
 // Examine each channel independently, ignoring the word edges, isolated
 // clicks and DC. This flags possible speech; music can trigger a review too.
-async function hasActivity(t: Token, source: AudioSource, level: number, signal?: AbortSignal) {
+async function hasActivity(t: Token, source: AudioSource, signal?: AbortSignal) {
   const [lo, hi] = inside(t, source)
-  const need = Math.max(5, Math.min(12, Math.floor(((hi - lo) / (source.sampleRate * FRAME)) * 0.42)))
-  let active = 0
-  for await (const power of framePower(source, lo, hi, signal)) {
-    if (power > level && ++active >= need) return true
-    if (power <= level) active = Math.max(0, active - 1)
-  }
+  const frames = (hi - lo) / (source.sampleRate * FRAME)
+  const heard = activity(Math.max(5, Math.min(12, Math.floor(frames * 0.42))), (power) => power <= QUIET)
+  for await (const powers of framePower(source, [lo, hi], signal)) if (heard(powers)) return true
   return false
+}
+
+/** A fan or a cheap microphone makes every pause as loud as a quiet voice. A
+ * pause is only noise if every channel stays as steady as the quiet moments of
+ * this pause and of its neighbors. Anything else is marked. */
+function isNoise({ frames, levels }: Measured, near: Measured[]) {
+  const limits = levels.map((own, c) => {
+    const others = near.map((m) => m.levels[c]).sort((a, b) => a - b)
+    const limit = Math.min(own, others[(others.length - 1) >> 1])
+    // Close to the volume of speech nobody can tell.
+    return limit <= 0.00125 ? Math.max(QUIET, limit) : QUIET
+  })
+  // Little is left of a short reply above the noise.
+  return !frames.some(activity(5, (power, c) => power <= limits[c]))
 }
 
 export async function inspectGaps(
@@ -168,24 +190,40 @@ export async function inspectGaps(
 ): Promise<Token[]> {
   signal?.throwIfAborted()
   const next = tokens.slice()
-  let level: number | undefined
-  for (let i = 0; i < tokens.length; i++) {
-    const t = tokens[i]
-    if (t.kind !== 'pause' || t.protected || t.deleted || t.audible) continue
+  const pauses = tokens.flatMap((t, i) => (t.kind === 'pause' && !t.protected ? [i] : []))
+  const active: number[] = []
+  // A decoding failure cannot establish silence.
+  const unread = (index: number) => {
+    signal?.throwIfAborted()
+    next[index] = { ...tokens[index], reviewBefore: true }
+  }
+  for (const [at, i] of pauses.entries()) {
+    if (tokens[i].deleted || tokens[i].audible) continue
     try {
-      if (!(await hasActivity(t, source, QUIET, signal))) continue
-      // Only a noisy recording needs the second look.
-      level ??= await speechLevel(
-        tokens.filter((p) => p.kind === 'pause' && !p.protected),
-        source,
-        signal,
-      )
-      if (level === QUIET || (await hasActivity(t, source, level, signal)))
-        next[i] = { ...t, reviewBefore: true, audible: true }
+      if (await hasActivity(tokens[i], source, signal)) active.push(at)
     } catch {
-      signal?.throwIfAborted()
-      // A decoding failure cannot establish silence.
-      next[i] = { ...t, reviewBefore: true }
+      unread(i)
+    }
+  }
+  // Only a noisy recording needs the second look. It goes forward, too.
+  const measured = new Map<number, Measured>()
+  for (const at of active) {
+    const i = pauses[at]
+    const mark = () => (next[i] = { ...tokens[i], reviewBefore: true, audible: true })
+    // Without neighbors there is nothing to compare with.
+    if (pauses.length < 3 || tokens[i].end - tokens[i].start > LONG) {
+      mark()
+      continue
+    }
+    const [from, to] = [Math.max(0, at - NEAR), Math.min(pauses.length - 1, at + NEAR)]
+    for (const old of measured.keys()) if (old < from) measured.delete(old)
+    try {
+      for (let p = from; p <= to; p++)
+        if (!measured.has(p)) measured.set(p, await measure(tokens[pauses[p]], source, signal))
+      const near = [...measured].filter(([p]) => p !== at).map(([, m]) => m)
+      if (!isNoise(measured.get(at)!, near)) mark()
+    } catch {
+      unread(i)
     }
   }
   return next

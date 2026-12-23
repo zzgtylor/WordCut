@@ -19,6 +19,10 @@
         "zh"
       ]
     },
+    "listened": {
+      "description": "The recordings were checked for voices without words, as by \"wordcut init --listen\"",
+      "type": "boolean"
+    },
     "sources": {
       "minItems": 1,
       "type": "array",

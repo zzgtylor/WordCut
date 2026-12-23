@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { crc32 } from 'node:zlib'
 import type { Track } from '../src/project'
 import { isPackage, packProject, unpackProject, usedRecordings, zipHeaders } from '../src/projectPackage'
 
@@ -56,7 +57,7 @@ test('other programs can open the package, also years from now', async (t) => {
 test('entries above 4 GB get 64-bit sizes and can be found again', async () => {
   const size = 5 * 2 ** 30
   const entries = [
-    { path: 'project.wordcut.json', size: new TextEncoder().encode(json).length, crc: 1 },
+    { path: 'project.wordcut.json', size: new TextEncoder().encode(json).length, crc: crc32(json) },
     { path: 'media/1/a.mp4', size, crc: 2 },
     { path: 'media/2/b.mp4', size: 20, crc: 3 },
   ]
@@ -111,11 +112,41 @@ test('damaged, cut off and foreign archives are refused with a reason', async ()
   const deflated = bytes.slice()
   new DataView(deflated.buffer).setUint16(directory + 10, 8, true)
   await assert.rejects(open(deflated), /compressed|重新压缩/)
+  // With a password, which only the other program knows.
+  const locked = bytes.slice()
+  new DataView(locked.buffer).setUint16(directory + 8, 0x801, true)
+  await assert.rejects(open(locked), /another program|其他软件/i)
+  // One changed letter in the project. Recordings are compared by their SHA-256 later.
+  const changed = bytes.slice()
+  changed[new TextDecoder('latin1').decode(bytes).indexOf('wordcut-edl')] ^= 1
+  await assert.rejects(open(changed), /damaged|损坏/)
   // The same content without a project.
   const other = bytes.slice()
   const text = new TextDecoder('latin1').decode(other)
   for (let i = text.indexOf('.json'); i >= 0; i = text.indexOf('.json', i + 1)) other[i + 1] = 120
   await assert.rejects(open(other), /no WordCut project|没有 WordCut/)
+})
+
+test('a project with a thousand recordings can be opened again', async () => {
+  const many = Array.from({ length: 1000 }, (_, i) => file(`采访 ${i}.wav`, String(i)))
+  const files = await unpackProject(await pack(...many))
+  assert.equal(files.length, 1001)
+  assert.equal(await files[1000].text(), '999')
+  // What cannot be opened again is refused before it is saved.
+  await assert.rejects(pack(...Array.from({ length: 10000 }, () => many[0])), /too many|太多/i)
+})
+
+test('a project with an extension in capitals is found and checked, too', async () => {
+  const open = (crc: number) => {
+    const { local, central } = zipHeaders([
+      { path: 'PROJECT.WORDCUT.JSON', size: Buffer.byteLength(json), crc },
+    ])
+    return unpackProject(new File([local[0], json, central], 'x.wordcut.zip'))
+  }
+  const [project] = await open(crc32(json))
+  assert.equal(await project.text(), json)
+  assert.equal(project.type, 'application/json')
+  await assert.rejects(open(1), /damaged|损坏/)
 })
 
 test('packing reports progress and can be canceled', async () => {

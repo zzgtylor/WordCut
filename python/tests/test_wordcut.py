@@ -44,6 +44,8 @@ class WordCutTests(unittest.TestCase):
         job = init(ROOT / "src/demo-en.json", [audio])
         job["edits"] = [{"op": "cut", "indices": [21]}]
         self.assertEqual(json.loads(export(job, "edl"))["version"], 5)
+        checked = init(ROOT / "src/demo-en.json", [audio], listen=True)
+        self.assertGreater(len(rough_cut(checked)["applied"]), len(rough_cut(job)["applied"]))
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp) / "采访.wav"
             result = render(job, [audio], out)

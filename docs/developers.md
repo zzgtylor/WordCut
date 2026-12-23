@@ -98,19 +98,20 @@ The CLI drops source metadata and chapters on each output, including intermediat
 
 ### Rough cut a folder
 
-`rough` applies the suggestions that need no listening and lists the others under `review`. It returns a new job and does not touch the media.
+`rough` applies the suggestions that need no listening and lists the others under `review`. It returns a new job and does not touch the media. A word list says nothing about voices the transcript missed, so `rough` shortens pauses only if the recording was checked. Add `--listen` to `init`, also for a Studio project. It needs FFmpeg and sets `"listened": true` in the job.
 
 ```sh
+node build/wordcut/cli.js init words.json --media interview.mp4 --listen --out interview.json
 node build/wordcut/cli.js rough interview.json --out rough.json
 ```
 
-`batch` does the same for every recording in a folder that has a JSON, SRT or VTT file with the same name. It listens to the pauses first, so a pause with a voice in it is not shortened. Each recording gets a `.wordcut.json` project to check in Studio.
+`batch` does the same for every recording in a folder that has a JSON, SRT or VTT file with the same name. It listens to the pauses first and leaves those in which somebody may speak for you. A voice much quieter than the background noise can be missed. Each recording gets a `.wordcut.json` project to check in Studio.
 
 ```sh
 node build/wordcut/cli.js batch recordings --out cut --format srt --format fcpxml --render mp3 --clean
 ```
 
-The report lists seconds before and after, the applied suggestions and the number left for review. A failure does not stop the other recordings, and the exit code is 1. Run the command again to continue. Finished recordings are skipped and no file is replaced. The CLI does not transcribe. Subtitle files are cut by whole cues, so use word timings to remove single fillers.
+The report lists seconds before and after, the applied suggestions and the number left for review. A failure does not stop the other recordings, and the exit code is 1. Run the command again to continue. Finished recordings are skipped and no file is replaced. With another `--format` or `--render`, only the missing files are added. They come from the project in the output folder, with the changes you saved there. The CLI does not transcribe. Subtitle files are cut by whole cues, so use word timings to remove single fillers.
 
 ## Python
 
@@ -123,7 +124,8 @@ print(wordcut.plan(job)["suggestions"])
 job["edits"] = [{"op": "cut", "indices": [21]}]
 print(wordcut.export(job, "srt"))
 wordcut.render(job, ["public/demo-en.mp3"], "edited.mp3", clean=True)
-rough = wordcut.rough_cut(job)
+checked = wordcut.init("src/demo-en.json", ["public/demo-en.mp3"], listen=True)
+rough = wordcut.rough_cut(checked)
 print(len(rough["applied"]), "applied,", len(rough["review"]), "to review")
 ```
 

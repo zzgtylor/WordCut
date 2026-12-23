@@ -69,9 +69,12 @@ export function decodeSound(file: string, stream: number, duration: number): Aud
     while (!rest.length) {
       const next = await chunks!.next()
       if (next.done) {
-        const [code] = task!.exitCode === null ? await once(task!, 'close') : [task!.exitCode]
-        if (code) throw failure(problem)
-        return undefined
+        const { exitCode, signalCode } = task!
+        const [code] = (exitCode ?? signalCode) !== null ? [exitCode] : await once(task!, 'close')
+        if (code === 0) return undefined
+        // Also after a crash, which has no exit code. The next read starts again.
+        stop()
+        throw failure(problem)
       }
       rest = next.value
     }
@@ -151,7 +154,8 @@ export async function encodeSound(mix: ReturnType<typeof createMixer>, args: str
     task.kill('SIGKILL')
     throw error
   }
-  if (await done) throw failure(problem)
+  // A crash has no exit code.
+  if ((await done) !== 0) throw failure(problem)
 }
 
 /** Keep the last seconds of a recording. Noise reduction looks back a little

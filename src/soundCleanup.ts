@@ -271,6 +271,15 @@ export function polish(
   return { ...source, original: undefined, read }
 }
 
+/** Channel weights of ITU-R BS.1770 for the usual order of channels: left,
+ * right, center, bass, back and side. The bass channel does not count. */
+const SURROUND: Record<number, number[] | undefined> = {
+  4: [1, 1, 1.41, 1.41],
+  5: [1, 1, 1, 1.41, 1.41],
+  6: [1, 1, 1, 0, 1.41, 1.41],
+  8: [1, 1, 1, 0, 1.41, 1.41, 1.41, 1.41],
+}
+
 /** Integrated loudness as in ITU-R BS.1770-4, in LUFS. */
 export function loudnessMeter(rate: number, channels: number) {
   const shelf = (() => {
@@ -294,6 +303,7 @@ export function loudnessMeter(rate: number, channels: number) {
     return [1, -2, 1, (2 * (k * k - 1)) / a0, (1 - k / q + k * k) / a0]
   })()
   const memory = Array.from({ length: channels }, () => new Float64Array(4))
+  const weights = SURROUND[channels]
   // Blocks of 400 ms that start every 100 ms.
   const step = Math.round(rate / 10)
   const steps: number[] = []
@@ -306,6 +316,8 @@ export function loudnessMeter(rate: number, channels: number) {
         const to = Math.min(length, from + step - filled)
         planes.forEach((plane, c) => {
           const m = memory[c]
+          const weight = weights?.[c] ?? 1
+          if (!weight) return
           for (let i = from; i < to; i++) {
             const x = plane[i]
             const y = shelf[0] * x + m[0]
@@ -314,7 +326,7 @@ export function loudnessMeter(rate: number, channels: number) {
             const z = pass[0] * y + m[2]
             m[2] = pass[1] * y - pass[3] * z + m[3]
             m[3] = pass[2] * y - pass[4] * z
-            energy += z * z
+            energy += weight * z * z
           }
         })
         filled += to - from

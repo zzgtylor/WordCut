@@ -4,14 +4,14 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { text } from 'node:stream/consumers'
 import { exportEdit, formats, plan, roughCut, type Format, type Job } from '../src/sdk'
 import { batch, batchFormats, batchMedia } from './batch'
-import { initialize, render } from './media'
+import { initialize, markVoices, render } from './media'
 import pkg from '../package.json'
 
 const help =
   `WordCut ` +
   pkg.version +
   `
-  wordcut init WORDS.json|CAPTIONS.srt|CAPTIONS.vtt|PROJECT.wordcut.json --media FILE [--media FILE ...] [--out JOB.json]
+  wordcut init WORDS.json|CAPTIONS.srt|CAPTIONS.vtt|PROJECT.wordcut.json --media FILE [--media FILE ...] [--listen] [--out JOB.json]
   wordcut validate JOB.json
   wordcut plan JOB.json [--out PLAN.json]
   wordcut rough JOB.json [--out ROUGH.json]
@@ -21,10 +21,12 @@ const help =
 
 Use - instead of JOB.json for standard input. No file is overwritten.
 init needs ffprobe. render needs ffprobe, ffmpeg and SHA-256 metadata.
+--listen also marks pauses in which somebody may speak. It needs ffmpeg.
 Use --fps only for XML/FCPXML export or MP4 rendering (maximum 240).
 --clean lowers steady background noise and sets the loudness to -16 LUFS.
 rough applies the suggestions that need no listening and lists the others.
-batch does this for every recording with a JSON, SRT or VTT file of the same name.
+Without --listen every pause is left for you.
+batch listens and does this for every recording with a JSON, SRT or VTT file of the same name.
 It writes a project for Studio next to the exports and continues where it stopped.
 Plans and EDL backups include deleted words. Keep them private.
 `
@@ -41,6 +43,7 @@ async function main() {
       media: { type: 'string', multiple: true },
       fps: { type: 'string' },
       clean: { type: 'boolean' },
+      listen: { type: 'boolean' },
     },
   })
   if (values.version) return console.log(pkg.version)
@@ -62,6 +65,7 @@ async function main() {
   if (op !== 'batch' && values.render !== undefined) throw Error('Only batch accepts --render')
   if (op !== 'render' && !(op === 'batch' && values.render) && values.clean)
     throw Error('Use --clean with render or batch --render')
+  if (op !== 'init' && values.listen) throw Error('Only init accepts --listen')
   if (
     fps !== undefined &&
     (!(fps > 0 && fps <= 240) ||
@@ -76,7 +80,10 @@ async function main() {
     if (out) await writeFile(out, value, { flag: 'wx' })
     else process.stdout.write(value)
   }
-  if (op === 'init') return emit(await initialize(file, media))
+  if (op === 'init') {
+    const job = await initialize(file, media)
+    return emit(values.listen ? await markVoices(job, media) : job)
+  }
   if (op === 'batch') {
     if (!out) throw Error('Provide a folder with --out')
     const unknown = chosen.find((f) => !(batchFormats as readonly string[]).includes(f))

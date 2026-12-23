@@ -131,8 +131,12 @@ export async function initialize(script: string, paths: string[]): Promise<Job> 
 /** Listen for voices in pauses, as Studio does when it opens a recording.
  * The result is a project, because a word list has no place for the marks. */
 export async function markVoices(job: Job, paths: string[]): Promise<Job> {
-  const files = await originals(paths, job.sources)
   const project = JSON.parse(exportEdit(job, 'edl'))
+  // The project lists the recordings in the order of its clips, without unused ones.
+  const all = await originals(paths, job.sources)
+  const files = (project.assets as { sha256: string }[]).map((asset) =>
+    all.find((f) => f.metadata.sha256 === asset.sha256)!,
+  )
   const sources = files.map((f) => decodeSound(f.file, f.audio.index, f.metadata.duration))
   try {
     const tracks = sources.map((s) => ({ buffer: remembered(s), duration: s.duration }) as Track)
@@ -140,7 +144,7 @@ export async function markVoices(job: Job, paths: string[]): Promise<Job> {
   } finally {
     sources.forEach((s) => s.dispose?.())
   }
-  return { version: 1, sources: files.map((f) => f.metadata), project }
+  return { version: 1, listened: true, sources: files.map((f) => f.metadata), project }
 }
 
 const seconds = (time: number) => time.toFixed(9)

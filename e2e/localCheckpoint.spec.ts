@@ -80,6 +80,12 @@ test('a failed second import keeps every window of the first recording until ret
   page.on('worker', (w) => {
     if (w.url().includes('localAsr.worker')) recognizers++
   })
+  // The page downloads the model in advance. The recognizer must not do it again.
+  const models: string[] = []
+  await page.context().route(/\/whisper-tiny\/onnx\/.*\.onnx$/, async (route) => {
+    models.push(route.request().url())
+    await route.continue()
+  })
   await page.goto('./')
   await button(page, 'Import').click()
   const dialog = page.getByRole('dialog')
@@ -94,6 +100,8 @@ test('a failed second import keeps every window of the first recording until ret
   await dialog.getByRole('checkbox', { name: 'Preview rough cut after transcription' }).uncheck()
   await button(page, 'Transcribe locally').click()
   await expect(dialog.getByRole('alert')).toBeVisible({ timeout: 375000 })
+  expect(new Set(models).size).toBe(2)
+  expect(models).toHaveLength(2)
   expect(recognizers).toBeGreaterThan(0)
   expect(await savedParts(page)).toBe(4)
   const before = recognizers
