@@ -101,9 +101,10 @@ export async function* movieFrames(
         if (!frame.value) throw unsupported()
         yield frame.value
       } else {
-        // Limited-range I420 black, with neutral chroma. Output sizes are even.
+        // I420 black with neutral chroma. HDR frames keep the range of their
+        // source, SDR frames are limited range. Output sizes are even.
         black ??= hdr
-          ? new Uint16Array(width * height * 1.5).fill(64).fill(512, width * height)
+          ? new Uint16Array(width * height * 1.5).fill(hdr.fullRange ? 0 : 64).fill(512, width * height)
           : new Uint8Array(width * height * 1.5).fill(16).fill(128, width * height)
         yield new VideoSample(black, {
           format: hdr ? 'I420P10' : 'I420',

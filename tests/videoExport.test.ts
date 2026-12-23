@@ -306,23 +306,33 @@ test('missing picture in an HDR movie is black in ten bits, not washed out', asy
     },
   }
   const sink = { async *samplesAtTimestamps() {} }
-  const colorSpace = {
-    primaries: 'bt2020',
-    transfer: 'hlg',
-    matrix: 'bt2020-ncl',
-    fullRange: false,
-  } as unknown as VideoColorSpaceInit
   const range = { start: 1, end: 2 }
-  for await (const frame of movieFrames(sink, clock, range, 4, 2, colorSpace)) {
-    assert.equal(frame.format, 'I420P10')
-    assert.equal(frame.colorSpace.transfer, 'hlg')
-    const data = new Uint8Array(frame.allocationSize())
-    await frame.copyTo(data)
-    assert.deepEqual(Array.from(new Uint16Array(data.buffer)), [
-      ...new Array(8).fill(64),
-      ...new Array(4).fill(512),
-    ])
-    frame.close()
+  // Black is 64 in limited range and 0 in full range, where 64 would look gray.
+  for (const [fullRange, luma] of [
+    [false, 64],
+    [true, 0],
+  ] as const) {
+    const colorSpace = {
+      primaries: 'bt2020',
+      transfer: 'hlg',
+      matrix: 'bt2020-ncl',
+      fullRange,
+    } as unknown as VideoColorSpaceInit
+    let frames = 0
+    for await (const frame of movieFrames(sink, clock, range, 4, 2, colorSpace)) {
+      frames++
+      assert.equal(frame.format, 'I420P10')
+      assert.equal(frame.colorSpace.transfer, 'hlg')
+      assert.equal(frame.colorSpace.fullRange, fullRange)
+      const data = new Uint8Array(frame.allocationSize())
+      await frame.copyTo(data)
+      assert.deepEqual(Array.from(new Uint16Array(data.buffer)), [
+        ...new Array(8).fill(luma),
+        ...new Array(4).fill(512),
+      ])
+      frame.close()
+    }
+    assert.equal(frames, 1)
   }
 })
 

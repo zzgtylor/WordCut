@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { captionArea, captionTemplates, defaultStyle, templateOf } from '../src/captionStyle'
+import {
+  captionArea,
+  captionTemplates,
+  defaultStyle,
+  paintCaption,
+  templateOf,
+  type CaptionStyle,
+} from '../src/captionStyle'
 import { coverBox, cropAxis, framedVideo, wholePicture } from '../src/framing'
 import { movieOptions } from '../src/videoCheck'
 import { videoSettings } from '../src/videoSettings'
@@ -69,6 +76,50 @@ test('captions stay clear of the buttons that short-video apps put over the pict
   assert.ok(safe.top >= 0.1 * 1920)
   assert.ok(safe.width <= 0.78 * 1080)
   assert.ok(safe.width >= 0.6 * 1080)
+})
+
+/** Top and bottom of the painted box behind a caption. */
+function painted(text: string, style: CaptionStyle, width: number, height: number) {
+  const boxes: { top: number; bottom: number }[] = []
+  const ctx = {
+    canvas: { width, height },
+    font: '',
+    measureText(s: string) {
+      return { width: s.length * parseFloat(this.font.split(' ')[1]) * 0.5 }
+    },
+    fillRect: (_x: number, y: number, _w: number, h: number) => boxes.push({ top: y, bottom: y + h }),
+    fillText() {},
+    save() {},
+    restore() {},
+  }
+  paintCaption(ctx as unknown as CanvasRenderingContext2D, text, { ...style, theme: 'ink' })
+  return {
+    lines: boxes.length,
+    top: Math.min(...boxes.map((b) => b.top)),
+    bottom: Math.max(...boxes.map((b) => b.bottom)),
+  }
+}
+
+test('a caption of many lines stays inside the safe area at every position and size', () => {
+  const text = ['One', 'Two', 'Three', 'Four', 'Five', 'Six'].join('\n')
+  for (const [width, height] of [
+    [1000, 1000],
+    [1080, 1920],
+    [1080, 1350],
+  ])
+    for (const size of ['small', 'medium', 'large'] as const)
+      for (const position of ['top', 'middle', 'bottom'] as const) {
+        const style = { ...defaultStyle, size, position, safe: true }
+        const area = captionArea(width, height, style)
+        const box = painted(text, style, width, height)
+        const label = [width, height, size, position].join(' ')
+        assert.equal(box.lines, 6, label)
+        assert.ok(box.top >= area.top - 0.5, label + ' top ' + box.top)
+        assert.ok(box.bottom <= area.bottom + 0.5, label + ' bottom ' + box.bottom)
+      }
+  // Without the safe area the middle is still the middle of the picture.
+  const box = painted('One', { ...defaultStyle, position: 'middle' }, 1000, 1000)
+  assert.ok(Math.abs((box.top + box.bottom) / 2 - 500) < 0.5)
 })
 
 test('a template sets the whole look, and a changed detail is no longer that template', () => {

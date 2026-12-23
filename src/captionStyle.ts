@@ -75,7 +75,7 @@ export function paintCaption(ctx: Context, text: string, style: CaptionStyle) {
     style.position === 'top'
       ? area.top
       : style.position === 'middle'
-        ? (h - total) * 0.5
+        ? (area.top + area.bottom - total) * 0.5
         : area.bottom - total
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
