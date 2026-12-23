@@ -31,6 +31,14 @@ const writesHevc = (page: Page) =>
   })
 const NO_HEVC = 'This browser cannot write HEVC'
 
+/** Leave HEVC to the bundled decoder, as Chrome on Linux does. */
+const hideHevcDecoder = (page: Page) =>
+  page.addInitScript(() => {
+    const ask = VideoDecoder.isConfigSupported.bind(VideoDecoder)
+    VideoDecoder.isConfigSupported = async (config) =>
+      /^(hvc1|hev1)/.test(config.codec) ? { supported: false, config } : ask(config)
+  })
+
 async function describe(path: string) {
   const input = new Input({ source: new BlobSource(new Blob([await readFile(path)])), formats: [MP4] })
   const video = (await input.getPrimaryVideoTrack())!
@@ -71,29 +79,34 @@ test('an upright HDR recording can stay HDR and still exports SDR by default', a
   expect(hdr.codec).toMatch(/^vp09\.02\.\d\d\.10/)
 })
 
-/** The number of bright pixels in the lower half, as a browser shows the file. */
-async function brightPixels(page: Page, path: string) {
+/** The number of bright pixels in a part of the height, by default the lower
+ * half, as a browser shows the file. */
+async function brightPixels(page: Page, path: string, from = 0.5, to = 1) {
   const bytes = (await readFile(path)).toString('base64')
-  return page.evaluate(async (data) => {
-    const video = document.createElement('video')
-    video.muted = true
-    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
-    video.src = URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' }))
-    await new Promise((resolve, reject) => {
-      video.onloadeddata = resolve
-      video.onerror = () => reject(new Error('cannot play'))
-    })
-    video.currentTime = 0.3
-    await new Promise((resolve) => (video.onseeked = resolve))
-    const canvas = document.createElement('canvas')
-    const { videoWidth: width, videoHeight: height } = video
-    Object.assign(canvas, { width, height })
-    const context = canvas.getContext('2d')!
-    context.drawImage(video, 0, 0)
-    const pixels = context.getImageData(0, height / 2, width, height / 2).data
-    // White text in HDR is darker than the brightest highlight.
-    return pixels.filter((v, i) => i % 4 === 1 && v > 150).length
-  }, bytes)
+  return page.evaluate(
+    async ([data, from, to]) => {
+      const video = document.createElement('video')
+      video.muted = true
+      const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+      video.src = URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' }))
+      await new Promise((resolve, reject) => {
+        video.onloadeddata = resolve
+        video.onerror = () => reject(new Error('cannot play'))
+      })
+      video.currentTime = 0.3
+      await new Promise((resolve) => (video.onseeked = resolve))
+      const canvas = document.createElement('canvas')
+      const { videoWidth: width, videoHeight: height } = video
+      Object.assign(canvas, { width, height })
+      const context = canvas.getContext('2d')!
+      context.drawImage(video, 0, 0)
+      const top = Math.round(height * from)
+      const pixels = context.getImageData(0, top, width, Math.round(height * to) - top).data
+      // White text in HDR is darker than the brightest highlight.
+      return pixels.filter((v, i) => i % 4 === 1 && v > 150).length
+    },
+    [bytes, from, to] as const,
+  )
 }
 
 for (const format of ['hevc', 'vp9'])
@@ -161,29 +174,40 @@ test('an exported 8-bit HDR movie can be edited again, before a 10-bit one', asy
   }
 })
 
-test('captions keep the proportions of a picture with wide pixels', async ({ page }, info) => {
-  // Each pixel is shown a third wider than it is high, before the turn.
-  const bytes = await readFile(movie)
-  const shape = bytes.indexOf('pasp') + 4
-  bytes.writeUInt32BE(4, shape)
-  bytes.writeUInt32BE(3, shape + 4)
-  await writeFile(info.outputPath('wide.mp4'), bytes)
-  await page.goto('./')
-  await openFile(page, info.outputPath('wide.mp4'))
-  const format = (await writesHevc(page)) ? 'hevc' : 'vp9'
-  const dialog = page.getByRole('dialog')
-  const sizes = []
-  for (const captions of [false, true]) {
-    if (!(await dialog.isVisible())) await button(page, 'Export').click()
-    await dialog.getByLabel('Color').selectOption(format)
-    await dialog.getByRole('checkbox', { name: /caption/i }).setChecked(captions)
-    const path = info.outputPath(`${captions}.mp4`)
-    await exportMovie(page, path)
-    sizes.push((await describe(path)).size)
-  }
-  expect(sizes[0][0] / sizes[0][1]).not.toBeCloseTo(180 / 320, 2)
-  expect(sizes[1]).toEqual(sizes[0])
-})
+for (const decoder of ['own', 'bundled'])
+  test(`a picture with wide pixels keeps its proportions with the ${decoder} decoder`, async ({
+    page,
+  }, info) => {
+    if (decoder === 'bundled') await hideHevcDecoder(page)
+    // Each pixel is shown a third wider than it is high, before the turn.
+    const bytes = await readFile(movie)
+    const shape = bytes.indexOf('pasp') + 4
+    bytes.writeUInt32BE(4, shape)
+    bytes.writeUInt32BE(3, shape + 4)
+    await writeFile(info.outputPath('wide.mp4'), bytes)
+    await page.goto('./')
+    await openFile(page, info.outputPath('wide.mp4'))
+    const format = (await writesHevc(page)) ? 'hevc' : 'vp9'
+    const dialog = page.getByRole('dialog')
+    // Captions come last, because they switch the page to the bundled decoder.
+    for (const [color, captions] of [
+      ['sdr', false],
+      [format, false],
+      [format, true],
+    ] as const) {
+      if (!(await dialog.isVisible())) await button(page, 'Export').click()
+      await dialog.getByLabel('Color').selectOption(color)
+      await dialog.getByRole('checkbox', { name: /caption/i }).setChecked(captions)
+      const path = info.outputPath(`${color}-${captions}.mp4`)
+      await exportMovie(page, path)
+      const { hdr, size } = await describe(path)
+      const [width, height] = size
+      expect.soft(hdr, `HDR in ${color}`).toBe(color !== 'sdr')
+      expect.soft(width / height, `${color}, captions ${captions}`).toBeCloseTo(180 / ((320 * 4) / 3), 2)
+      // The gradient is bright at the top, where black bars would show.
+      expect.soft(await brightPixels(page, path, 0, 0.05), `top of ${color}`).toBeGreaterThan(100)
+    }
+  })
 
 test('HDR survives moving a paragraph', async ({ page }, info) => {
   await open(page)
@@ -204,10 +228,8 @@ test('HDR survives moving a paragraph', async ({ page }, info) => {
 test('a browser without HEVC previews and exports the picture with the bundled decoder', async ({
   page,
 }, info) => {
+  await hideHevcDecoder(page)
   await page.addInitScript(() => {
-    const ask = VideoDecoder.isConfigSupported.bind(VideoDecoder)
-    VideoDecoder.isConfigSupported = async (config) =>
-      /^(hvc1|hev1)/.test(config.codec) ? { supported: false, config } : ask(config)
     const { set } = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src')!
     Object.defineProperty(HTMLVideoElement.prototype, 'src', {
       set(this: HTMLVideoElement) {

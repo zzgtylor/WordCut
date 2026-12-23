@@ -78,6 +78,35 @@ export function movieDownload() {
   }
 }
 
+type Shape = { displayWidth: number; displayHeight: number }
+
+/** The size at which a picture is shown before it is turned, if its pixels are
+ * not square. */
+async function pixelShape(video: InputVideoTrack): Promise<Shape | undefined> {
+  const [displayWidth, displayHeight] = [
+    await video.getSquarePixelWidth(),
+    await video.getSquarePixelHeight(),
+  ]
+  const square =
+    displayWidth === (await video.getCodedWidth()) && displayHeight === (await video.getCodedHeight())
+  return square ? undefined : { displayWidth, displayHeight }
+}
+
+/** The bundled HEVC decoder does not pass on the shape of the pixels. */
+function inShape(frame: VideoSample, shape: Shape) {
+  if (frame.squarePixelWidth === shape.displayWidth && frame.squarePixelHeight === shape.displayHeight)
+    return frame
+  const { timestamp, duration, rotation, flip } = frame
+  let picture: VideoFrame | undefined
+  try {
+    picture = frame.toVideoFrame()
+    return new VideoSample(new VideoFrame(picture, shape), { timestamp, duration, rotation, flip })
+  } finally {
+    picture?.close()
+    frame.close()
+  }
+}
+
 /** Never ask the decoder to repeat the last available (possibly deleted)
  * frame into an audio-only region. A missing frame inside the picture range
  * remains a decoding error. No full-length list of frame times is retained. */
@@ -88,6 +117,7 @@ export async function* movieFrames(
   width: number,
   height: number,
   hdr?: VideoColorSpaceInit,
+  shape?: Shape,
 ) {
   function* visibleTimes() {
     for (const t of clock.timestamps()) if (hasPicture(t, range)) yield t
@@ -99,7 +129,7 @@ export async function* movieFrames(
       if (hasPicture(t, range)) {
         const frame = await decoded.next()
         if (!frame.value) throw unsupported()
-        yield frame.value
+        yield shape ? inShape(frame.value, shape) : frame.value
       } else {
         // I420 black with neutral chroma. HDR frames keep the range of their
         // source, SDR frames are limited range. Output sizes are even.
@@ -112,6 +142,8 @@ export async function* movieFrames(
           codedHeight: height,
           timestamp: t,
           colorSpace: hdr,
+          // An SDR frame already has the size of the finished movie.
+          ...(hdr && shape),
         })
       }
     }
@@ -284,12 +316,7 @@ export async function encodeMp4(
         height !== (await video.getCodedHeight()))
     const colors = keepHdr && video ? await video.getColorSpace() : undefined
     const caption = keepHdr && burn && video && colors ? await hdrCaptions(video, colors, burn) : undefined
-    // Pixels can be wider than they are high. Not every decoder passes that on.
-    const shown = caption &&
-      video && {
-        displayWidth: await video.getSquarePixelWidth(),
-        displayHeight: await video.getSquarePixelHeight(),
-      }
+    const shape = video && (await pixelShape(video))
     async function* readPictures() {
       if (video && !track.sequence) {
         yield* movieFrames(
@@ -299,6 +326,7 @@ export async function encodeMp4(
           width,
           height,
           colors,
+          shape,
         )
         return
       }
@@ -325,6 +353,7 @@ export async function encodeMp4(
           width,
           height,
           colors,
+          video ? shape : await pixelShape(v),
         )
       }
     }
@@ -434,7 +463,7 @@ export async function encodeMp4(
             format: keepHdr === 'hevc' ? 'I420' : 'I420P10',
             codedWidth: width,
             codedHeight: height,
-            ...shown,
+            ...shape,
             timestamp: frames / fps,
             duration: 1 / fps,
             colorSpace: colors,

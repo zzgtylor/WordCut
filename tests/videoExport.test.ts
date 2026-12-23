@@ -336,6 +336,56 @@ test('missing picture in an HDR movie is black in ten bits, not washed out', asy
   }
 })
 
+test('missing picture in an HDR movie has the same proportions as the picture', async () => {
+  const clock = {
+    length: 1,
+    *timestamps() {
+      yield 0
+    },
+  }
+  const sink = { async *samplesAtTimestamps() {} }
+  const range = { start: 1, end: 2 }
+  const colors = {
+    primaries: 'bt2020',
+    transfer: 'hlg',
+    matrix: 'bt2020-ncl',
+  } as unknown as VideoColorSpaceInit
+  const wide = { displayWidth: 6, displayHeight: 2 }
+  const sizes = []
+  for await (const frame of movieFrames(sink, clock, range, 4, 2, colors, wide)) {
+    sizes.push([frame.codedWidth, frame.codedHeight, frame.squarePixelWidth, frame.squarePixelHeight])
+    frame.close()
+  }
+  assert.deepEqual(sizes, [[4, 2, 6, 2]])
+})
+
+test('a picture that cannot get its proportions back is released', async () => {
+  const clock = {
+    length: 1,
+    *timestamps() {
+      yield 0
+    },
+  }
+  const frame = new VideoSample(new Uint8Array(12), {
+    format: 'I420',
+    codedWidth: 4,
+    codedHeight: 2,
+    timestamp: 0,
+  })
+  const sink = {
+    async *samplesAtTimestamps() {
+      yield frame
+    },
+  }
+  const wide = { displayWidth: 6, displayHeight: 2 }
+  // Node has no VideoFrame, so the copy fails.
+  await assert.rejects(
+    movieFrames(sink, clock, { start: 0, end: 1 }, 4, 2, undefined, wide).next(),
+    /VideoFrame/,
+  )
+  assert.throws(() => frame.clone(), /closed/)
+})
+
 test('the software HEVC decoder loads only when the browser cannot read a file', async () => {
   let loads = 0
   let works = false
