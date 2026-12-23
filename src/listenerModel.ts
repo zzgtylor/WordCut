@@ -10,10 +10,16 @@ export async function openListener(
   status: (text: string) => void,
 ): Promise<Listener & { close: () => void }> {
   let worker: Worker | undefined
-  const close = () => worker?.terminate()
+  let closed = false
+  const close = () => {
+    closed = true
+    worker?.terminate()
+  }
   async function ask(msg: AsrRequest | HearRequest, limit: number) {
     try {
       signal.throwIfAborted()
+      // A new worker would not have the model, and the old one never answers.
+      if (closed) throw new Error('closed')
       worker ??= new Worker(new URL('./localAsr.worker.ts', import.meta.url), { type: 'module' })
       return await askWorker<AsrResponse>(worker, msg, limit, signal, (data) =>
         status(modelStatus('sense', data)),

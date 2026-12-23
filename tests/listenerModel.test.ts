@@ -57,3 +57,29 @@ test('cancelling while the listener loads or listens stays an abort', async (t) 
   await assert.rejects(open(ctrl.signal), { name: 'AbortError' })
   assert.equal(state.closed, 1)
 })
+
+test('a listener that has stopped refuses further questions at once', async (t) => {
+  // A terminated worker never answers. Waiting for it would take a minute.
+  let running = true
+  const state = simulate(t, (msg, reply) => {
+    if (msg.type === 'load') reply({ type: 'result', chunks: [] })
+    else if (running) reply({ type: 'error' })
+  })
+  const soon = (task: Promise<unknown>) => {
+    let timer: ReturnType<typeof setTimeout>
+    const late = new Promise((resolve) => (timer = setTimeout(resolve, 300, 'still waiting')))
+    const answer = task.catch((error: Error) => error.message)
+    return Promise.race([answer, late]).finally(() => clearTimeout(timer))
+  }
+  const refused = /Cuts unchanged|剪口没有改动/
+  const user = new AbortController()
+  t.after(() => user.abort())
+  const failed = await open(user.signal)
+  assert.match(String(await soon(failed.loss(new Float32Array(7), expected))), refused)
+  running = false
+  assert.match(String(await soon(failed.loss(new Float32Array(7), expected))), refused)
+  const closed = await open(user.signal)
+  closed.close()
+  assert.match(String(await soon(closed.expect(new Float32Array(7), []))), refused)
+  assert.equal(state.opened, 2)
+})

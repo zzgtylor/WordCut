@@ -217,5 +217,5 @@ test('a browser without HEVC previews and exports the picture with the bundled d
   const result = await describe(info.outputPath('sdr.mp4'))
   expect(result).toMatchObject({ hdr: false, size: [180, 320] })
   const { origin } = new URL(page.url())
-  expect(requests.filter((url) => /^https?:/.test(url) && !url.startsWith(origin))).toEqual([])
+  expect(requests.filter((url) => /^https?:/.test(url) && new URL(url).origin !== origin)).toEqual([])
 })

@@ -75,7 +75,11 @@ async function prepare() {
     // End in a shared silence so no annotated sentence is cut in half.
     const last = regions(all)
       .filter((r) => r.end < 295)
-      .at(-1)!.end
+      .at(-1)?.end
+    if (last === undefined) {
+      console.log(name, 'left out: no speech that ends within 295 s')
+      continue
+    }
     const id = 'meeting-' + name.slice(0, -4)
     const file = 'audio/' + id + '.wav'
     const cut = ['-t', String(last + 0.2), '-c:a', 'pcm_s16le', join(dir, file)]

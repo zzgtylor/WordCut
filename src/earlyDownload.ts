@@ -91,6 +91,31 @@ export async function downloadModel(
   }
 }
 
+/** Wait for a running download and pass its progress on. Cancelling ends only the waiting. */
+export async function downloadEnd(
+  running: { ready: Promise<boolean>; text: string },
+  status: (text: string) => void,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted()
+  const show = () => running.text && status(running.text)
+  show()
+  const timer = setInterval(show, 250)
+  let cancel: (() => void) | undefined
+  try {
+    await Promise.race([
+      running.ready,
+      new Promise((_, reject) => {
+        cancel = () => reject(signal.reason)
+        signal.addEventListener('abort', cancel, { once: true })
+      }),
+    ])
+  } finally {
+    clearInterval(timer)
+    if (cancel) signal.removeEventListener('abort', cancel)
+  }
+}
+
 /** Start with the download while the user still looks at the options. */
 export function useEarlyDownload(model: LocalModel | undefined) {
   const [state, setState] = useState<{ model: LocalModel; text: string; done?: boolean }>()
@@ -131,24 +156,7 @@ export function useEarlyDownload(model: LocalModel | undefined) {
     stop: () => job.current?.stop(),
     /** Never download a file twice. Continue when the running download ends. */
     async wait(status: (text: string) => void, signal: AbortSignal) {
-      const running = job.current
-      if (!running) return
-      const show = () => running.text && status(running.text)
-      show()
-      const timer = setInterval(show, 250)
-      let cancel: (() => void) | undefined
-      try {
-        await Promise.race([
-          running.ready,
-          new Promise((_, reject) => {
-            cancel = () => reject(signal.reason)
-            signal.addEventListener('abort', cancel, { once: true })
-          }),
-        ])
-      } finally {
-        clearInterval(timer)
-        if (cancel) signal.removeEventListener('abort', cancel)
-      }
+      if (job.current) await downloadEnd(job.current, status, signal)
     },
   }
 }

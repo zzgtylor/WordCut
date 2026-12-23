@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test, beforeEach, type TestContext } from 'node:test'
-import { downloadModel, mayDownloadEarly } from '../src/earlyDownload'
+import { downloadEnd, downloadModel, mayDownloadEarly } from '../src/earlyDownload'
 import { setLanguage } from '../src/i18n'
 import { isModelCached, modelPath, runtimeUrl } from '../src/localModel'
 import manifest from '../src/localModels.json' with { type: 'json' }
@@ -149,4 +149,24 @@ test('an early download respects data saving, mobile networks and phones', (t) =
   assert.equal(device({ type: 'cellular' }), false)
   assert.equal(device({ effectiveType: '2g' }), false)
   assert.equal(device(undefined, true), false)
+})
+
+test('waiting for a running download shows its progress and ends when it is cancelled, also before it starts', async () => {
+  const seen: string[] = []
+  const show = (text: string) => seen.push(text)
+  const finished = { ready: Promise.resolve(true), text: '40%' }
+  await downloadEnd(finished, show, new AbortController().signal)
+  assert.deepEqual(seen, ['40%'])
+  const running = { ready: new Promise<boolean>(() => {}), text: '50%' }
+  const later = new AbortController()
+  const waiting = downloadEnd(running, show, later.signal)
+  later.abort()
+  await assert.rejects(waiting, { name: 'AbortError' })
+  // A download that goes on must not hold up somebody who has already cancelled.
+  let slow: (done: boolean) => void = () => {}
+  const long = { ready: new Promise<boolean>((resolve) => (slow = resolve)), text: '60%' }
+  const limit = setTimeout(() => slow(true), 300)
+  await assert.rejects(downloadEnd(long, show, AbortSignal.abort()), { name: 'AbortError' })
+  clearTimeout(limit)
+  assert.deepEqual(seen, ['40%', '50%'])
 })
