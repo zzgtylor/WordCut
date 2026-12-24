@@ -2,7 +2,8 @@
 import { execFileSync } from 'node:child_process'
 import { appendFile, copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { join, normalize } from 'node:path'
+import type { AddressInfo } from 'node:net'
+import { join } from 'node:path'
 import {
   align,
   errorRate,
@@ -29,7 +30,7 @@ type Result = {
   speakerError?: string
 }
 
-const [command, dir, count = '90'] = process.argv.slice(2)
+const [command, dir, option] = process.argv.slice(2)
 const json = async <T>(name: string): Promise<T> => JSON.parse(await readFile(join(dir, name), 'utf8'))
 
 function duration(file: string) {
@@ -61,7 +62,12 @@ async function prepare() {
   const present = new Set(await list('fleurs/x/test'))
   const seen = new Set<string>()
   for (const [sentence, name, text] of rows) {
-    if (seen.size >= Number(count) || !present.has(name) || seen.has(sentence) || /[()（）]/.test(text))
+    if (
+      seen.size >= Number(option ?? 90) ||
+      !present.has(name) ||
+      seen.has(sentence) ||
+      /[()（）]/.test(text)
+    )
       continue
     seen.add(sentence)
     const id = 'read-' + sentence
@@ -99,7 +105,7 @@ async function prepare() {
 
 function serve() {
   const origin = 'http://127.0.0.1:5173'
-  createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', origin)
     try {
       if (req.method === 'POST' && req.url === '/result') {
@@ -112,14 +118,17 @@ function serve() {
         res.end('ok')
         return
       }
-      const path = normalize(new URL(req.url ?? '', 'http://x').pathname)
+      const path = new URL(req.url ?? '', 'http://x').pathname
       if (!/^\/(?:clips\.json|audio\/[\w-]+\.wav)$/.test(path)) throw new Error('path')
       res.end(await readFile(join(dir, path)))
     } catch {
       res.statusCode = 404
       res.end()
     }
-  }).listen(5199, '127.0.0.1', () => console.log('http://127.0.0.1:5199'))
+  })
+  server.listen(Number(option ?? 5199), '127.0.0.1', () =>
+    console.log('http://127.0.0.1:' + (server.address() as AddressInfo).port),
+  )
 }
 
 const percent = (n: number) => (n * 100).toFixed(1) + '%'
@@ -210,5 +219,7 @@ async function score() {
 
 const commands: Record<string, () => unknown> = { prepare, serve, score }
 if (!dir || !commands[command])
-  throw new Error('Usage: eval-asr.ts prepare|serve|score <folder> [sentences]')
+  throw new Error(
+    'Usage: eval-asr.ts prepare <folder> [sentences] | serve <folder> [port] | score <folder>',
+  )
 await commands[command]()

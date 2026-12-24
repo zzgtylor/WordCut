@@ -121,3 +121,34 @@ test('a landscape recording becomes a full vertical video of the chosen part', a
   expect(b.from).toBeGreaterThan(0.11)
   expect(b.to).toBeLessThan(0.89)
 })
+
+test('caption changes in a landscape picture keep the captions clear of the buttons in a vertical one', async ({
+  page,
+}) => {
+  await openMovie(page)
+  await button(page, 'Export').click()
+  const shape = page.getByLabel('Picture shape')
+  const clear = page.getByLabel('Keep clear of short-video buttons')
+  await expect(shape).toHaveValue('source', { timeout: 5000 })
+  await page.getByLabel('Burn captions into MP4').check()
+  await button(page, 'Highlight').click()
+  await page.getByLabel('Caption size').selectOption('small')
+  await page.getByLabel('Show speaker names').check()
+  await expect(clear).toHaveCount(0)
+  await shape.selectOption('9:16')
+  await expect(clear).toBeChecked()
+  await expect(page.getByLabel('Caption style')).toHaveValue('gold')
+  await expect(page.getByLabel('Caption size')).toHaveValue('small')
+
+  // A choice made here is kept in both directions.
+  await clear.uncheck()
+  await shape.selectOption('source')
+  await page.getByLabel('Caption position').selectOption('top')
+  await shape.selectOption('9:16')
+  await expect(clear).not.toBeChecked()
+  await clear.check()
+  await shape.selectOption('source')
+  await page.getByLabel('Caption position').selectOption('bottom')
+  await shape.selectOption('9:16')
+  await expect(clear).toBeChecked()
+})

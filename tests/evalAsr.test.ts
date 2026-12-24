@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { get, type IncomingMessage } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { text } from 'node:stream/consumers'
 import test from 'node:test'
 
 test('a meeting without speech that ends in time is left out by name instead of stopping the preparation', async (t) => {
@@ -22,4 +25,54 @@ test('a meeting without speech that ends in time is left out by name instead of 
   assert.match(stdout, /long\.wav.*left out/)
   assert.match(stdout, /meeting 0 clips/)
   assert.deepEqual(JSON.parse(await readFile(join(dir, 'clips.json'), 'utf8')), [])
+})
+
+test('the evaluation page gets its files on Windows and nothing else', { timeout: 60000 }, async (t) => {
+  const outside = await mkdtemp(join(tmpdir(), 'wordcut-eval-'))
+  const dir = join(outside, 'eval')
+  await mkdir(join(dir, 'audio'), { recursive: true })
+  await writeFile(join(outside, 'private.wav'), 'secret')
+  await writeFile(join(dir, 'refs.json'), 'secret')
+  await writeFile(join(dir, 'clips.json'), '[]')
+  await writeFile(join(dir, 'audio/read-1.wav'), 'sound')
+  // Windows turns the slashes of a path around. Only the requests see that here.
+  const windows = `import path from 'node:path'; import { syncBuiltinESMExports } from 'node:module'
+    const { normalize, win32 } = path
+    path.normalize = (p) => (/^\\/(clips|audio|refs)/.test(p) ? win32.normalize(p) : normalize(p))
+    syncBuiltinESMExports()`
+  const child = spawn(
+    process.execPath,
+    [
+      ...['--import', 'tsx', '--import', 'data:text/javascript,' + encodeURIComponent(windows)],
+      ...['scripts/eval-asr.ts', 'serve', dir, '0'],
+    ],
+    { stdio: ['ignore', 'pipe', 'inherit'] },
+  )
+  const ended = once(child, 'exit')
+  t.after(async () => {
+    child.kill()
+    await ended
+    await rm(outside, { recursive: true, force: true })
+  })
+  const [line] = await Promise.race([
+    once(child.stdout, 'data'),
+    ended.then(() => assert.fail('The server did not start')),
+  ])
+  const { port } = new URL(String(line).trim())
+  assert.notEqual(port, '5199', 'a free port, so that two test runs do not meet')
+  // Unlike fetch, this sends the path as it is written.
+  const ask = async (path: string) => {
+    const request = get({ host: '127.0.0.1', port, path })
+    const [response] = (await once(request, 'response')) as [IncomingMessage]
+    return [response.statusCode, await text(response)]
+  }
+  assert.deepEqual(await ask('/clips.json'), [200, '[]'])
+  assert.deepEqual(await ask('/audio/read-1.wav'), [200, 'sound'])
+  const up = [
+    '/audio/../../private.wav',
+    '/audio/%2e%2e/%2e%2e/private.wav',
+    '/audio/..%5c..%5cprivate.wav',
+  ]
+  for (const path of ['/refs.json', '/audio/../refs.json', ...up, '/audio/..%2f..%2fprivate.wav'])
+    assert.deepEqual(await ask(path), [404, ''], path)
 })
