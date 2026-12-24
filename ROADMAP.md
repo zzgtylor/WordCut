@@ -2,6 +2,10 @@
 
 [Try WordCut](https://zzgtylor.github.io/WordCut/) · [Issues](https://github.com/zzgtylor/WordCut/issues) · [Discussions](https://github.com/zzgtylor/WordCut/discussions) · [How to contribute](./CONTRIBUTING.md)
 
+## In v0.7.0
+
+[SenseVoice](./docs/evaluate-asr.md) makes far fewer mistakes in Mandarin than Whisper Base, and doubtful words are underlined. Joins in pauses are quieter. Exports can lower steady noise, even out the loudness and crop to vertical video. A project package moves an edit with its recordings to another computer. About one in four English words inside Mandarin speech is still wrong. Real rooms, physical phones, Windows and Premiere need checks by people who use them.
+
 ## In v0.6.1
 
 Long transcripts keep the playing word in view after a resize or a change to visible paragraphs. [Mandarin retake review](./docs/evaluate-retakes.md) still needs more independent examples. If you spot a miss, share an invented sentence with the word boundaries and the take you would keep.
@@ -35,6 +39,8 @@ We prioritize loss of edits, incorrect timing, missing words and failed recovery
 Try [the blind listening page](https://zzgtylor.github.io/WordCut/listening.html) or pick a [good first issue](https://github.com/zzgtylor/WordCut/labels/good%20first%20issue). For larger ideas, describe the editing workflow in [Discussions](https://github.com/zzgtylor/WordCut/discussions). We use these results to choose changes. There is no fixed delivery date.
 
 ## 中文
+
+0.7.0 新增中文错字明显更少的本地模型 [SenseVoice](./docs/evaluate-asr.md#中文)，不确定的字词会加波浪线。停顿里的剪口更自然，导出可以降底噪、统一响度、裁成竖屏，工程可以连原片一起打包。中文里夹着的英文单词仍有约四分之一会认错。真实房间的录音、手机真机、Windows 和 Premiere 还需要实际使用的人来验证。
 
 0.6.1 改进长文稿定位和本地转写缓存。中文补查仍有漏检，欢迎用虚构例句标明时间边界和应保留的那一遍。
 
