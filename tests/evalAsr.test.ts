@@ -27,6 +27,18 @@ test('a meeting without speech that ends in time is left out by name instead of 
   assert.deepEqual(JSON.parse(await readFile(join(dir, 'clips.json'), 'utf8')), [])
 })
 
+test('a limit or port that is not a whole number is refused instead of ignored', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'wordcut-eval-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  for (const command of ['prepare', 'serve'])
+    for (const option of ['many', '1.5', '-1', '']) {
+      const args = ['--import', 'tsx', 'scripts/eval-asr.ts', command, dir, option]
+      const { status, stderr } = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 10000 })
+      assert.equal(status, 1, command + ' ' + option)
+      assert.match(stderr, /Usage: /, command + ' ' + option)
+    }
+})
+
 test('the evaluation page gets its files on Windows and nothing else', { timeout: 60000 }, async (t) => {
   const outside = await mkdtemp(join(tmpdir(), 'wordcut-eval-'))
   const dir = join(outside, 'eval')
@@ -35,7 +47,8 @@ test('the evaluation page gets its files on Windows and nothing else', { timeout
   await writeFile(join(dir, 'refs.json'), 'secret')
   await writeFile(join(dir, 'clips.json'), '[]')
   await writeFile(join(dir, 'audio/read-1.wav'), 'sound')
-  // Windows turns the slashes of a path around. Only the requests see that here.
+  // On Windows path.normalize turns slashes around, so the server must not use it on a request.
+  // This makes it do the same here, but only for the paths of these requests.
   const windows = `import path from 'node:path'; import { syncBuiltinESMExports } from 'node:module'
     const { normalize, win32 } = path
     path.normalize = (p) => (/^\\/(clips|audio|refs)/.test(p) ? win32.normalize(p) : normalize(p))

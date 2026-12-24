@@ -218,7 +218,7 @@ async function score() {
 }
 
 const commands: Record<string, () => unknown> = { prepare, serve, score }
-if (!dir || !commands[command])
+if (!dir || !commands[command] || !/^\d+$/.test(option ?? '0'))
   throw new Error(
     'Usage: eval-asr.ts prepare <folder> [sentences] | serve <folder> [port] | score <folder>',
   )
