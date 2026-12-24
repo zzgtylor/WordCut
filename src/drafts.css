@@ -119,3 +119,9 @@
   display: block;
   color: var(--muted);
 }
+.draft-space {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}

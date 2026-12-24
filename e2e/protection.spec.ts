@@ -348,10 +348,12 @@ test('a compact draft explicitly asks for the original, rejects a lookalike and 
   page,
 }) => {
   await page.addInitScript(() => {
-    const add = IDBObjectStore.prototype.add
-    IDBObjectStore.prototype.add = function (...args: Parameters<typeof add>) {
-      if (this.name === 'media') throw new DOMException('full', 'QuotaExceededError')
-      return add.apply(this, args)
+    for (const method of ['add', 'put'] as const) {
+      const write = IDBObjectStore.prototype[method]
+      IDBObjectStore.prototype[method] = function (...args: Parameters<typeof write>) {
+        if (this.name === 'media') throw new DOMException('full', 'QuotaExceededError')
+        return write.apply(this, args)
+      }
     }
   })
   await open(page)

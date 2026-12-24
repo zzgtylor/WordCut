@@ -16,7 +16,7 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,6 +39,10 @@ jobs:
           node --import tsx scripts/check-video.mjs
       - name: Check local transcription, protected drafts and MP4 export in Chrome
         run: npm run test:browser
+      - name: Check the core path in WebKit on desktop and phone screens
+        run: |
+          npx playwright install --with-deps webkit
+          npm run test:safari
       - name: Save sample render and screenshots for inspection
         if: always() && github.event_name == 'push'
         uses: actions/upload-artifact@v7

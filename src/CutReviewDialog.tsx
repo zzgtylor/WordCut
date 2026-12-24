@@ -8,6 +8,8 @@ import {
   RotateCcw,
   Square,
   AudioLines,
+  Ear,
+  CheckCheck,
 } from 'lucide-react'
 import './cutReview.css'
 import { tr } from './i18n'
@@ -19,7 +21,12 @@ import { VideoPreview } from './VideoPreview'
 import { usePlayer } from './player'
 import { cutDetails } from './trim'
 import { textOf } from './terms'
+import { availableModels, isModelCached, modelMB } from './localModel'
+import { listenToCuts } from './cutListener'
+import { openListener } from './listenerModel'
 import { reviewClip, applyReview, scanEdges, type Decision, type Suggestions } from './cutReview'
+
+const signed = (n: number) => (n > 0 ? '+' : '') + n
 
 export function CutReviewDialog({
   doc,
@@ -40,6 +47,12 @@ export function CutReviewDialog({
   const [status, setStatus] = useState('')
   const [scanning, setScanning] = useState<number | null>(null)
   const scan = useRef<AbortController | null>(null)
+  /** Progress of the model download, before the first cut is heard. */
+  const [loading, setLoading] = useState('')
+  const [cached, setCached] = useState(true)
+  useEffect(() => {
+    void isModelCached('sense').then(setCached)
+  }, [])
   useEffect(() => () => scan.current?.abort(), [])
   const [listening, setListening] = useState<'original' | 'cut' | 'sequence' | null>(null)
   const [monitor, setMonitor] = useState<Plan>()
@@ -106,16 +119,26 @@ export function CutReviewDialog({
     scan.current?.abort()
     scan.current = null
     setScanning(null)
+    setLoading('')
     setStatus(tr('已取消，原剪口不变。', 'Scan cancelled. Existing cuts kept.'))
   }
-  async function optimize() {
+  async function optimize(listen: boolean) {
     const ctl = new AbortController()
+    const { signal } = ctl
     scan.current = ctl
     navigate(index)
     setScanning(0)
+    let model: Awaited<ReturnType<typeof openListener>> | undefined
     try {
-      const proposals = await scanEdges(doc, track.buffer, ctl.signal, setScanning)
-      if (ctl.signal.aborted) return
+      if (listen) {
+        model = await openListener(signal, (text) => signal.aborted || setLoading(text))
+        setLoading('')
+        setCached(true)
+      }
+      const proposals = model
+        ? await listenToCuts(doc, track.buffer, model, signal, setScanning)
+        : await scanEdges(doc, track.buffer, signal, setScanning)
+      if (signal.aborted) return
       for (const i of decisions.keys()) proposals.delete(i)
       const pending = proposals.size
       const first = proposals.keys().next().value
@@ -125,19 +148,34 @@ export function CutReviewDialog({
       setStatus(
         pending
           ? tr(
-              '找到 ' + pending + ' 处可试听的建议，需逐条接受。',
-              pending + ' suggested. Accept individually to apply.',
+              '找到 ' + pending + ' 处建议，请先试听，接受后才会改动。',
+              pending + ' suggested. Listen first. Nothing changes until you accept.',
             )
-          : tr('没有更稳妥的分界，保留现状。', 'No safer edges found for pending cuts.'),
+          : listen
+            ? tr('没有找到更清楚的分界，保留现状。', 'No clearer edges found. Cuts stay as they are.')
+            : tr('没有更稳妥的分界，保留现状。', 'No safer edges found for pending cuts.'),
       )
     } catch (e) {
-      if (!ctl.signal.aborted) setError(message(e))
+      if (!signal.aborted) setError(message(e))
     } finally {
+      model?.close()
       if (scan.current === ctl) {
         scan.current = null
         setScanning(null)
+        setLoading('')
       }
     }
+  }
+  const open = [...tips.keys()].filter((i) => !decisions.has(i))
+  function acceptAll() {
+    stop()
+    setDecisions(new Map([...decisions, ...open.map((i) => [i, 'accept'] as const)]))
+    setStatus(
+      tr(
+        '已接受 ' + open.length + ' 处建议，点“应用复核”生效。',
+        open.length + ' accepted. Apply the review to keep them.',
+      ),
+    )
   }
   function finish() {
     stop()
@@ -209,7 +247,7 @@ export function CutReviewDialog({
         </p>
         {proposal && (
           <div className="review-proposal">
-            {tr('试听微调', 'Preview adjustment')} +{proposal.left} ms / {proposal.right} ms
+            {tr('试听微调', 'Preview adjustment')} {signed(proposal.left)} ms / {signed(proposal.right)} ms
             <button
               className="link"
               disabled={busy}
@@ -280,16 +318,44 @@ export function CutReviewDialog({
           {tr('恢复原片', 'Restore audio')}
         </button>
       </div>
-      <button
-        className="link review-scan"
-        disabled={!busy && decisions.size === count}
-        onClick={busy ? cancelScan : optimize}
-      >
-        <AudioLines size={15} />
-        {busy
-          ? tr('停止分析', 'Cancel scan') + ' · ' + scanning + ' / ' + count
-          : tr('为待复核剪口建议更安静的分界', 'Suggest quieter edges')}
-      </button>
+      {busy ? (
+        <button className="link review-scan" onClick={cancelScan}>
+          <Square size={14} />
+          {tr('停止分析', 'Cancel scan') + ' · ' + (loading || scanning + ' / ' + count)}
+        </button>
+      ) : (
+        <div className="review-scans">
+          {availableModels.includes('sense') && (
+            <button
+              className="link review-scan"
+              disabled={decisions.size === count}
+              title={tr(
+                'SenseVoice 在本机听每处剪口前后的字，找出最清楚的分界。支持中文、粤语、英语、日语和韩语。',
+                'SenseVoice hears the words around each cut on this device and finds the clearest edges. For Chinese, Cantonese, English, Japanese and Korean.',
+              )}
+              onClick={() => optimize(true)}
+            >
+              <Ear size={15} />
+              {tr('让模型听剪口，建议更清楚的分界', 'Let the speech model find clearer edges')}
+              {!cached && tr(`（首次约 ${modelMB('sense')} MB）`, ` (about ${modelMB('sense')} MB once)`)}
+            </button>
+          )}
+          <button
+            className="link review-scan"
+            disabled={decisions.size === count}
+            onClick={() => optimize(false)}
+          >
+            <AudioLines size={15} />
+            {tr('为待复核剪口建议更安静的分界', 'Suggest quieter edges')}
+          </button>
+          {open.length > 1 && (
+            <button className="link review-scan" onClick={acceptAll}>
+              <CheckCheck size={15} />
+              {tr('接受全部 ' + open.length + ' 处建议', 'Accept all ' + open.length + ' suggestions')}
+            </button>
+          )}
+        </div>
+      )}
       <div role="status" className="review-status">
         {status}
       </div>

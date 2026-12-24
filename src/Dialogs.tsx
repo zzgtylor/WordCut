@@ -18,11 +18,20 @@ import {
   LoaderCircle,
 } from 'lucide-react'
 import { groupImports, readGroups, resolveAssets, isScript } from './materials'
+import { isPackage, unpackProject } from './projectPackage'
 import { join, renderTrack, splitPlan, validateArrangement } from './sequence'
 import { type Track, openDocument } from './project'
 import { initial, type Token, type History, type Plan, tokenize } from './edl'
 import { tr, language, type Language } from './i18n'
-import { type LocalModel, modelMB, isModelCached } from './localModel'
+import {
+  availableModels,
+  defaultModel,
+  type LocalModel,
+  modelMB,
+  modelName,
+  isModelCached,
+} from './localModel'
+import { useEarlyDownload } from './earlyDownload'
 import { recognitionText } from './recognitionText'
 import { diskAvailable, mediaNote, movieAdvice, useVideoCheck } from './videoCheck'
 import { transcribeLocal, preferredDevice, rememberDevice, type DeviceChoice } from './localAsr'
@@ -53,6 +62,7 @@ export type DialogName =
   | 'wave'
   | 'terms'
   | 'voices'
+  | 'background'
   | 'highlights'
   | 'import'
   | 'export'
@@ -213,6 +223,7 @@ export function Rename({
   close,
   save,
   correction = false,
+  doubt = false,
   speaker = false,
   others = [],
 }: {
@@ -220,6 +231,8 @@ export function Rename({
   close: () => void
   save: (v: string) => void
   correction?: boolean
+  /** Recognition was unsure, so saving without a change confirms the word. */
+  doubt?: boolean
   speaker?: boolean
   others?: string[]
 }) {
@@ -253,6 +266,10 @@ export function Rename({
                 : tr('项目名称', 'Project name')
           }
           onFocus={(e) => e.target.select()}
+          onKeyDown={(e) => {
+            // The key that opened the dialog may still be down.
+            if (e.key === 'Enter' && e.repeat) e.preventDefault()
+          }}
           maxLength={speaker ? 48 : 120}
           value={value}
           onChange={(e) => setValue(e.target.value)}
@@ -263,6 +280,7 @@ export function Rename({
               '只更新文稿和字幕，保留原声、画面和时间戳。',
               'Changes the transcript and captions. Audio, video and timing stay the same.',
             )}
+            {doubt && tr('没听错就直接保存，标记会去掉。', ' Save it unchanged if the word is right.')}
           </p>
         )}
         {speaker && (
@@ -399,13 +417,13 @@ export function ImportDialog({
   current?: Track
   currentPlan?: Plan
 }) {
-  const [recordings, setRecordings] = useState(() => files.filter((f) => !isScript(f)))
+  const [recordings, setRecordings] = useState(() => files.filter((f) => !isScript(f) && !isPackage(f)))
   const [scripts, setScripts] = useState(() => files.filter(isScript))
   const media = recordings[0],
     data = scripts[0]
   const [mode, setMode] = useState<'device' | 'gemini' | 'json'>(data ? 'json' : 'device')
   const [spoken, setSpoken] = useState<'auto' | 'zh' | 'en'>('auto')
-  const [model, setModel] = useState<LocalModel>('base')
+  const [model, setModel] = useState<LocalModel>(defaultModel)
   const [device, setDevice] = useState(preferredDevice)
   const [cached, setCached] = useState<LocalModel>()
   const { check, loading: checking, failed } = useVideoCheck(media)
@@ -421,6 +439,7 @@ export function ImportDialog({
       active = false
     }
   }, [model])
+  const early = useEarlyDownload(media && mode === 'device' && cached !== model ? model : undefined)
   const [rough, setRough] = useState(true)
   const [key, setKey] = useState(readKey)
   const [error, setError] = useState('')
@@ -430,9 +449,23 @@ export function ImportDialog({
   const sound = useRef<HTMLInputElement>(null),
     json = useRef<HTMLInputElement>(null)
   useEffect(() => () => ab.current?.abort(), [])
-  function accept(list: File[]) {
+  const choice = useRef(0)
+  async function accept(list: File[]) {
     if (ab.current) return
+    const mine = ++choice.current
+    // Reading a package takes a moment. A later choice or a started import wins.
+    const late = () => mine !== choice.current
     setError('')
+    const packed = list.find(isPackage)
+    if (packed) {
+      try {
+        list = await unpackProject(packed)
+      } catch (e) {
+        if (!late()) setError(message(e))
+        return
+      }
+      if (late()) return
+    }
     const audio = list.filter((f) => !isScript(f)),
       docs = list.filter(isScript)
     if (audio.length) setRecordings(audio)
@@ -441,6 +474,13 @@ export function ImportDialog({
       setMode('json')
     }
   }
+  // A package that was dropped on the page before this dialog opened.
+  const dropped = useRef(files.some(isPackage) ? files : undefined)
+  useEffect(() => {
+    const list = dropped.current
+    dropped.current = undefined
+    if (list) void accept(list)
+  })
   function cancel() {
     ab.current?.abort()
     ab.current = null
@@ -448,6 +488,7 @@ export function ImportDialog({
   }
   async function start(demo?: Language, trial = false) {
     if (ab.current) return
+    choice.current++
     const controller = (ab.current = new AbortController()),
       signal = controller.signal
     let track: Track | undefined
@@ -485,6 +526,8 @@ export function ImportDialog({
         )
       if ((mode === 'device' && recordings.length > 1) || (mode === 'json' && scripts.length > 1)) {
         const batch = groupImports(mode === 'device' ? recordings : recordings.concat(scripts))
+        // Two downloads of one file at the same time can both fail in Chrome.
+        if (mode === 'device') await early.wait(progress, signal)
         const result = await readGroups(
           batch,
           0,
@@ -590,6 +633,7 @@ export function ImportDialog({
         track = await makeTrack(media, false, signal, progress, undefined, trial)
         const seconds = trial && track.duration > 60 ? 60 : undefined
         signal.throwIfAborted()
+        await early.wait(progress, signal)
         const raw = await transcribeLocal(track.buffer, {
           signal,
           device,
@@ -627,6 +671,8 @@ export function ImportDialog({
       }
     } catch (e) {
       if (!signal.aborted) setError([message(e), ...warnings].join(' '))
+      // A cancelled upload may still be on Google's servers.
+      else if (mode === 'gemini' && warnings.length && !ab.current) setError(warnings.join(' '))
     } finally {
       if (!used) {
         controller.abort()
@@ -680,7 +726,7 @@ export function ImportDialog({
         onDrop={(e) => {
           e.preventDefault()
           setOver(false)
-          accept([...e.dataTransfer.files])
+          void accept([...e.dataTransfer.files])
         }}
         onDragLeave={() => setOver(false)}
       >
@@ -706,22 +752,22 @@ export function ImportDialog({
         <input
           hidden
           type="file"
-          accept="audio/*,video/mp4,video/quicktime,.mp4,.mov,.wav,.m4a,.flac,.mp3,.ogg,.aac,.webm,.opus"
+          accept="audio/*,video/mp4,video/quicktime,.mp4,.mov,.wav,.m4a,.flac,.mp3,.ogg,.aac,.webm,.opus,.zip"
           multiple
           ref={sound}
           onChange={(e) => {
-            accept([...(e.target.files || [])])
+            void accept([...(e.target.files || [])])
             e.target.value = ''
           }}
         />
         <input
           hidden
           type="file"
-          accept=".json,application/json,.srt,.vtt,text/vtt,application/x-subrip"
+          accept=".json,application/json,.srt,.vtt,text/vtt,application/x-subrip,.zip"
           multiple
           ref={json}
           onChange={(e) => {
-            accept([...(e.target.files || [])])
+            void accept([...(e.target.files || [])])
             e.target.value = ''
           }}
         />
@@ -763,8 +809,17 @@ export function ImportDialog({
                     disabled={!!status}
                     onChange={(e) => setModel(e.target.value as LocalModel)}
                   >
-                    <option value="tiny">{tr('Tiny · 快速', 'Tiny · Fast')}</option>
-                    <option value="base">{tr('Base · 精细', 'Base · Detailed')}</option>
+                    {availableModels.map((id) => (
+                      <option key={id} value={id}>
+                        {
+                          {
+                            tiny: tr('Whisper Tiny · 下载最小', 'Whisper Tiny · Smallest download'),
+                            base: tr('Whisper Base · 多语言', 'Whisper Base · Many languages'),
+                            sense: tr('SenseVoice · 中文最准', 'SenseVoice · Best for Chinese'),
+                          }[id]
+                        }
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <span>{cached === model ? tr('已缓存', 'Cached') : tr('免密钥', 'No key')}</span>
@@ -804,18 +859,36 @@ export function ImportDialog({
               <LockKeyhole size={16} />
               <span>
                 {tr('素材不上传。', 'Media stays local. ')}
-                {cached === model
-                  ? tr('Whisper 已缓存。', 'Whisper is cached. ')
+                {cached === model || early.done
+                  ? tr(`${modelName(model)} 已缓存。`, `${modelName(model)} is cached. `)
                   : tr(
-                      `首次加载 Whisper 约 ${modelMB(model)} MB，将尽量缓存。`,
-                      `Whisper downloads about ${modelMB(model)} MB on first use and caches when possible. `,
+                      `首次加载 ${modelName(model)} 约 ${modelMB(model)} MB，将尽量缓存。`,
+                      `${modelName(model)} downloads about ${modelMB(model)} MB on first use and caches when possible. `,
                     )}
-                {model === 'base' &&
-                  tr(
-                    'Base 优先保证准确度，速度较慢。请复核人名和专业词。',
-                    'Base favors accuracy over speed. Check names and technical terms. ',
-                  )}
+                {model === 'sense'
+                  ? tr(
+                      '适合普通话、粤语、英语、日语和韩语，其他语言请用 Whisper。请复核人名和专业词。',
+                      'For Mandarin, Cantonese, English, Japanese and Korean. Use Whisper for others. Check names and technical terms. ',
+                    )
+                  : tr(
+                      '中文录音建议用 SenseVoice。请复核人名和专业词。',
+                      'SenseVoice is more accurate for Chinese. Check names and technical terms. ',
+                    )}
                 {tr('逐词时间为估计值。', 'Word timings are approximate.')}{' '}
+                {model === 'sense' && (
+                  <>
+                    {tr('SenseVoice 来自阿里巴巴 FunASR，', 'SenseVoice is by FunASR, Alibaba Group. ')}
+                    <a
+                      className="link"
+                      href="./licenses/FunASR-model-license.txt"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {tr('查看模型许可', 'Model license')}
+                    </a>
+                    {tr('。', '. ')}
+                  </>
+                )}
                 <button
                   className="link subtitle-link"
                   disabled={!!status}
@@ -832,7 +905,10 @@ export function ImportDialog({
               <FileJson size={19} />
               {data
                 ? data.name
-                : tr('选择项目、逐词 JSON 或 SRT / VTT 字幕', 'Choose a project, timed JSON or SRT / VTT')}
+                : tr(
+                    '选择项目、工程包、逐词 JSON 或字幕',
+                    'Choose a project, package, timed JSON or SRT / VTT',
+                  )}
               <ChevronRight size={16} />
             </button>
             <p className="privacy">
@@ -893,6 +969,18 @@ export function ImportDialog({
             '当前剪辑尚未保存，打开新项目之前请先导出 JSON。',
             'Unsaved edits may be lost. Export your current project as JSON before switching.',
           )}
+        </p>
+      )}
+      {early.text && !status && (
+        <p className="early-download">
+          <LoaderCircle className="spin" size={15} />
+          <span>
+            {tr('正在提前下载识别模型：', 'Downloading the speech model in advance: ')}
+            {early.text}
+          </span>
+          <button className="link" onClick={early.stop}>
+            {tr('停止下载', 'Stop download')}
+          </button>
         </p>
       )}
       <ErrorNote error={error} />

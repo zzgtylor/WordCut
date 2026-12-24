@@ -1,9 +1,14 @@
 import { tr } from './i18n'
 import { cutDetails, needsGapReview, type Trim } from './cutRanges'
+import { doubtful } from './doubt'
 
 export interface Word {
   /** Source alignment was uncertain in the gap immediately before this word. */
   reviewBefore?: boolean
+  /** The same for the end of the recording. Only used on the last word. */
+  reviewAfter?: boolean
+  /** Recognition itself was not sure about this word. */
+  unsure?: boolean
   text: string
   start: number
   end: number
@@ -37,7 +42,12 @@ export interface Token extends Word {
   protected?: boolean
 }
 export type Range = { start: number; end: number }
-export type Clip = Range & { offset: number }
+export type Clip = Range & {
+  offset: number
+  /** Nobody speaks around the cut before this clip, so the sound may change
+   * slowly: from this many seconds before the cut until as many after it. */
+  soft?: number
+}
 export const MIN_PAUSE = 0.4
 export { PRE_ROLL } from './cutRanges'
 export const TAIL_LIMIT = 120
@@ -104,7 +114,15 @@ export function tokenize(words: readonly Word[], duration: number): Token[] {
         deleted: false,
       })
     }
-    const token: Token = { text, start, end, speaker, kind: 'word', deleted: false }
+    const token: Token = {
+      text,
+      start,
+      end,
+      speaker,
+      kind: 'word',
+      deleted: false,
+      ...(word.unsure === true ? { unsure: true } : {}),
+    }
     if (start < prevEnd) {
       const previous = out.at(-1)!
       // Starts must remain sorted for binary search, playback and captions.
@@ -128,7 +146,11 @@ export function tokenize(words: readonly Word[], duration: number): Token[] {
       text: '',
       start: prevEnd,
       end: duration,
-      ...(duration - prevEnd > TAIL_LIMIT + TIME_EPSILON ? { protected: true } : {}),
+      ...(duration - prevEnd > TAIL_LIMIT + TIME_EPSILON
+        ? { protected: true }
+        : words.at(-1)?.reviewAfter
+          ? { reviewBefore: true }
+          : {}),
       speaker: out.at(-1)!.speaker,
       deleted: false,
     })
@@ -174,7 +196,12 @@ export function paragraphs(tokens: readonly Token[]): Paragraph[] {
 
 export function needsSpace(left: string, right: string, explicit?: boolean) {
   if (explicit !== undefined) return !!left && !!right && explicit
-  return /[\p{Script=Latin}\d.!?,;:\u201d]$/u.test(left) && /^[\p{Script=Latin}\d]/u.test(right)
+  if (/[\p{Script=Latin}\d.!?,;:\u201d]$/u.test(left) && /^[\p{Script=Latin}\d]/u.test(right)) return true
+  // Korean separates words, but not a number or a foreign word from its ending.
+  const korean = /^\p{Script=Hangul}/u.test(right)
+  return korean
+    ? /[\p{Script=Hangul}.!?,;:\u201d]$/u.test(left)
+    : /\p{Script=Hangul}$/u.test(left) && /^[\p{Script=Latin}\d]/u.test(right)
 }
 
 export function transcript(tokens: readonly Token[]) {
@@ -203,21 +230,39 @@ export function transcript(tokens: readonly Token[]) {
  * Source time and edit time share one set of nominal, non-overlapping clips.
  * Audio crossfades borrow handles across each cut without shifting these times.
  */
+const LONG_FADE = 0.08
+const BESIDE_SPEECH = 0.04
+/** How far the nearest voice is from a time, before or after it. */
+function silenceAround(tokens: readonly Token[]) {
+  const voices: { start: number; until: number }[] = []
+  for (const t of tokens) {
+    if (t.kind === 'pause' && !t.audible && !t.reviewBefore && !t.protected && !t.waveCut) continue
+    voices.push({ start: t.start, until: Math.max(t.end, voices.at(-1)?.until ?? 0) })
+  }
+  return (at: number) => {
+    const i = lastBefore(voices, (v) => v.start <= at)
+    return Math.min(i < 0 ? Infinity : at - voices[i].until, (voices[i + 1]?.start ?? Infinity) - at)
+  }
+}
+
 export function buildPlan(tokens: readonly Token[], duration: number, original = false) {
   const cuts: Range[] = original
       ? []
       : cutDetails(tokens, duration).map(({ start, end }) => ({ start, end })),
     clips: Clip[] = []
   let total = 0,
-    cursor = 0
+    cursor = 0,
+    soft = 0
+  const silence = silenceAround(cuts.length ? tokens : [])
   function keepUntil(end: number) {
     if (end <= cursor) return
-    clips.push({ start: cursor, end, offset: total })
+    clips.push({ start: cursor, end, offset: total, ...(soft > 0.015 ? { soft } : {}) })
     total += end - cursor
   }
   for (const gap of cuts) {
     keepUntil(gap.start)
     cursor = gap.end
+    soft = Math.min(LONG_FADE, silence(gap.start) - BESIDE_SPEECH, silence(gap.end) - BESIDE_SPEECH)
   }
   keepUntil(duration)
   return { clips, cuts, total }
@@ -273,6 +318,7 @@ export type Patch =
   | (RoughCut & { prior: (number | null)[] })
   | { type: 'toggle'; indices: number[] }
   | { type: 'shorten'; indices: number[]; keep: number; prior: (number | null)[] }
+  /** The same text on both sides confirms a word that recognition was unsure about. */
   | { type: 'correct'; indices: number[]; from: string; to: string }
   | { type: 'rename'; indices: number[]; from: string; to: string }
 export type History = { tokens: Token[]; undo: Patch[]; redo: Patch[]; sequence?: Span[] }
@@ -304,7 +350,7 @@ function patchFor(
       token.kind !== 'word' ||
       token.deleted ||
       !to ||
-      to === token.text ||
+      (to === token.text && !doubtful(token)) ||
       to.length > 120 ||
       /[\r\n]/.test(to)
     )
@@ -448,7 +494,10 @@ export function edit(h: History, action: Edit): History {
   patch.indices.forEach((i, j) => {
     const t = tokens[i]
     if (!t) return
-    if (patch.type === 'correct') {
+    if (patch.type === 'correct' && patch.from === patch.to) {
+      const { unsure: _, ...rest } = t
+      tokens[i] = backwards ? { ...rest, unsure: true } : rest
+    } else if (patch.type === 'correct') {
       const originalText = t.originalText ?? t.text
       const text = backwards ? patch.from : patch.to
       tokens[i] = { ...t, text, originalText }

@@ -1,40 +1,42 @@
-/** Optional LangSmith tracing. Off by default.
- * Enabled only in builds where the operator sets VITE_LANGSMITH_TRACING=true
- * and VITE_LANGSMITH_API_KEY (self-hosted/dev builds — never ship a key in
- * the public GitHub Pages build). Metadata only: model, language, duration,
- * word count, success/failure. Never audio, transcript text, or file names. */
-const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {}
+import type { LocalModel } from './localModel'
+// Only the local dev server can opt in. The browser never sees a LangSmith credential.
+declare const __WORDCUT_LOCAL_METRICS__: boolean
 
-export function tracingEnabled(): boolean {
-  return env.VITE_LANGSMITH_TRACING === 'true' && Boolean(env.VITE_LANGSMITH_API_KEY)
-}
+type Inputs = { model: LocalModel; language: 'auto' | 'zh' | 'en'; duration_s: number }
 
 export async function traceRun(
-  name: string,
-  inputs: Record<string, unknown>,
-  outputs: Record<string, unknown>,
-  startTime: Date,
-  error?: unknown,
+  inputs: Inputs,
+  status: 'ok' | 'error' | 'cancelled',
+  elapsedMs: number,
+  wordCount?: number,
 ): Promise<boolean> {
-  if (!tracingEnabled()) return false
+  // Inline the compile-time check so production removes the request entirely.
+  if (typeof __WORDCUT_LOCAL_METRICS__ === 'undefined' || __WORDCUT_LOCAL_METRICS__ !== true) return false
   try {
-    const res = await fetch('https://api.smith.langchain.com/runs', {
+    const page = globalThis.location
+    if (page?.protocol !== 'http:') return false
+    if (!['localhost', '127.0.0.1', '[::1]'].includes(page.hostname)) return false
+    const { model, language, duration_s } = inputs
+    const res = await fetch('/__wordcut/metrics', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-api-key': env.VITE_LANGSMITH_API_KEY! },
+      mode: 'same-origin',
+      credentials: 'omit',
+      redirect: 'error',
+      // 'no-referrer' can turn the POST's required Origin into null.
+      referrerPolicy: 'origin',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        id: crypto.randomUUID(),
-        name,
-        run_type: 'chain',
-        inputs,
-        outputs,
-        start_time: startTime.toISOString(),
-        end_time: new Date().toISOString(),
-        session_name: env.VITE_LANGSMITH_PROJECT || 'wordcut',
-        ...(error ? { error: error instanceof Error ? error.message : String(error) } : {}),
+        model,
+        language,
+        duration_s,
+        status,
+        elapsed_ms: elapsedMs,
+        word_count: wordCount,
       }),
+      signal: AbortSignal.timeout(4000),
     })
-    return res.ok
+    return res.status === 204
   } catch {
-    return false // tracing must never break transcription
+    return false
   }
 }

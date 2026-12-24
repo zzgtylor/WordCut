@@ -459,6 +459,11 @@
 .studio-tools button:disabled {
   opacity: 0.52;
 }
+.batch.check-words,
+.batch.check-voices {
+  margin: 0 0 8px;
+  gap: 6px;
+}
 .studio-panel .term-label {
   display: block;
   font-size: 0.88rem;
@@ -627,6 +632,15 @@
 .passage-list .link {
   grid-column: 1 / -1;
   justify-self: center;
+}
+/* A tick needs less room than a speaker's name. */
+.background-dialog .passage-list li {
+  grid-template-columns: 32px minmax(0, 1fr) 28px;
+}
+.background-dialog .passage-list input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--violet);
 }
 @media (max-width: 500px) {
   .speaker-fields label input[maxlength] {
@@ -1051,6 +1065,20 @@ dialog::backdrop {
   width: 16px;
   height: 16px;
   margin: 0;
+}
+.sound-compare {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 9px;
+}
+.sound-compare .btn {
+  padding: 5px 10px;
+  font-size: 0.8rem;
+}
+.sound-compare small {
+  flex-basis: 100%;
 }
 .audio-choice small {
   display: block;

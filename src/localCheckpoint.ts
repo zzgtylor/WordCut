@@ -2,6 +2,7 @@ import type { Word } from './edl'
 import { mergeWindow, windows, type AsrWindow } from './localAsrAudio'
 import models from './localModels.json' with { type: 'json' }
 import type { LocalModel } from './localModel'
+import type { Span } from './recognize'
 
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000
 export const MAX_CHECKPOINT_JOBS = 8
@@ -10,6 +11,9 @@ type Job = { id: string; owner: string; updated: number }
 type Part = AsrWindow & {
   words: Word[]
   detectedLanguage?: string
+  /** Voice this window could not read, in seconds of the recording. */
+  unread?: Span[]
+  skipped?: boolean
 }
 
 // Store a window's own words, including both overlap margins. On reload the
@@ -24,6 +28,22 @@ function validPart(part: Part, window?: AsrWindow): boolean {
     part.to !== window.to ||
     !Array.isArray(part.words) ||
     (part.detectedLanguage !== undefined && !/^[a-z]{2,3}$/.test(part.detectedLanguage))
+  )
+    return false
+  if (
+    part.unread !== undefined &&
+    !(
+      Array.isArray(part.unread) &&
+      part.unread.every(
+        (s) =>
+          Array.isArray(s) &&
+          s.length === 2 &&
+          s.every(Number.isFinite) &&
+          s[0] >= window.start &&
+          s[1] >= s[0] &&
+          s[1] <= window.end,
+      )
+    )
   )
     return false
   let last = window.start
@@ -149,6 +169,8 @@ export async function openCheckpoint(
   const owner = crypto.getRandomValues(new Uint32Array(4)).join('-')
   const range = (key: string) => IDBKeyRange.bound([key, 0], [key, Infinity])
   const words: Word[] = []
+  const unread: Span[] = []
+  let skipped = false
   let from = start
   let detectedLanguage: string | undefined
   await atomic((jobs, parts) => {
@@ -189,6 +211,8 @@ export async function openCheckpoint(
         }
         for (const word of part.words) word.speaker = speaker
         mergeWindow(words, part.words, part.from)
+        unread.push(...(part.unread ?? []))
+        skipped ||= part.skipped === true
         from = part.to
         detectedLanguage = part.detectedLanguage
         current.continue()
@@ -220,9 +244,16 @@ export async function openCheckpoint(
   return {
     from,
     words,
+    unread,
+    skipped,
     detectedLanguage,
-    save: (window: AsrWindow, words: Word[], detectedLanguage?: string) =>
-      commit({ ...window, words, detectedLanguage }, signal),
+    save: (
+      window: AsrWindow,
+      words: Word[],
+      detectedLanguage?: string,
+      unread?: Span[],
+      skipped?: boolean,
+    ) => commit({ ...window, words, detectedLanguage, unread, skipped }, signal),
     clear: (requestSignal?: AbortSignal) => commit(undefined, requestSignal),
   }
 }

@@ -310,17 +310,54 @@ See https://github.com/zzgtylor/WordCut/blob/main/docs/listening.md for attribut
 Local speech recognition
 ------------------------
 
-@huggingface/transformers 3.8.1, Xenova/whisper-tiny q8 and Xenova/whisper-base q8, Apache-2.0
+@huggingface/transformers 3.8.1, Xenova/whisper-tiny and whisper-base q8, Apache-2.0
 https://github.com/huggingface/transformers.js/tree/3.8.1
 https://huggingface.co/Xenova/whisper-tiny/tree/5332fcc35e32a33b86612b9a57a89be7906102b1
 https://huggingface.co/Xenova/whisper-base/tree/64da57285918e20ea79ea5c88eed7197933abaa8
 See licenses/Apache-2.0.txt and licenses/whisper-license.txt.
 The static build downloads these pinned model assets. They are served on demand.
 
+SenseVoice Small (SenseVoiceSmall) · FunASR Model Open Source License Agreement 1.1
+Model by the FunASR team, Tongyi Lab, Alibaba Group. ONNX conversion and 8-bit
+quantization by the sherpa-onnx project (k2-fsa, csukuangfj). WordCut uses the
+quantized file unchanged. This is not an MIT or Apache license. Keep the model
+name and this attribution if you host, copy or modify the model, and read the
+terms, which include conduct and termination clauses, before you rely on it.
+https://github.com/FunAudioLLM/SenseVoice
+https://huggingface.co/FunAudioLLM/SenseVoiceSmall
+https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/2365baeacb507f821a0c8120fcee3d484dba7a07
+See licenses/FunASR-model-license.txt.
+
+Voice detection · Silero VAD · MIT
+Copyright (c) 2020-present Silero Team. ONNX build by onnx-community.
+https://github.com/snakers4/silero-vad
+https://huggingface.co/onnx-community/silero-vad/tree/e71cae966052b992a7eca6b17738916ce0eca4ec
+See licenses/silero-vad-license.txt.
+
+Speaker grouping · wespeaker-voxceleb-resnet34-LM, CC BY 4.0
+Model by the WeSpeaker authors, distributed by pyannote. ONNX conversion and
+8-bit quantization by onnx-community. WordCut uses the quantized file unchanged.
+https://github.com/wenet-e2e/wespeaker
+https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM
+https://huggingface.co/onnx-community/wespeaker-voxceleb-resnet34-LM/tree/6a61a1833ff2583aabeba044f5c8221f00b67ceb
+https://creativecommons.org/licenses/by/4.0/
+
 ONNX Runtime Web 1.22.0-dev.20250409-89f8206ba4 · MIT
 Copyright (c) Microsoft Corporation. See licenses/ORT-license.txt.
 https://github.com/microsoft/onnxruntime/tree/89f8206ba4f1c22c39e0297fb55272e8ce8cd7d0
 https://github.com/microsoft/onnxruntime/blob/89f8206ba4f1c22c39e0297fb55272e8ce8cd7d0/ThirdPartyNotices.txt
+
+HEVC decoding fallback
+----------------------
+
+@hevcjs/core 1.9.3 and @hevcjs/mediabunny-plugin 0.2.0 · MIT
+Copyright (c) 2025 Thibaut Lion
+Copyright (c) 2026 Lion informatique et Développement (LID)
+https://www.npmjs.com/package/@hevcjs/core
+See licenses/hevcjs-license.txt. The decoder loads only when a browser cannot
+decode an HEVC file itself. HEVC is covered by patents in some countries. The
+software license does not grant rights to them.
+
 
 MP4 audio fallback
 ------------------

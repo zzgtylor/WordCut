@@ -6,10 +6,13 @@ import { tr } from './i18n'
 // the field. Committing text is explicit and never deletes audio.
 export function InlineCorrection({
   text,
+  doubt,
   commit,
   close,
 }: {
   text: string
+  /** Recognition was unsure, so saving without a change confirms the text. */
+  doubt: boolean
   commit: (text: string) => void
   close: (focus: boolean) => void
 }) {
@@ -18,7 +21,7 @@ export function InlineCorrection({
   const field = useRef<HTMLInputElement>(null)
   function save() {
     try {
-      if (value.trim() !== text) commit(value)
+      if (doubt || value.trim() !== text) commit(value)
       close(true)
     } catch (e) {
       setError(e instanceof Error ? e.message : tr('无法校正文字。', 'Unable to correct text.'))
@@ -46,7 +49,8 @@ export function InlineCorrection({
         }
         if (e.key === 'Enter' && e.target === field.current) {
           e.preventDefault()
-          save()
+          // The key that opened the field may still be down.
+          if (!e.repeat) save()
         }
       }}
     >
@@ -71,7 +75,10 @@ export function InlineCorrection({
         <X size={17} />
       </button>
       <small role={error ? 'alert' : undefined}>
-        {error || tr('只改文稿和字幕，原声不变。', 'Transcript and captions only. Audio stays intact.')}
+        {error ||
+          (doubt && value === text
+            ? tr('没听错就再按一次回车确认。', 'Press Enter again if the word is right.')
+            : tr('只改文稿和字幕，原声不变。', 'Transcript and captions only. Audio stays intact.'))}
       </small>
     </span>
   )

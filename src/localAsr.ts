@@ -3,10 +3,12 @@ import { alignPauses, quietZones, retryBoundary } from './speechGaps'
 import { isDownmixed } from './source'
 import { alignRestartCues } from './restartTiming'
 import { type LocalModel, modelStatus } from './localModel'
-import type { Word } from './edl'
+import { MIN_PAUSE, TIME_EPSILON, type Word } from './edl'
 import { language, tr, type Language } from './i18n'
 import { decodingLoop, alignedWords, mergeWindow, readMono, windows, type Chunk } from './localAsrAudio'
 import type { AudioSource } from './source'
+import type { Span } from './recognize'
+import type { Expected } from './senseVoice'
 import { traceRun } from './tracing'
 
 export type LocalLanguage = 'auto' | Language
@@ -71,19 +73,65 @@ export type AsrRequest =
       fallback: Language
       model?: LocalModel
       detectedLanguage?: string
+      /** Only to hear cuts, without the voice detector. */
+      listen?: boolean
     }
   | { type: 'run'; pcm: Float32Array; rate: number; pause?: number }
+/** Hear cuts. See cutListener.ts. The samples have 16 kHz. */
+export type HearRequest =
+  | { type: 'expect'; samples: Float32Array; words: { text: string; kept: boolean }[] }
+  | { type: 'compare'; samples: Float32Array; expected: Expected }
 export type AsrResponse =
   | { type: 'loading'; device: Device; bytes: number; total?: number; cached?: boolean; eta?: number }
-  | { type: 'result'; chunks: Chunk[]; detectedLanguage?: string }
+  | { type: 'result'; chunks: Chunk[]; detectedLanguage?: string; unread?: Span[]; skipped?: boolean }
+  | ({ type: 'expected'; found: number } & Expected)
+  | { type: 'loss'; loss: number }
+  /** One decoding pass ended. A difficult window needs several. */
+  | { type: 'pass' }
   | { type: 'error' }
+
+/** Mark the pauses that contain unreadable voice, so they are heard before a cut. */
+function markUnread(words: Word[], unread: Span[], start: number, end: number) {
+  // Only these pauses exist in the editor. A mark elsewhere would not show.
+  const pauses: { at: number; from: number; to: number }[] = []
+  let last = start
+  for (let at = 0; at <= words.length; at++) {
+    const to = words[at]?.start ?? end
+    if (to - last > MIN_PAUSE + TIME_EPSILON) pauses.push({ at, from: last, to })
+    last = Math.max(last, words[at]?.end ?? end)
+  }
+  for (const [from, to] of unread) {
+    const distance = (p: { from: number; to: number }) => Math.max(p.from - to, from - p.to)
+    const inside = pauses.filter((p) => distance(p) < -0.02 || (from === to && distance(p) <= 0))
+    // Without a pause at that place, use the closest one rather than say nothing.
+    const closest = pauses.reduce<(typeof pauses)[0] | undefined>(
+      (best, p) => (best && distance(best) <= distance(p) ? best : p),
+      undefined,
+    )
+    if (inside.length) inside.forEach((p) => mark(p.at))
+    else mark(closest?.at ?? words.length)
+  }
+  function mark(i: number) {
+    if (i < words.length) words[i] = { ...words[i], reviewBefore: true }
+    else if (i) words[i - 1] = { ...words[i - 1], reviewAfter: true }
+  }
+}
+
+function unreliableError() {
+  return new Error(
+    tr(
+      '检测到异常转写，已停止。请指定录音语言或换用其他模型。',
+      'Unreliable transcription. Select the recording language or another model and retry.',
+    ),
+  )
+}
 
 function localError(loading: boolean) {
   return new Error(
     loading
       ? tr(
-          '无法加载本地 Whisper。请检查网络连接后重试，或导入逐词 JSON。媒体未上传。',
-          'Could not load local Whisper. Check your connection and retry or import timed JSON. No media was uploaded.',
+          '无法加载本地识别模型。请检查网络连接后重试，或导入逐词 JSON。媒体未上传。',
+          'Could not load the local speech model. Check your connection and retry or import timed JSON. No media was uploaded.',
         )
       : tr(
           '本地转写失败。请尝试较短的录音，或导入逐词 JSON。媒体未上传。',
@@ -95,14 +143,18 @@ function localError(loading: boolean) {
 /** Sequential local inference. Only a bounded mono window enters the worker.
  * Termination also cancels in-flight model downloads or synchronous WASM inference. */
 export async function transcribeLocal(source: AudioSource, options: LocalAsrOptions = {}): Promise<Word[]> {
-  const startTime = new Date()
-  const inputs = { model: options.model ?? 'tiny', language: options.language ?? 'auto', duration_s: Math.round(source.duration) }
+  const start = Date.now()
+  const inputs = {
+    model: options.model ?? 'tiny',
+    language: options.language ?? 'auto',
+    duration_s: Math.round(source.duration),
+  }
   try {
     const words = await transcribeLocalInner(source, options)
-    void traceRun('wordcut.transcribe_local', inputs, { word_count: words.length }, startTime)
+    void traceRun(inputs, 'ok', Date.now() - start, words.length)
     return words
   } catch (err) {
-    void traceRun('wordcut.transcribe_local', inputs, {}, startTime, err)
+    void traceRun(inputs, options.signal?.aborted ? 'cancelled' : 'error', Date.now() - start)
     throw err
   }
 }
@@ -139,7 +191,8 @@ async function transcribeLocalInner(source: AudioSource, options: LocalAsrOption
       task.onmessage = ({ data: msg }: MessageEvent<AsrResponse>) => {
         if (msg.type === 'error') fail()
         else if (msg.type === 'result') resolve(msg)
-        else {
+        else if (msg.type === 'pass') resetTimeout()
+        else if (msg.type === 'loading') {
           gpu = msg.device === 'webgpu'
           resetTimeout()
           onProgress?.(modelStatus(model, msg))
@@ -174,7 +227,7 @@ async function transcribeLocalInner(source: AudioSource, options: LocalAsrOption
   }
 
   try {
-    onProgress?.(tr('正在准备本地 Whisper…', 'Preparing local Whisper…'))
+    onProgress?.(tr('正在准备本地识别模型…', 'Preparing the local speech model…'))
     // Do not wait for a multi-gigabyte source hash on a 60 s preview.
     const hash = options.mediaHash
     const first = windows(startSeconds, end).next()
@@ -193,6 +246,8 @@ async function transcribeLocalInner(source: AudioSource, options: LocalAsrOption
     let started = 0
     const pending = Array.from(windows(from, end))
     let partNumber = 0
+    const unread = checkpoint?.unread ?? []
+    let skipped = checkpoint?.skipped ?? false
     let measuredThrough = from
     let estimatedFinish = 0
     function progress(at: number, elapsed?: number) {
@@ -251,24 +306,33 @@ async function transcribeLocalInner(source: AudioSource, options: LocalAsrOption
           } finally {
             clearInterval(clock)
           }
-          const { chunks } = result
-          if (unreliable(chunks)) {
-            throw new Error(
-              tr(
-                '检测到异常转写，已停止。请指定录音语言或换用 Base 模型。',
-                'Unreliable transcription. Select the recording language or use Base and retry.',
-              ),
-            )
-          }
-          const part = alignedWords(chunks, window, speaker)
+          const bad = unreliable(result.chunks) || (!!result.skipped && !result.chunks.length)
+          // A fresh CPU worker may still read what the GPU got wrong. After
+          // that, leave the voice for review and keep the other windows.
+          if (bad && gpu) throw unreliableError()
+          const lost: number[] = []
+          const part = bad ? [] : alignedWords(result.chunks, window, speaker, gpu ? undefined : lost)
+          // Each window answers for its own range. Its neighbors read the overlap.
+          const gaps = (bad ? [[0, Infinity]] : (result.unread ?? [])).flatMap(([a, b]): Span[] => {
+            const from = Math.max(window.from, window.start + a)
+            const to = Math.min(window.to, window.start + b)
+            // A single point stands for words whose place is unknown. Resampling
+            // can put it a few microseconds after the end.
+            if (a === b && Math.abs(from - to) < 0.01) return [[to, to]]
+            return to > from ? [[from, to]] : []
+          })
+          gaps.push(...lost.map((at): Span => [at, at]))
+          const nonsense = bad || !!result.skipped || lost.length > 0
+          skipped ||= nonsense
+          unread.push(...gaps)
           alignPauses(part, zones, window)
           mergeWindow(words, part, window.from)
           // Only accepted windows may influence a fresh worker or a checkpoint.
-          if (result.detectedLanguage) detectedLanguage = result.detectedLanguage
+          if (!bad && result.detectedLanguage) detectedLanguage = result.detectedLanguage
           if (
             checkpoint &&
             canSave &&
-            !(await checkpoint.save(window, part, detectedLanguage).catch(() => false))
+            !(await checkpoint.save(window, part, detectedLanguage, gaps, nonsense).catch(() => false))
           ) {
             canSave = false
             progress(window.to)
@@ -290,6 +354,13 @@ async function transcribeLocalInner(source: AudioSource, options: LocalAsrOption
       }
     }
     signal?.throwIfAborted()
+    if (skipped && !words.length) {
+      // Saved windows would make every retry return this same empty result.
+      await checkpoint?.clear(signal).catch(() => false)
+      signal?.throwIfAborted()
+      throw unreliableError()
+    }
+    markUnread(words, unread, startSeconds, end)
     if (spoken === 'zh' || (spoken === 'auto' && detectedLanguage === 'zh'))
       await alignRestartCues(words, source, startSeconds, end, signal)
     signal?.throwIfAborted()

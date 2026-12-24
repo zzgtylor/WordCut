@@ -1,4 +1,4 @@
-import type { Token } from './edl'
+import { lastBefore, type Token } from './edl'
 
 export type TextHit = { offset: number; length: number }
 export type Sel = { anchor: number; edge: number; partial?: TextHit; mixed?: true }
@@ -66,6 +66,29 @@ export function findMatches(tokens: Token[], query: string, show: boolean) {
     pos = text.indexOf(q, pos + q.length)
   }
   return result
+}
+
+const compareHits = (a: Sel, b: Sel) =>
+  a.anchor - b.anchor || (a.partial?.offset ?? 0) - (b.partial?.offset ?? 0)
+
+/** Find the visited hit again after the list changes, or its nearest neighbor. */
+export function resumeMatch(matches: readonly Sel[], from: Sel | undefined) {
+  if (!from) return matches.length ? 0 : -1
+  return Math.min(lastBefore(matches, (m) => compareHits(m, from) < 0) + 1, matches.length - 1)
+}
+
+/** Step from the last hit the user visited. A cut can remove that hit from the
+ * list, so its position in the transcript decides what comes next, not its index. */
+export function stepMatch(matches: readonly Sel[], from: Sel | undefined, step: 1 | -1) {
+  if (!matches.length) return -1
+  if (!from) return step > 0 ? 0 : matches.length - 1
+  const index = matches.indexOf(from)
+  if (index >= 0) return (index + step + matches.length) % matches.length
+  const order = (m: Sel) => compareHits(m, from)
+  // Hits are in transcript order, so both neighbors come from binary searches.
+  if (step > 0) return (lastBefore(matches, (m) => order(m) <= 0) + 1) % matches.length
+  const before = lastBefore(matches, (m) => order(m) < 0)
+  return before >= 0 ? before : matches.length - 1
 }
 
 export function rematch(tokens: Token[], first: number, count: number, { offset, length }: TextHit) {

@@ -1,10 +1,12 @@
 import { lastBefore, type Range } from './edl'
-import type { AudioSource } from './source'
+import type { AudioSource, Part } from './source'
 import { tr } from './i18n'
 
 // Borrow up to 15 ms on each side of a splice, centered on the EDL boundary.
 export const HANDLE_SECONDS = 0.015
 const OUTER_FADE_SECONDS = 0.003
+const HARD_JOIN_SECONDS = 0.002
+type Kept = Range & { soft?: number }
 interface Span {
   // All lengths are frames. offset and stop address the edited timeline.
   source: number
@@ -12,6 +14,10 @@ interface Span {
   stop: number
   before: number
   after: number
+  // Fades to silence, where there is nothing to mix with.
+  head: number
+  tail: number
+  part?: Part
 }
 
 function invalid() {
@@ -24,7 +30,7 @@ function invalid() {
 }
 
 /** Round the cumulative output cursor to avoid drift after thousands of cuts. */
-function frameSpans(source: AudioSource, ranges: readonly Range[]) {
+function frameSpans(source: AudioSource, ranges: readonly Kept[]) {
   const rate = source.sampleRate
   if (
     !Number.isFinite(rate) ||
@@ -35,8 +41,8 @@ function frameSpans(source: AudioSource, ranges: readonly Range[]) {
     source.numberOfChannels < 1
   )
     throw invalid()
-  const merged: Range[] = []
-  for (const { start, end } of ranges) {
+  const merged: Kept[] = []
+  for (const { start, end, soft } of ranges) {
     const prev = merged.at(-1)
     if (
       !Number.isFinite(start) ||
@@ -49,39 +55,73 @@ function frameSpans(source: AudioSource, ranges: readonly Range[]) {
       throw invalid()
     if (Math.round(start * rate) === Math.round(end * rate)) continue
     if (prev && Math.round(start * rate) === Math.round(prev.end * rate)) prev.end = end
-    else merged.push({ start, end })
+    else merged.push({ start, end, soft })
   }
   let total = 0
   const spans: Span[] = []
-  for (const { start, end } of merged) {
-    const offset = Math.round(total)
+  const parts = source.parts ?? []
+  const place = (s: Span) => (s.part ? s.part.origin + s.source - s.part.start : s.source)
+  const size = (s: Span) => s.stop - s.offset
+  function add(span: Span, soft = 0) {
+    const prev = spans.at(-1)
+    spans.push(span)
+    if (!prev) return
+    // The handles fit inside the removed audio, and each retained island
+    // has disjoint head and tail fades even if it is only a few samples.
+    let room = Math.min(Math.floor(size(prev) / 2), Math.floor(size(span) / 2))
+    const same = prev.part === span.part
+    if (same || prev.part!.recording === span.part!.recording)
+      room = Math.min(room, Math.floor(Math.abs(place(span) - place(prev) - size(prev)) / 2))
+    if (!same) {
+      const [left, right] = [prev.part!, span.part!]
+      room = Math.min(room, left.stop - prev.source - size(prev) + left.after)
+      room = Math.min(room, span.source - right.start + right.before)
+    }
+    // Only this recording is known to be quiet beyond the cut.
+    const wanted = same ? Math.max(HANDLE_SECONDS, soft) : HANDLE_SECONDS
+    const handle = Math.max(0, Math.min(Math.round(wanted * rate), room))
+    const short = Math.round(HARD_JOIN_SECONDS * rate)
+    if (same || handle >= short) prev.after = span.before = handle
+    else {
+      prev.tail = Math.min(short, Math.floor(size(prev) / 2))
+      span.head = Math.min(short, Math.floor(size(span) / 2))
+    }
+  }
+  for (const { start, end, soft } of merged) {
+    let offset = Math.round(total)
     total += (end - start) * rate
     const stop = Math.round(total)
     if (offset === stop) continue
-    const first = Math.min(Math.round(start * rate), source.length - (stop - offset))
-    const span: Span = { offset, stop, source: first, before: 0, after: 0 }
-    const prev = spans.at(-1)
-    if (prev) {
-      const gap = first - (prev.source + prev.stop - prev.offset)
-      // The handles fit inside the removed audio, and each retained island
-      // has disjoint head and tail fades even if it is only a few samples.
-      const handle = Math.max(
-        0,
-        Math.min(
-          Math.round(HANDLE_SECONDS * rate),
-          Math.floor(gap / 2),
-          Math.floor((prev.stop - prev.offset) / 2),
-          Math.floor((stop - offset) / 2),
-        ),
-      )
-      prev.after = span.before = handle
+    let first = Math.min(Math.round(start * rate), source.length - (stop - offset))
+    let fade = soft
+    let index = Math.max(
+      0,
+      lastBefore(parts, (p) => p.start <= first),
+    )
+    while (offset < stop) {
+      const part: Part | undefined = parts[index++]
+      const until = part && index < parts.length ? Math.min(stop, offset + part.stop - first) : stop
+      if (until > offset)
+        add({ offset, stop: until, source: first, before: 0, after: 0, head: 0, tail: 0, part }, fade)
+      first += until - offset
+      offset = until
+      fade = undefined
     }
-    spans.push(span)
   }
   if (!spans.length)
     throw new Error(
       tr('没有可导出的音频，请先恢复部分内容。', 'Nothing to export. Restore some audio first.'),
     )
+  // Only a trimmed beginning/end of the entire program can fade to zero.
+  // There are no zero-gain dips at internal edit points.
+  const outer = (s: Span) => Math.min(Math.round(OUTER_FADE_SECONDS * rate), Math.floor((size(s) - 1) / 2))
+  const first = spans[0],
+    last = spans.at(-1)!
+  if (place(first) > 0) first.head = outer(first)
+  const rest = last.part
+    ? last.part.stop + last.part.after - last.source - size(last)
+    : source.length - last.source - size(last)
+  if (rest > 0) last.tail = outer(last)
   return spans
 }
 
@@ -90,11 +130,10 @@ function frameSpans(source: AudioSource, ranges: readonly Range[]) {
  * Left and right both read h extra frames from the cut, so neither playback
  * nor either encoder changes the nominal duration or caption alignment.
  */
-export function createMixer(source: AudioSource, ranges: readonly Range[]) {
+export function createMixer(source: AudioSource, ranges: readonly Kept[]) {
   const spans = frameSpans(source, ranges)
   const length = spans.at(-1)!.stop
   const count = source.numberOfChannels
-  const outer = Math.round(OUTER_FADE_SECONDS * source.sampleRate)
   async function read(from: number, to: number, signal?: AbortSignal) {
     signal?.throwIfAborted()
     if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > length || from >= to)
@@ -108,18 +147,14 @@ export function createMixer(source: AudioSource, ranges: readonly Range[]) {
       const b = Math.min(to, s.stop + s.after)
       if (b <= a) continue
       const first = s.source + a - s.offset
-      const data = await source.read(first, first + (b - a))
+      const data = await (s.part ?? source).read(first, first + (b - a))
       signal?.throwIfAborted()
       if (data.length !== count || data.some((c) => c.length !== b - a)) {
         throw new Error(
           tr('读取到不完整的音频，已停止处理。', 'Audio data was incomplete. Processing stopped.'),
         )
       }
-      // Only a trimmed beginning/end of the entire program can fade to zero.
-      // There are no zero-gain dips at internal edit points.
-      const edge = Math.min(outer, Math.floor((s.stop - s.offset - 1) / 2))
-      const head = index === 0 && s.source > 0 ? edge : 0
-      const tail = index === spans.length - 1 && s.source + s.stop - s.offset < source.length ? edge : 0
+      const { head, tail } = s
       const plainStart = Math.min(b, Math.max(a, s.offset + s.before + head))
       const plainEnd = Math.max(a, Math.min(b, s.stop - s.after - tail))
       for (let ch = 0; ch < count; ch++) {
@@ -156,7 +191,7 @@ type Output = (bytes: Uint8Array<ArrayBuffer>) => Promise<void>
  */
 export async function writeAudio(
   source: AudioSource,
-  ranges: readonly Range[],
+  ranges: readonly Kept[],
   mime: string,
   onProgress: ((fraction: number) => void) | undefined,
   signal: AbortSignal | undefined,

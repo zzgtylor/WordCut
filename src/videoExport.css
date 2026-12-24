@@ -28,9 +28,28 @@
   padding: 0;
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-  align-items: center;
-  gap: 14px;
+  gap: 10px;
+}
+.caption-templates {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.caption-templates .btn {
+  padding: 5px 11px;
+  font-size: 0.8rem;
+}
+.caption-templates .btn[aria-pressed='true'] {
+  border-color: var(--purple);
+  color: var(--purple);
+  background: #f3f0ff;
+}
+.crop-position input[type='range'] {
+  flex: 1;
+  min-width: 120px;
+  padding: 0;
+  accent-color: var(--purple);
 }
 .burn-options legend {
   padding: 0;
@@ -56,7 +75,7 @@
 }
 .caption-preview canvas {
   width: 100%;
-  max-height: 160px;
+  max-height: 220px;
   object-fit: contain;
   background: #191925;
   border-radius: 9px;
@@ -68,7 +87,8 @@
 }
 .caption-controls {
   display: grid;
-  gap: 7px;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 7px 18px;
   font-size: 0.82rem;
 }
 .caption-controls select {
@@ -85,11 +105,8 @@
   margin-bottom: -10px;
 }
 @media (max-width: 550px) {
-  .burn-options {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .caption-preview canvas {
-    max-height: 130px;
+    max-height: 190px;
   }
 }
 

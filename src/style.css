@@ -699,7 +699,7 @@ input[type='range'] {
   -webkit-appearance: none;
   background: transparent;
   cursor: pointer;
-  --track: linear-gradient(to right, var(--purple) var(--fill), #e8e8f1 var(--fill));
+  --track: linear-gradient(to right, var(--purple) var(--fill, 0%), #e8e8f1 var(--fill, 0%));
 }
 input[type='range']::-webkit-slider-runnable-track {
   height: 5px;

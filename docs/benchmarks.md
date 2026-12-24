@@ -102,7 +102,7 @@ node --import tsx scripts/check-phones.mjs /path/to/videos
 node --import tsx scripts/check-phones.mjs /path/to/videos --landscape
 ```
 
-Browser MP4 is SDR. The CLI tone maps HLG and PQ to Rec.709. The iPhone recording tested HLG. PQ was covered with synthetic video. For HDR delivery export XML, relink the original media and grade in your editor.
+Browser MP4 is SDR unless you choose HDR for a single source in a browser that can encode it. The CLI tone maps HLG and PQ to Rec.709. The iPhone recording tested HLG. PQ was covered with synthetic video. For HDR delivery export XML, relink the original media and grade in your editor.
 
 ### 中文实测说明
 

@@ -8,9 +8,11 @@ import {
   deleteDraft,
   draftMessage,
   draftRevision,
+  editsOnly,
   latestDraft,
   listDrafts,
   loadDraft,
+  NeedsOriginal,
   saveDraft,
 } from '../src/drafts'
 import { fromTrack } from '../src/sequence'
@@ -738,4 +740,250 @@ test('the writer keeps the last confirmed revision across a stale save', async (
   await checkDraftRevision('stale', 2)
   await deleteDraft('stale', 2)
   await assert.rejects(checkDraftRevision('stale', 2), /另一标签页/)
+})
+
+// Browsers can evict or lose the cached file while keeping the small records.
+async function changeMedia(key: IDBValidKey, value?: Blob) {
+  await new Promise<void>((resolve, reject) => {
+    const req = indexedDB.open('wordcut-drafts', 1)
+    req.onerror = () => reject(req.error)
+    req.onsuccess = () => {
+      const db = req.result
+      const tx = db.transaction(['media'], 'readwrite')
+      if (value) tx.objectStore('media').put(value, key)
+      else tx.objectStore('media').delete(key)
+      tx.oncomplete = () => {
+        db.close()
+        resolve()
+      }
+      tx.onerror = () => reject(tx.error)
+    }
+  })
+}
+for (const [cause, replacement] of [
+  ['evicted', undefined],
+  ['truncated', new Blob(['voice'])],
+] as const) {
+  test('edits survive ' + cause + ' cached media by asking for the original again', async () => {
+    const source = { ...track(), hash: await fingerprint(file) }
+    const after = edit(history(), { type: 'toggle', indices: [0] })
+    await saveDraft('lost', 0, source, history())
+    await saveDraft('lost', 1, source, after)
+    await changeMedia(source.hash, replacement)
+
+    await assert.rejects(open('lost'), (error) => error instanceof NeedsOriginal)
+    // The library must now offer the relink action instead of a dead end.
+    const [row] = await listDrafts()
+    assert.deepEqual(row.external, [0])
+    assert.equal(row.revision, 2)
+    assert.deepEqual(await rawStore('media'), [])
+    const restored = await loadDraft(
+      'lost',
+      undefined,
+      undefined,
+      async (f) => ({ ...source, file: f }),
+      true,
+      [file],
+    )
+    assert.deepEqual(restored.history, after)
+    assert.deepEqual(edit(restored.history, { type: 'undo' }).tokens, history().tokens)
+    assert.equal(await saveDraft('lost', 2, source, history()), 3)
+  })
+}
+
+test('one unreadable source in a multi-source draft is requested without discarding the others', async (t) => {
+  const first = { ...track(), hash: await fingerprint(file) }
+  const extra = new File(['second audio'], 'extra.wav', { type: 'audio/wav' })
+  const second = { ...track(), file: extra, name: extra.name, hash: await fingerprint(extra) }
+  const h = { ...history(), sequence: fromTrack(history().tokens, 5).sequence }
+  await saveDraft('pair', 0, { ...first, assets: [first, second] }, h)
+  // Metadata and size survive, but the file behind the Blob is gone.
+  const read = Blob.prototype.arrayBuffer
+  const broken = t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
+    const bytes = await read.call(this)
+    if (new Uint8Array(bytes).at(-1) === 'o'.charCodeAt(0))
+      throw new DOMException('gone', 'NotReadableError')
+    return bytes
+  })
+  const decodeAny = async (f: File) => {
+    const source = f.name === extra.name ? second : first
+    return { ...source, file: f }
+  }
+  const loadPair = (originals?: File[]) =>
+    loadDraft('pair', undefined, undefined, decodeAny, true, originals)
+  await assert.rejects(
+    loadPair(),
+    (error) => error instanceof NeedsOriginal && error.missing.join() === '1',
+  )
+  assert.equal((await loadPair([extra])).extras?.length, 1)
+  broken.mock.restore()
+  // The failure may be temporary, so the cached copy must stay usable.
+  assert.equal((await listDrafts())[0].external, undefined)
+  const restored = await loadPair()
+  assert.equal(restored.extras?.length, 1)
+  assert.deepEqual(restored.history.tokens, h.tokens)
+})
+
+test('another tab restoring the same original is not undone by an earlier failed read', async (t) => {
+  const first = { ...track(), hash: await fingerprint(file) }
+  const extra = new File(['second audio'], 'extra.wav', { type: 'audio/wav' })
+  const second = { ...track(), file: extra, name: extra.name, hash: await fingerprint(extra) }
+  const h = { ...history(), sequence: fromTrack(history().tokens, 5).sequence }
+  await saveDraft('pair', 0, { ...first, assets: [first, second] }, h)
+  await changeMedia(first.hash, undefined)
+  // While this tab checks the second source, another tab saves the first one again.
+  const read = Blob.prototype.arrayBuffer
+  let raced = false
+  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
+    if (!raced) {
+      raced = true
+      await saveDraft('other', 0, first, history())
+    }
+    return read.call(this)
+  })
+  const decodeAny = async (f: File) => ({ ...(f.name === extra.name ? second : first), file: f })
+  const loadAny = (id: string) => loadDraft(id, undefined, undefined, decodeAny, true)
+  await assert.rejects(loadAny('pair'), (error) => error instanceof NeedsOriginal)
+  assert.ok(raced)
+  assert.deepEqual((await loadAny('other')).history.tokens, history().tokens)
+  assert.deepEqual((await loadAny('pair')).history.tokens, h.tokens)
+  assert.ok((await listDrafts()).every((row) => !row.external))
+})
+
+test('a second lost original is listed together with one already known to be missing', async () => {
+  const first = { ...track(), hash: await fingerprint(file) }
+  const extra = new File(['second audio'], 'extra.wav', { type: 'audio/wav' })
+  const second = { ...track(), file: extra, name: extra.name, hash: await fingerprint(extra) }
+  const h = { ...history(), sequence: fromTrack(history().tokens, 5).sequence }
+  await saveDraft('pair', 0, { ...first, assets: [first, second] }, h)
+  const lists = (missing: string) => (error: unknown) =>
+    error instanceof NeedsOriginal && error.missing.join() === missing
+  await changeMedia(['pair', 1], undefined)
+  await assert.rejects(open('pair'), lists('1'))
+  await changeMedia(first.hash, undefined)
+  await assert.rejects(open('pair'), lists('0,1'))
+})
+
+async function pairDraft() {
+  const first = { ...track(), hash: await fingerprint(file) }
+  const extra = new File(['second audio'], 'extra.wav', { type: 'audio/wav' })
+  const second = { ...track(), file: extra, name: extra.name, hash: await fingerprint(extra) }
+  const h = { ...history(), sequence: fromTrack(history().tokens, 5).sequence }
+  await saveDraft('pair', 0, { ...first, assets: [first, second] }, h)
+  const load = (originals?: File[], signal?: AbortSignal) =>
+    loadDraft(
+      'pair',
+      signal,
+      undefined,
+      async (f) => ({ ...(f.name === extra.name ? second : first), file: f }),
+      true,
+      originals,
+    )
+  return { extra, load, h }
+}
+function room(t: TestContext, free: number) {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { storage: { estimate: async () => ({ usage: 0, quota: free }) } },
+  })
+  t.after(() => {
+    if (before) Object.defineProperty(globalThis, 'navigator', before)
+    else Reflect.deleteProperty(globalThis, 'navigator')
+  })
+}
+
+test('a copy that can never be read is replaced once by the verified original', async (t) => {
+  const { extra, load, h } = await pairDraft()
+  await changeMedia(['pair', 1], new Blob(['x'.repeat(extra.size)]))
+  const read = Blob.prototype.arrayBuffer
+  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
+    const bytes = await read.call(this)
+    if (new Uint8Array(bytes).at(-1) === 'x'.charCodeAt(0))
+      throw new DOMException('gone', 'NotReadableError')
+    return bytes
+  })
+  await assert.rejects(load(), (error) => error instanceof NeedsOriginal)
+  const relinked = await load([extra])
+  assert.equal(editsOnly(relinked.history), false)
+  // The next visit no longer asks.
+  const again = await load()
+  assert.equal(again.extras?.length, 1)
+  assert.deepEqual(again.history.tokens, h.tokens)
+  assert.equal((await listDrafts())[0].revision, 1)
+})
+
+test('an evicted original is kept again when the browser reports enough room', async (t) => {
+  const { extra, load } = await pairDraft()
+  await changeMedia(['pair', 1], undefined)
+  await assert.rejects(load(), (error) => error instanceof NeedsOriginal)
+  room(t, extra.size)
+  assert.equal(editsOnly((await load([extra])).history), true)
+  await assert.rejects(load(), (error) => error instanceof NeedsOriginal)
+  room(t, extra.size * 2)
+  assert.equal(editsOnly((await load([extra])).history), false)
+  assert.equal((await listDrafts())[0].external, undefined)
+  assert.equal((await load()).extras?.length, 1)
+})
+
+test('a full store cannot block opening a relinked draft', async (t) => {
+  const { extra, load, h } = await pairDraft()
+  await changeMedia(['pair', 1], undefined)
+  await assert.rejects(load(), (error) => error instanceof NeedsOriginal)
+  room(t, 1e9)
+  const put = IDBObjectStore.prototype.put
+  t.mock.method(
+    IDBObjectStore.prototype,
+    'put',
+    function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+      if (this.name === 'media' && args[1] !== undefined && !String(args[1]).startsWith('blob'))
+        throw new DOMException('disk full', 'QuotaExceededError')
+      return put.apply(this, args)
+    },
+  )
+  const opened = await load([extra])
+  assert.deepEqual(opened.history.tokens, h.tokens)
+  assert.equal(editsOnly(opened.history), true)
+  assert.deepEqual((await listDrafts())[0].external, [1])
+})
+
+test('a copy found lost in the same call also needs room, and canceling stops the copy', async (t) => {
+  const { extra, load } = await pairDraft()
+  await changeMedia(['pair', 1], undefined)
+  room(t, extra.size)
+  // The dialog can pass originals before the loss was ever recorded.
+  assert.equal(editsOnly((await load([extra])).history), true)
+  assert.deepEqual((await listDrafts())[0].external, [1])
+
+  room(t, 1e9)
+  const stop = new AbortController()
+  const put = IDBObjectStore.prototype.put
+  t.mock.method(
+    IDBObjectStore.prototype,
+    'put',
+    function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+      if (this.name === 'media' && String(args[1]) === 'pair,1') stop.abort()
+      return put.apply(this, args)
+    },
+  )
+  await assert.rejects(load([extra], stop.signal), { name: 'AbortError' })
+  assert.deepEqual((await listDrafts())[0].external, [1])
+})
+
+test('a saved edit is on the disk, not only in a cache that a power cut would clear', async (t) => {
+  const kinds: unknown[] = []
+  const open = IDBDatabase.prototype.transaction
+  IDBDatabase.prototype.transaction = function (stores, mode, options) {
+    if (mode === 'readwrite') kinds.push(options?.durability)
+    return open.call(this, stores, mode, options)
+  }
+  t.after(() => {
+    IDBDatabase.prototype.transaction = open
+  })
+  await saveDraft('durable', 0, track(), history())
+  assert.ok(kinds.length > 0)
+  assert.ok(
+    kinds.every((kind) => kind === 'strict'),
+    String(kinds),
+  )
 })

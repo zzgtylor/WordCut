@@ -1,9 +1,10 @@
 import { validateArrangement, sequenceLength, fromTrack } from './sequence'
 import { applySplice, TAIL_LIMIT, type History, type Patch, type Token } from './edl'
+import { storageState } from './storage'
 import { tr, type Language } from './i18n'
 import { fingerprint, validCorrection, type Track } from './project'
 import { correctDuration, DECODER_DRIFT, isMp3, scriptDuration, unsafeRecovery } from './mp3Recovery'
-import { checkPartial, readPartial, type PartialTranscript } from './partial'
+import { checkPartial, readPartial, savedModel, type PartialTranscript } from './partial'
 
 type SourceInfo = {
   name: string
@@ -57,13 +58,15 @@ export function draftRevision(history: History) {
 
 class DraftError extends Error {}
 export class NeedsOriginal extends DraftError {
-  constructor() {
-    super(
-      tr(
-        '剪辑已保存。请在草稿箱里重新选择原片。',
-        'Edits saved. Choose the original media again in Drafts.',
-      ),
-    )
+  /** Every source index the user has to choose again. */
+  constructor(
+    readonly missing: number[],
+    message = tr(
+      '剪辑已保存。请在草稿箱里重新选择原片。',
+      'Edits saved. Choose the original media again in Drafts.',
+    ),
+  ) {
+    super(message)
   }
 }
 function timedOut() {
@@ -150,29 +153,42 @@ async function transact<T>(
   mode: IDBTransactionMode,
   stores: string[],
   run: (access: Access, result: (value: T) => void) => void,
+  signal?: AbortSignal,
 ): Promise<T> {
   const db = await connect()
   try {
     return await new Promise<T>((resolve, reject) => {
-      const tx = db.transaction(stores, mode)
+      // Wait for the disk. By default a browser may report success before that.
+      const tx = db.transaction(stores, mode, { durability: mode === 'readwrite' ? 'strict' : 'default' })
       let result: T, problem: unknown
       // A sleeping tab may deliver a completion late. Report an unknown
       // outcome, never save over it. The next attempt must still match revision.
       let expired = false
-      const timer = setTimeout(() => {
+      const stop = (reason: unknown) => {
         expired = true
-        reject(timedOut())
+        release()
+        reject(reason)
         try {
           tx.abort()
         } catch {
           /* The browser may already be committing. */
         }
-      }, 90000)
+      }
+      const cancel = () => stop(signal!.reason)
+      const timer = setTimeout(() => stop(timedOut()), 90000)
+      const release = () => {
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', cancel)
+      }
+      if (signal?.aborted) return cancel()
+      signal?.addEventListener('abort', cancel, { once: true })
       function guard(fn: () => void) {
         if (expired) return
         try {
           fn()
         } catch (error) {
+          // Canceled inside this callback: already aborted.
+          if (expired) return
           problem = error
           tx.abort()
         }
@@ -184,11 +200,11 @@ async function transact<T>(
         },
       }
       tx.oncomplete = () => {
-        clearTimeout(timer)
+        release()
         resolve(result)
       }
       tx.onabort = () => {
-        clearTimeout(timer)
+        release()
         reject(problem ?? tx.error)
       }
       guard(() =>
@@ -287,6 +303,92 @@ function storedBlob(value: Blob | ArrayBuffer | undefined) {
   return value instanceof ArrayBuffer ? new Blob([value]) : value
 }
 
+// Browsers can evict a cached file, or lose the bytes behind its metadata,
+// while the transcript and edits remain. Those edits only need the original.
+async function cacheState(blob: Blob | undefined, bytes: number) {
+  if (!blob || blob.size !== bytes) return 'lost'
+  try {
+    await blob.slice(-1).arrayBuffer()
+    return 'ready'
+  } catch {
+    return 'unreadable'
+  }
+}
+async function findMissing(row: DraftSummary, blobs: (Blob | undefined)[]) {
+  const missing = new Set(row.external)
+  const lost: number[] = []
+  const unreadable = new Set<number>()
+  for (const [i, blob] of blobs.entries()) {
+    if (missing.has(i)) continue
+    const state = await cacheState(blob, row.sources?.[i]?.bytes ?? row.bytes)
+    if (state === 'ready') continue
+    missing.add(i)
+    if (state === 'lost') lost.push(i)
+    else unreadable.add(i)
+  }
+  // Record only a definite loss. A read can fail temporarily, and marking
+  // that copy external would lock the user out of media that still exists.
+  if (lost.length) await markLost(row, lost).catch(() => {})
+  return { missing: [...missing].sort((a, b) => a - b), unreadable }
+}
+function markLost(row: DraftSummary, lost: number[]) {
+  return transact<void>('readwrite', ['drafts', 'media'], ({ store, read }, done) => {
+    const index = store('drafts'),
+      media = store('media')
+    read(index.get(row.id), (latest?: DraftSummary) => {
+      if (latest?.revision !== row.revision) throw conflict()
+      const external = new Set(latest.external)
+      let left = lost.length
+      for (const i of lost) {
+        const key = i ? [row.id, i] : row.hash
+        // Another tab may have cached this original again since the first read.
+        read(media.get(key), (value?: Blob | ArrayBuffer) => {
+          if (storedBlob(value)?.size !== (row.sources?.[i]?.bytes ?? row.bytes)) {
+            external.add(i)
+            // A truncated copy would stop another draft from caching a good one.
+            media.delete(key)
+          }
+          if (--left) return
+          if (external.size > (latest.external?.length ?? 0))
+            index.put({ ...latest, external: [...external].sort((a, b) => a - b) })
+          done()
+        })
+      }
+    })
+  })
+}
+
+// The user just supplied verified originals. Keep them, so the next visit does
+// not ask again. Replacing an unreadable copy takes no extra room. Anything
+// else, such as a draft that never fitted, is only tried with room to spare.
+async function keepOriginals(
+  row: DraftSummary,
+  files: Map<number, Blob>,
+  unreadable: Set<number>,
+  signal?: AbortSignal,
+): Promise<number[] | undefined> {
+  const absent = [...files].filter(([i]) => !unreadable.has(i))
+  const bytes = absent.reduce((sum, [, file]) => sum + file.size, 0)
+  if (absent.length && ((await storageState()).free ?? 0) < 2 * bytes)
+    for (const [i] of absent) files.delete(i)
+  if (!files.size || !(await supportsBlobs())) return
+  const save = ({ store, read }: Access, done: (left: number[]) => void) => {
+    const index = store('drafts')
+    read(index.get(row.id), (latest?: DraftSummary) => {
+      if (latest?.revision !== row.revision) throw conflict()
+      const external = new Set(latest.external)
+      for (const [i, file] of files) {
+        store('media').put(file.slice(0, file.size, file.type), i ? [row.id, i] : row.hash)
+        external.delete(i)
+      }
+      const left = [...external].sort((a, b) => a - b)
+      index.put({ ...latest, external: left.length ? left : undefined })
+      done(left)
+    })
+  }
+  return transact<number[]>('readwrite', ['drafts', 'media'], save, signal)
+}
+
 // Completing a preview or correcting an old duration can replace word geometry. Ordinary edits rewrite
 // just the mutable flags, speaker references, text corrections and the undo/redo log.
 function snapshot({ tokens, undo, redo, sequence }: History) {
@@ -294,6 +396,7 @@ function snapshot({ tokens, undo, redo, sequence }: History) {
     speakers = new Uint32Array(tokens.length)
   const names = new Map<string, number>(),
     corrections: [number, string][] = [],
+    unsure: number[] = [],
     gaps: [number, number][] = []
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i]
@@ -302,8 +405,9 @@ function snapshot({ tokens, undo, redo, sequence }: History) {
     deleted[i] = Number(t.deleted)
     if (t.keep !== undefined) gaps.push([i, t.keep])
     if (t.kind === 'word' && t.originalText !== undefined) corrections.push([i, t.text])
+    if (t.unsure) unsure.push(i)
   }
-  return { deleted, speakers, names: [...names.keys()], gaps, corrections, undo, redo, sequence }
+  return { deleted, speakers, names: [...names.keys()], gaps, corrections, unsure, undo, redo, sequence }
 }
 type Snapshot = ReturnType<typeof snapshot>
 function unpack(tokens: Token[], state: Snapshot, meta: DraftSummary): History {
@@ -315,6 +419,7 @@ function unpack(tokens: Token[], state: Snapshot, meta: DraftSummary): History {
     state.speakers.length !== tokens.length ||
     !Array.isArray(state.names) ||
     (state.corrections !== undefined && !Array.isArray(state.corrections)) ||
+    (state.unsure !== undefined && !Array.isArray(state.unsure)) ||
     !Array.isArray(state.gaps)
   )
     throw damaged()
@@ -364,6 +469,11 @@ function unpack(tokens: Token[], state: Snapshot, meta: DraftSummary): History {
       throw damaged()
     t.originalText = t.text
     t.text = text
+  }
+  // Confirming a word clears its mark without a new script.
+  for (const i of state.unsure ?? []) {
+    if (!Number.isInteger(i) || tokens[i]?.kind !== 'word') throw damaged()
+    tokens[i].unsure = true
   }
   for (const [i, keep] of state.gaps) {
     const t = tokens[i]
@@ -557,7 +667,7 @@ export async function writeDraft(id: string, revision: number, track: Track, his
               !removedGuard) ||
               old.partial?.seconds !== partial?.seconds ||
               old.partial?.language !== partial?.language ||
-              old.partial?.model !== partial?.model))
+              savedModel(old.partial?.model) !== partial?.model))
         )
           throw conflict()
         if (completed && !history.tokens.some((t) => t.kind === 'word' && t.end > boundary)) throw damaged()
@@ -764,7 +874,6 @@ export async function loadDraft(
   }>('readonly', STORES, ({ store, read }, result) => {
     read(store('drafts').get(id), (row?: DraftSummary) => {
       if (!row) throw conflict()
-      if (row.external?.length && !originals.length) throw new NeedsOriginal()
       const script = store('scripts').get(id)
       const edits = store('edits').get(id)
       const related = row.sources?.slice(1).map((_, i) => store('media').get([id, i + 1])) ?? []
@@ -782,9 +891,12 @@ export async function loadDraft(
   })
   signal?.throwIfAborted()
   let blob = cached
-  if (row.external?.length) {
+  const { missing: external, unreadable } = await findMissing(row, [cached, ...extraBlobs])
+  signal?.throwIfAborted()
+  if (external.length) {
+    if (!originals.length) throw new NeedsOriginal(external)
     // Match by verified bytes, never by a filename, selection order or size alone.
-    const wanted = row.external.map((i) => row.sources?.[i] ?? (i === 0 ? row : undefined))
+    const wanted = external.map((i) => row.sources?.[i] ?? (i === 0 ? row : undefined))
     if (wanted.some((s) => !s)) throw damaged()
     const missing = new Map(wanted.map((s) => [s!.hash, s!.bytes]))
     const verified = new Map<string, File>()
@@ -800,13 +912,14 @@ export async function loadDraft(
     }
     signal?.throwIfAborted()
     if (missing.size)
-      throw new DraftError(
+      throw new NeedsOriginal(
+        external,
         tr(
           '文件与草稿不匹配。请选择列出的所有原片，未修改草稿。',
           'Selection does not match. Choose all listed originals. Your draft is unchanged.',
         ),
       )
-    row.external.forEach((i, n) => {
+    external.forEach((i, n) => {
       const original = verified.get(wanted[n]!.hash)!
       if (i === 0) blob = original
       else extraBlobs[i - 1] = original
@@ -894,7 +1007,13 @@ export async function loadDraft(
       await verify(false)
     }
     signal?.throwIfAborted()
-    if (row.external?.length) compact.add(history)
+    if (external.length) {
+      const files = new Map(external.map((i) => [i, i ? extraBlobs[i - 1]! : blob!]))
+      const keep = () => keepOriginals(row, files, unreadable, signal).catch(() => undefined)
+      const left = (touch && (await keep())) || external
+      signal?.throwIfAborted()
+      if (left.length) compact.add(history)
+    }
     const partial = readPartial(row.partial, track.duration)
     return {
       track: { ...track, title: row.title, demoLang: row.demoLang, partial },

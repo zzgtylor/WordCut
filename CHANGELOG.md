@@ -2,6 +2,75 @@
 
 See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versioned downloads. Changes on `main` can precede a release.
 
+## Unreleased
+
+- **Quieter joins.** A cut in a pause now fades over up to 80 ms, so the room noise of both sides runs into each other. Moved paragraphs, joined recordings and CLI renders use the same crossfade. In a test with steady noise, CLI renders used to drop by about 16 dB for a moment at every cut.
+- **Less noise and even loudness** in WAV, MP3 and MP4 exports, on the device. Studio measures the background in the pauses of each recording and lowers it by up to 12 dB. A second option sets the loudness to −16 LUFS. Compare before and after in the export window. Fans, air conditioning and hum get quieter. Echo, typing and other voices stay. In 18 synthetic mixtures the speech stood out more in all of them, but SenseVoice did not make fewer mistakes, so transcription always uses the original sound. Real rooms have not been measured.
+- **Vertical video.** MP4 exports can be cropped to 9:16, 4:5, 1:1 or 16:9 with a preview. One position applies to the whole video. It does not follow a person. Four caption templates set size, position and color together. In upright videos the captions stay clear of the buttons of short-video apps.
+- **Project package.** A JSON backup can include the original recordings in one `.wordcut.zip`. Choose it under **Import** on another computer to continue. Any ZIP program can take the unchanged recordings out.
+- **Batch rough cut.** `wordcut batch` cuts every recording of a folder that has a transcript with the same name, and writes a Studio project next to the exports. Pauses with voices and other doubtful suggestions are left for you. `wordcut rough`, the SDK, Python and a new MCP tool cut a single job. They cannot hear the recording, so they shorten pauses only after `wordcut init --listen`. [Work with an assistant](./docs/agents.md).
+- Steady room noise no longer marks every pause as possible speech. A pause counts as noise only if every channel stays as steady as the quiet moments of this pause and its neighbors. In mixtures of read speech and white noise, all 240 pauses with a voice stayed marked, from equally loud up to 15 dB above the noise. Real rooms were not measured this way.
+- Edits are written to disk before WordCut reports them as saved. In a test, Chrome was killed four times right after a save and lost nothing.
+- The speech model starts to download as soon as you choose a recording, not only when you start the transcription. This is skipped on phones and, where the browser reports it, on mobile data, 2G or with data saving. It can be stopped.
+- Local transcription no longer discards a whole recording when one passage cannot be read. The rest is kept and the gap is marked for listening, also after a resumed job or a 60-second trial. A recording with nothing usable still reports an error. Two of three public Mandarin meetings failed completely in the previous build. Its rule would also have stopped two of three others. [Measurements](./docs/evaluate-asr.md).
+- **More exact word times.** Inside a sentence, Whisper Base placed words about 60 ms too early and Tiny about 60 ms too late. Both are corrected, and a word before a pause lasts until its sound ends. With SenseVoice the end of a long English word is less often taken for a pause. Compared with boundaries set or checked by people, in Mandarin sentences not used for tuning, Base now has 74% of the word edges within 50 ms instead of 29%. Existing transcripts keep their times. [Measurements](./docs/evaluate-asr.md#word-times).
+- **Better English words in Mandarin speech.** SenseVoice reads phrases that contain English a second time in English and replaces unclear English words. In joined sentences of 12 people that were not used for tuning, 24.3% of the English words were wrong instead of 29.6%, and the Chinese stayed as good. The model needs about half as much time again for such recordings. About one in four English words is still wrong. Replaced words have a wavy underline, so go through the underlined words. [Measurements](./docs/evaluate-asr.md#mandarin-mixed-with-english).
+- Quiet speech is raised to a usable level before recognition. Steady noise is left alone. If part of it stays unreadable, the original volume is tried too. A voiced stretch without words is read once more, and words timed after the end of the audio are no longer dropped without notice. If there is no pause where voice was missed, the closest pause is marked.
+- **SenseVoice** is a new local model for Chinese, Cantonese, Japanese, Korean and English. On public Mandarin recordings its character error rate was 3.6% for read sentences and about 10% to 12% for distant meetings, where Whisper Base had 17% and about 50%. It took less than half the time in the same browser. It is the default on computers when the interface is Chinese. The first use downloads about 261 MB. The model has [its own license](./public/licenses/FunASR-model-license.txt). [Measurements](./docs/evaluate-asr.md).
+- A small on-device voice detector marks speech of about a second or more that has no words, also in a noisy room. It cannot tell background voices from the speaker.
+- **Check much quieter passages** in quick edits finds words from a television or people nearby. It compares volume and voice on the device, and you choose to remove only the words or to cut the passages. In mixed test scenes it listed 78% of the background words and 0.3% of the speaker’s. It misses voices about as loud as the speaker and cannot separate voices that overlap. A distant guest can be listed too. [Measurements](./docs/evaluate-asr.md#background-voices).
+- **Review cuts** can let SenseVoice listen to each cut and suggest clearer edges, for cuts inside a sentence. A second model found the kept words clearer in about three of four changed cuts and less clear in the others, so listen before accepting. All open suggestions can be accepted at once. [Measurements](./docs/evaluate-asr.md#cuts-inside-a-sentence).
+- Korean transcripts and exports keep the spaces between words.
+- Words SenseVoice was less sure about have a wavy underline. **Check doubtful words** in quick edits goes through them one by one. Press Enter to correct a word, or twice to confirm it. In three public meetings the marks covered 9% of the words and 67% of the wrong ones. Missing words and Whisper transcripts have no marks. [Measurements](./docs/evaluate-asr.md#words-to-check).
+- An HDR recording can stay HDR in MP4, with or without burned-in captions. For a single source, **Color** offers HEVC, which plays in QuickTime and on Apple devices, and 10-bit VP9 where the browser can encode them. SDR stays the default.
+- FCPXML exports an HDR timeline for HDR originals. It uses version 1.11, which needs Final Cut Pro 10.6.6 or later. [What was checked](./docs/edit-safety.md).
+- Built app pages only run their own code and can only connect to their own site and Gemini. The Studio container applies the same rules to background tasks and stops other sites from framing the editor. Other hosts need to send the header in [nginx.conf](./docker/nginx.conf) for that.
+- `npm run check:langsmith` checks a LangSmith key without showing or storing it.
+- Three known vulnerabilities in packages used by the build and tests are fixed by newer versions.
+- HEVC recordings can be previewed and exported in browsers without an HEVC decoder. WordCut loads a slower decoder of its own when a file needs it. HDR export with captions uses it too. It then decodes all HEVC until the page is reloaded.
+- **Detect speakers** compares voice prints with an on-device model and supports up to 10 people. On six public meetings the average share of single-voice time assigned to the right person rose from 70% to 86%. Speech that was never transcribed counts as wrong. If the model cannot load, WordCut uses the previous comparison and says so. The first use downloads about 28 MB, less if Whisper is already cached.
+- Optional Mandarin review finds identical repeats separated by a comma, a hesitation such as 嗯 or a short pause.
+- The core editing path has automated checks for WebKit on desktop and phone screens.
+- Self-hosted builds grow to about 400 MB because of the added models. Visitors only download the ones they use. Set `WORDCUT_MODELS=base` when building for a site of about 119 MB.
+- If the browser clears or loses a draft's cached media, WordCut asks for the original again instead of reporting damaged data. The transcript, cuts and undo history are kept. A temporary read failure never discards the cached copy. The original you choose replaces a copy that cannot be read, or is kept again if the browser reports enough room, so the next visit does not ask.
+- Drafts shows an estimate of the space left and whether the browser may clear drafts by itself. After saving your own media WordCut asks the browser to keep it, at most once per visit. The browser can decline or show a prompt.
+- Scrolling with the scrollbar or the keyboard during playback pauses following, as the wheel already did.
+- **Next match** continues from the last cut when cuts are hidden. Showing or hiding cuts keeps the search position, or moves to the nearest match if that one is hidden.
+- SRT files keep a plain `&`, so “Q&A” no longer appears as `Q&amp;A` in players. WebVTT escaping is unchanged. Subtitle import keeps text such as “3 < 5 > 2”.
+- Optional Mandarin review can suggest identical longer phrases that include a negation, such as 不知道, and words such as 一些. Every suggestion still needs individual approval. [Measured results](./docs/evaluate-retakes.md#public-mandarin-conversations).
+- Cancelling a cloud transcription reports when removal of the uploaded audio could not be confirmed, while the import window is open.
+- Optional LangSmith metrics for local development go through a loopback relay. The key stays in the server process. Production builds exclude the integration.
+
+### 中文
+
+剪在停顿里的剪口，淡化最长 80 毫秒，让两边的底噪自然衔接。移动段落、拼接素材和命令行渲染也用同样的交叉淡化。在带稳定底噪的测试里，旧版命令行成片每个剪口会瞬间下降约 16 dB。
+
+导出 WAV、MP3、MP4 时可以在本机降底噪、统一响度。底噪按每个素材的停顿来测量，最多降 12 dB，响度统一到 −16 LUFS，导出窗口里可以对比试听。风扇、空调和电流声会变轻，回声、键盘声和别人说话去不掉。18 组合成混音里，人声都更突出，但 SenseVoice 的错字没有减少，所以转写始终用原声。真实房间的录音还没有测过。
+
+MP4 可以裁成 9:16、4:5、1:1 或 16:9，带预览。整段视频用同一个位置，不会自动跟随人物。字幕有四个模板，竖屏视频的字幕会避开短视频平台的按钮。
+
+JSON 备份可以连原片一起打包成一个 `.wordcut.zip`，换电脑后在「导入」里选它就能继续剪。原片没有压缩，任何解压软件都能取出。
+
+命令行新增 `wordcut batch`，给一个文件夹里的录音批量粗剪，需要同名文稿，成片旁边会附上可在网页打开的工程。停顿里有人声等拿不准的建议不会自动剪。单个任务可用 `wordcut rough`、SDK、Python 或新的 MCP 工具。[配合 AI 助手使用](./docs/agents.md#中文)。
+
+稳定的底噪不再让每个停顿都被标成「可能有人声」，只标明显比其他停顿最安静处更响的地方。剪辑写入磁盘后才显示已保存，测试中保存后立刻强制结束 Chrome 四次，没有丢失剪辑。选好录音后就开始下载识别模型，不必等到点转写。手机、慢速或计费网络不会提前下载，也可以随时停止。
+
+本地转写遇到个别无法识别的片段时，不再让整段录音作废。其余文稿会保留，空白处标为需要试听，续转或试剪后继续转写时标记也会保留。整段都没有可用文字时仍会报错。三场公开的中文会议录音中，旧版有两场完全失败。另外三场没有用旧版实测，按旧规则对照识别记录，也有两场会中止。声音偏小的录音会先放大，仍读不全时再用原音量试一次。漏掉的人声会再识别一次，时间戳落在录音之外的文字也不再被悄悄丢弃。漏掉人声的地方若没有停顿，会标在最近的停顿上。
+
+字词时间更准了。在句子中间，Whisper Base 的时间偏早约 60 毫秒，Tiny 偏晚约 60 毫秒，现在都已校正，停顿前的字词会延续到声音结束。用 SenseVoice 时，英文长词的后半截较少再被当成停顿。和人工标注或校对的边界相比，在没有参与调参的普通话句子里，Base 误差在 50 毫秒以内的边界从 29% 升到 74%。已有文稿的时间不会改动。
+
+中文里夹着的英文单词认得更准了。SenseVoice 会把含有英文的短句再按英文读一遍，替换听得不确定的英文单词。用没有参与调参的 12 个人的句子接成对话来测，英文单词错误率从 29.6% 降到 24.3%，汉字一样准，这类录音的识别时间长了约一半。仍有约四分之一的英文单词出错。替换过的单词都有波浪线，请逐个核对。[测试结果](./docs/evaluate-asr.md#中文)。
+
+本地模型新增 SenseVoice，支持中文、粤语、日语、韩语和英语。在公开普通话录音上，朗读错字率 3.6%，远距离会议约 10% 到 12%，Whisper Base 分别是 17% 和约 50%。在同一浏览器里，耗时不到 Base 的一半。中文界面在电脑上默认使用它，首次下载约 261 MB。该模型使用[单独的许可协议](./public/licenses/FunASR-model-license.txt)。韩语文稿和导出会保留词间空格。另有一个很小的本机人声检测模型，会标出约一秒以上有人声却没有文字的位置，嘈杂环境也有效，但分不清背景人声和讲话人。
+
+快捷剪辑新增「检查明显更轻的话」，在本机比较音量和声音，找出电视声或旁人说话被写进文稿的段落，可以只去掉文字，也可以剪掉。在混合测试场景里，背景人声的词能找出 78%，主讲人的词误列 0.3%。和主讲人差不多响的旁人声会漏掉，同时响起的人声无法分开，离麦克风远的嘉宾也可能被列出。「复核剪口」可以让 SenseVoice 听每处剪口，为剪在句子中间的地方建议更清楚的分界。换另一个模型来评，改动过的剪口约四分之三更清楚，其余反而更不清楚，接受前请试听。建议也可以一次全部接受。
+
+SenseVoice 把握不大的字词会加波浪线，点快捷剪辑里的「核对」可逐个检查，按回车改字，没听错就按两次回车。在三场公开会议录音里，标记覆盖 9% 的字词，能找到 67% 的错字，漏字和 Whisper 文稿没有标记。
+
+只用一个 HDR 原片时，可导出 HDR 版 MP4，尺寸与原片相同，也能烧录字幕。HEVC 版可在 QuickTime 和苹果设备上播放，另有 10 位 VP9 版，可选项取决于浏览器。默认仍为 SDR。HDR 原片导出的 FCPXML 改为 1.11 版并使用 HDR 时间线，需要 Final Cut Pro 10.6.6 或更高版本。构建后的应用页面只运行自己的代码，只能连接本站和 Gemini。Studio 容器对后台任务也有同样限制，其他托管方式需自行发送 [nginx.conf](./docker/nginx.conf) 里的响应头。`npm run check:langsmith` 可验证 LangSmith 密钥，不显示也不保存。浏览器不能解码 HEVC 时，会改用较慢的内置解码器来预览和导出，HDR 烧录字幕也会用到它。启用后，本页的 HEVC 都由它解码，刷新页面即恢复。「自动区分」说话人改用本机声纹模型，最多 10 人，在六场公开会议上，单人发言时间归对人的比例平均从 70% 升到 86%，没转写出来的发言按错误计。模型无法加载时会改用旧方法并提示。中文补查能发现被逗号、「嗯」或短停顿隔开的相同重复。自托管构建增至约 400 MB，访客只下载用到的模型。构建时设置 `WORDCUT_MODELS=base` 可缩小到约 119 MB。[测量方法与结果](./docs/evaluate-asr.md)。
+
+浏览器清掉草稿里的原片缓存后，会提示重新选择原片，文稿、剪辑和撤销记录都保留。选好的原片会替换读不出的缓存，空间充足时也会重新存下，下次打开不必再选。草稿箱会显示估计的剩余空间，以及浏览器是否可能自动清理。播放时拖滚动条或按键滚动会暂停跟随。隐藏已删内容时，「下一处」从刚剪的位置继续。SRT 直接写入 `&`，播放器不再显示 `&amp;`。中文补查能提示含「不」或「一」的较长重复，仍需逐条确认。取消云端转写时，若无法确认远端音频已删除，会在导入窗口提示。LangSmith 指标只经本机转发，生产构建不含此功能。
+
 ## v0.6.1 · 2026-12-21
 
 - Keep the playing word visible when a long transcript reflows or whole deleted paragraphs are hidden. Search and seek now align the word after its paragraph appears. A manual scroll or a newer jump takes priority.

@@ -8,7 +8,7 @@ This walkthrough uses only the bundled 30.0 second English demo, its matching wo
 
 ### Open the bundled recording
 
-1. Get the two files from the repository: [demo-en.mp3](../public/demo-en.mp3) and [demo-en.json](../src/demo-en.json). The JSON is an array of 79 words with `text`, `start`, `end` and an optional `speaker`.
+1. Get the two files from the repository: [demo-en.mp3](../public/demo-en.mp3) and [demo-en.json](../src/demo-en.json). The JSON is an array of 79 words with `text`, `start`, `end` and an optional `speaker`. A word can also have `"unsure": true` if your recognizer was not confident. Studio underlines it for checking.
 2. Start the app with `npm ci` and `npm run dev`, or open the [hosted demo](https://zzgtylor.github.io/WordCut/).
 3. Choose **Import**, then the **Project / JSON** tab. Drop both files into the dialog, or use the media button for the MP3 and the JSON button for the array.
 4. Click **Open project**. The title is **demo-en** (taken from the file name), the duration is 30.0 seconds and the transcript starts with "Sam, you get off the train two stops early just to walk home."

@@ -141,3 +141,42 @@ test('IndexedDB preview completion replaces geometry atomically, even for unchan
     assert.ok(edit(latest.history, { type: 'undo' }).tokens.every((x) => x.speaker === 'A'))
   }
 })
+
+test('unreadable voice at the end of a preview stays marked after the rest is transcribed', () => {
+  const heard = [{ text: 'one', start: 1, end: 2, speaker: 'A', reviewAfter: true }]
+  const tokens = partialTokens(heard, 90, 60)
+  assert.equal(tokens.at(-1)!.protected, true)
+  const rest = [{ text: 'two', start: 63, end: 64, speaker: 'A' }]
+  const joined = (list: typeof tokens) =>
+    completeHistory({ tokens: list, undo: [], redo: [] }, rest, 90, 60).tokens.find(
+      (t) => t.kind === 'pause' && t.start === 2,
+    )
+  assert.equal(joined(tokens)?.reviewBefore, true)
+  const quiet = partialTokens([{ ...heard[0], reviewAfter: undefined }], 90, 60)
+  assert.equal(joined(quiet)?.reviewBefore, undefined)
+})
+
+test('a preview draft from the withdrawn Small model opens and can be saved again', async () => {
+  const id = 'preview-small'
+  await saveDraft(id, 0, { ...track(), partial: { ...partial, model: 'base' } }, preview())
+  const request = indexedDB.open('wordcut-drafts')
+  const db = await new Promise<IDBDatabase>((resolve) => {
+    request.onsuccess = () => resolve(request.result)
+  })
+  await new Promise((resolve) => {
+    const drafts = db.transaction('drafts', 'readwrite').objectStore('drafts')
+    const get = drafts.get(id)
+    get.onsuccess = () => {
+      const row = get.result
+      assert.equal(row.partial.model, 'base')
+      drafts.put({ ...row, partial: { ...row.partial, model: 'small' } }).onsuccess = resolve
+    }
+  })
+  db.close()
+  const open = () => loadDraft(id, undefined, undefined, async () => track())
+  const { history, track: restored } = await open()
+  assert.equal(restored.partial?.model, 'base')
+  const next = edit(history, { type: 'toggle', indices: [0] })
+  await saveDraft(id, 1, restored, next)
+  assert.deepEqual((await open()).history, next)
+})

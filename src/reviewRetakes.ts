@@ -299,8 +299,19 @@ const particleContinuations: Record<string, RegExp> = {
 const clipped =
   /^(?:所[以有]|自[己身]|每[个個次天年周月]|反正|另外|特[别別]|[当當][然时時初]|可[能以]|只[有是要]|[虽雖]然|[应應][该該]|其[实實]|[现現]在|[然以][后後]|比[较較]|因[为為]|如果|而且|包括|或[者是]|[总總]之)/u
 const protectedText = /[不勿未没沒别別無无非莫甭禁唔零〇一二三四五六七八九十百千万萬亿億两兩]/u
+// In the optional list both takes read the same, so keeping either one preserves
+// a negation inside a longer phrase. Real numbers, and the short forms people
+// repeat on purpose (没有没有, 一个一个), still never become suggestions.
+const number = /[零〇一二三四五六七八九十百千万萬亿億两兩]/u
+const notCounted = /[周期第]一|一(?:些|般|直|[样樣]|起|定)|[有是]一[个個]/gu
+function safeToRepeat(text: string) {
+  const rest = text.replace(notCounted, (s) => (/^[周期第]/u.test(s) ? s : ''))
+  if (!protectedText.test(rest)) return true
+  return !number.test(rest) && text.length >= 3
+}
 const deliberate =
   /^(?:非常|特别|特別|真的|小心|注意|加油|再[见見]|[谢謝][谢謝]|[对對]的|[可真]好|太好|[请請]停|停下|快点|快點|[赶趕][紧緊]|重要|[很更最].*)$/u
+const recent = /^最[近後后終终初]/u
 
 // A repeated verb can be an invitation to do something briefly (读读书).
 // Segmenters can also split nouns at common suffixes (办公 | 室). In either
@@ -340,8 +351,19 @@ function repeatsWordStart(before: string, syllable: string, after: string) {
   return remaining?.index === pos && remaining.segment === word
 }
 
-export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) => boolean) {
-  const pairs: { first: number; end: number; last: number; width: number; onlyFirst?: boolean }[] = []
+type Pair = {
+  first: number
+  end: number
+  /** Start of the other take. A hesitation between the two belongs to neither. */
+  second: number
+  last: number
+  width: number
+  onlyFirst?: boolean
+}
+const hesitation = /^(?:[嗯啊呃额額哦唉哎]{1,2}[,，]?|[,，、])$/u
+
+export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) => boolean, wide = false) {
+  const pairs: Pair[] = []
   // Do not bridge punctuation, edited gaps or uncertain time boundaries.
   const parts = tokens.map((t, i) => {
     if (
@@ -390,6 +412,38 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
       if (/[。！？.!?，,]/u.test(part)) break
     }
     return text
+  }
+  // The optional list can look past a comma, a hesitation or a short quiet
+  // pause between two takes. None of these is part of either proposed cut,
+  // so each can keep its own filler or pause row.
+  function otherStart(end: number, width: number) {
+    const next = end + 1
+    if (parts[next] && follows(next) && !(wide && hesitation.test(tokens[next].text.trim()))) return next
+    if (!wide) return -1
+    let spoken = false
+    for (let i = next; i < Math.min(next + 4, tokens.length); i++) {
+      const t = tokens[i]
+      if (
+        t.speaker !== tokens[end].speaker ||
+        t.start < tokens[i - 1].end - 1e-6 ||
+        t.end - tokens[end].end > 1.8 ||
+        t.protected ||
+        t.mediaOnly ||
+        t.deleted ||
+        t.breakBefore ||
+        t.reviewBefore ||
+        t.keep !== undefined ||
+        t.trim ||
+        t.waveCut
+      )
+        return -1
+      if (t.kind === 'pause') {
+        if (needsGapReview(t) || t.end - t.start > 0.75 + TIME_EPSILON) return -1
+      } else if (hesitation.test(t.text.trim())) spoken = true
+      // One syllable on both sides of a silence is too often a real answer.
+      else return parts[i] && (spoken || width > 1) ? i : -1
+    }
+    return -1
   }
   // A run of clipped subjects can lead into one intact sentence. The
   // second take is not interchangeable when its timestamp also contains
@@ -476,7 +530,7 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
           .join('') === lead
       )
         continue
-      pairs.push({ first: i, end: j, last, width: opening.length, onlyFirst: true })
+      pairs.push({ first: i, end: j, second: j + 1, last, width: opening.length, onlyFirst: true })
       return
     }
   }
@@ -487,11 +541,17 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
     let text = ''
     for (let j = i; parts[j] && (j === i || (!comma(j - 1) && follows(j))); j++) {
       text += parts[j]
-      if (text.length > 8 || protectedText.test(text)) break
-      if (!parts[j + 1] || parts[j + 1][0] !== text[0]) continue
-      if (text.length > 1 && (/^(.+)\1+$/u.test(text) || deliberate.test(text))) continue
-      let second = '',
-        last = j
+      if (text.length > 8 || (!wide && protectedText.test(text))) break
+      if (wide && !safeToRepeat(text)) continue
+      const from = otherStart(j, text.length)
+      if (from < 0 || comma(from) || parts[from][0] !== text[0]) continue
+      if (
+        text.length > 1 &&
+        (/^(.+)\1+$/u.test(text) || (deliberate.test(text) && !(wide && recent.test(text))))
+      )
+        continue
+      let second = parts[from],
+        last = from
       while (second.length < text.length && parts[last + 1] && !comma(last + 1) && follows(last + 1)) {
         second += parts[++last]
       }
@@ -561,7 +621,7 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
           /(?:[告给給让讓教找帮幫对對问問听聽看请請诉訴爱愛]|喜[欢歡]|支持|[认認][识識])$/u.test(before))
       )
         continue
-      pairs.push({ first: i, end: j, last, width: text.length })
+      pairs.push({ first: i, end: j, second: from, last, width: text.length })
     }
   }
   // A single repeated character can straddle a word boundary. Prefer

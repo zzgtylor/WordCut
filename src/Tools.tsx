@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import {
   Clapperboard,
+  Ear,
   UsersRound,
   BookA,
   Sparkles,
@@ -14,9 +15,11 @@ import {
   RotateCcw,
   ArrowUpRight,
   ScanText,
+  AudioLines,
 } from 'lucide-react'
 import { defaultFillers, fillerWords, fillerKey, gapStatus, type Token, type Plan, fmt } from './edl'
 import { tr } from './i18n'
+import { nextDoubt } from './doubt'
 import { editSummary } from './editSummary'
 import { selectedFiller, quickEditGuards } from './rough'
 import type { RoughOptions } from './RoughDialog'
@@ -24,11 +27,15 @@ import { slider } from './Timeline'
 import type { Suggestion } from './ai'
 interface Props {
   toolsLocked: boolean
-  studio: (v: 'terms' | 'voices' | 'highlights') => void
+  studio: (v: 'terms' | 'voices' | 'highlights' | 'background') => void
   rough: (options: RoughOptions) => void
   preview: (v: Set<number> | null) => void
+  /** Select the next word that recognition was not sure about. */
+  checkWord: () => void
   tokens: Token[]
   duration: number
+  /** How many passages are much quieter than the rest. */
+  quiet: number
   edited: Plan
   clear: (indices: number[]) => void
   shorten: (indices: number[], keep: number, threshold?: number) => void
@@ -45,8 +52,10 @@ export function Tools({
   toolsLocked,
   rough,
   preview,
+  checkWord,
   tokens,
   duration,
+  quiet,
   edited,
   clear,
   shorten,
@@ -58,6 +67,7 @@ export function Tools({
   suggestions,
   review,
 }: Props) {
+  const doubts = useMemo(() => nextDoubt(tokens, -1)?.count ?? 0, [tokens])
   const summary = editSummary(duration, edited.total)
   const [threshold, setThreshold] = useState(0.8)
   const [keep, setKeep] = useState(0.3)
@@ -166,6 +176,41 @@ export function Tools({
               {tr('精彩片段', 'Highlights')}
             </button>
           </div>
+          {doubts > 0 && (
+            <button
+              className="batch check-words"
+              title={tr(
+                '识别时把握不大的字词带有波浪线，会依次选中。按空格试听，按回车改字，没听错就按两次回车',
+                'Recognition was less certain about the underlined words. Press Space to listen and Enter to correct, or Enter twice if a word is right.',
+              )}
+              onClick={() => {
+                checkWord()
+                close()
+              }}
+            >
+              <Ear size={16} />
+              {tr(
+                '核对 ' + doubts + ' 处可能听错的字词',
+                'Check ' + doubts + (doubts === 1 ? ' doubtful word' : ' doubtful words'),
+              )}
+            </button>
+          )}
+          {quiet > 0 && (
+            <button
+              className="batch check-voices"
+              title={tr(
+                '可能是电视声或旁人说话，会在本机比较声音后列出，由你决定是否去掉',
+                'Perhaps a television or people nearby. Compares the voices on this device and lets you decide.',
+              )}
+              onClick={() => studio('background')}
+            >
+              <AudioLines size={16} />
+              {tr(
+                '检查 ' + quiet + ' 段明显更轻的话',
+                'Check ' + quiet + ' much quieter ' + (quiet === 1 ? 'passage' : 'passages'),
+              )}
+            </button>
+          )}
           <div className="tool-card">
             <div className="tool-title">
               <span>

@@ -106,6 +106,41 @@ test('resizing re-follows a stationary word but not after manual scrolling', asy
   await settledWord(page)
 })
 
+for (const how of ['keyboard', 'timestamp button', 'scrollbar']) {
+  test(`${how} scrolling stops following until the user asks for it again`, async ({ page }) => {
+    await mount(page, 81)
+    await settledWord(page)
+    const view = page.locator('.page')
+    if (how === 'keyboard') {
+      await view.focus()
+      await page.keyboard.press('End')
+    } else if (how === 'timestamp button') {
+      await view.locator('[data-jump]').first().focus()
+      await page.keyboard.press('End')
+    } else {
+      // Overlay scrollbars take no layout width, so press at the edge.
+      const box = (await view.boundingBox())!
+      await view.dispatchEvent('pointerdown', {
+        isPrimary: true,
+        button: 0,
+        clientX: box.x + box.width - 3,
+        clientY: box.y + 40,
+      })
+      await view.evaluate((sc) => {
+        sc.scrollTop = sc.scrollHeight
+      })
+    }
+    await expect(page.locator('.follow')).toBeVisible()
+    await expect(page.locator('.current')).toHaveCount(0)
+    // The next spoken word must not pull the reader back.
+    await page.getByRole('button', { name: 'Back', exact: true }).click()
+    await page.waitForTimeout(600)
+    await expect(page.locator('.current')).toHaveCount(0)
+    await page.locator('.follow').click()
+    await settledWord(page, '[data-index="41"] .current')
+  })
+}
+
 test('a second seek wins while the previous paragraph is being mounted', async ({ page }) => {
   await mount(page, 0)
   await page.getByRole('button', { name: 'Seek', exact: true }).evaluate((el) => {

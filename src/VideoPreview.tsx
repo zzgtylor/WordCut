@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronUp, Film, LoaderCircle, VideoOff } from 'lucide-react'
 import { fmt, type Plan } from './edl'
 import { tr } from './i18n'
 import type { Track } from './project'
+import { openPicture } from './softPicture'
 import { followAudio, mappedCue, type PreviewClock } from './videoSync'
 import './videoPreview.css'
 
@@ -11,6 +12,52 @@ type Props = {
   plan: Plan
   p: PreviewClock
   compact?: boolean
+}
+
+/** A stand-in for files that the video element refuses, such as HEVC in many browsers. */
+function DecodedPicture({ file, time }: { file: File; time: number }) {
+  const element = useRef<HTMLCanvasElement>(null)
+  const [picture, setPicture] = useState<Awaited<ReturnType<typeof openPicture>>>()
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let active = true
+    let opened: Awaited<ReturnType<typeof openPicture>> | undefined
+    openPicture(file, element.current!).then(
+      (value) => {
+        if (!active) return value.close()
+        opened = value
+        setPicture(value)
+      },
+      () => active && setFailed(true),
+    )
+    return () => {
+      active = false
+      opened?.close()
+    }
+  }, [file])
+  useEffect(() => {
+    picture?.show(time).catch(() => setFailed(true))
+  }, [picture, time])
+  return (
+    <>
+      <canvas
+        ref={element}
+        role="img"
+        aria-label={tr('视频画面', 'Video picture')}
+        hidden={!picture || failed}
+      />
+      {!picture && !failed && <LoaderCircle className="spin" size={19} aria-hidden />}
+      {failed && (
+        <span role="status">
+          <VideoOff size={20} />
+          {tr(
+            '此浏览器无法预览画面，仍可剪辑音轨。',
+            'This browser cannot preview the picture. You can still edit the audio.',
+          )}
+        </span>
+      )}
+    </>
+  )
 }
 
 function Picture({
@@ -65,15 +112,7 @@ function Picture({
         <span>{tr('此处仅有音频，导出 MP4 时补黑帧。', 'Audio only here. MP4 uses black frames.')}</span>
       )}
       {!cue.audioOnly && status === 'loading' && <LoaderCircle className="spin" size={19} aria-hidden />}
-      {!cue.audioOnly && status === 'error' && (
-        <span role="status">
-          <VideoOff size={20} />
-          {tr(
-            '此浏览器无法预览画面，仍可剪辑音轨。',
-            'This browser cannot preview the picture. You can still edit the audio.',
-          )}
-        </span>
-      )}
+      {!cue.audioOnly && status === 'error' && <DecodedPicture file={file} time={cue.target} />}
     </>
   )
 }

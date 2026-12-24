@@ -9,6 +9,7 @@ import {
   refreshSelection,
   selectedFiller,
   quickEditGuards,
+  filterModelRetakes,
 } from '../src/rough'
 
 function timed(parts: string[]) {
@@ -706,4 +707,157 @@ test('a familiar connective needs a short context and an untouched completion to
     assert.deepEqual(extra(t), [])
   }
   assert.deepEqual(extra(timed(['请先'.repeat(32768), '所', '所', '有文件。'])), [])
+})
+
+test('identical phrases that contain a negation or 一 can be reviewed without touching real quantities', () => {
+  for (const [parts, end] of [
+    [['后来', '有一个', '有一个', '朋友来了。'], 1],
+    [['他', '是', '一个', '是', '一个', '老师。'], 2],
+    [['我', '不', '知道', '我', '不', '知道', '怎么回事。'], 2],
+    [['他们', '没办法', '没办法', '去看电视。'], 1],
+    [['引导了', '一些', '一些', '人去看。'], 1],
+    [['我', '最近', '最近', '感觉很好。'], 1],
+  ] as [string[], number][]) {
+    const tokens = timed(parts)
+    const more = extra(tokens)
+    assert.equal(more.length, 1, parts.join('|'))
+    assert.equal(more[0].reviewFirst, true)
+    assert.equal(more[0].end, end, parts.join('|'))
+    assert.equal(selectRows(new Set(), more, true).size, 0)
+    assert.deepEqual(edit(initial(tokens), roughAction(more)).tokens, tokens)
+  }
+  for (const parts of [
+    ['他们', '一个', '一个', '走进来。'],
+    ['我们', '一步', '一步', '往前走。'],
+    ['一共', '三十三', '三十三', '个人。'],
+    ['付了', '一百块', '一百块', '给他。'],
+    ['电话是', '一二三', '一二三', '四五六。'],
+    ['他是', '第一名', '第一名', '真棒。'],
+    ['我们', '星期一', '星期一', '去开会。'],
+    ['电话是', '幺一一', '幺一一', '接线员。'],
+    ['往前', '走一步', '走一步', '再停下。'],
+    ['我们', '下周一', '下周一', '起床。'],
+    ['价格', '就是一', '就是一', '百块钱。'],
+    ['真的', '没有', '没有', '这回事。'],
+    ['这里', '很多', '很多', '人来过。'],
+    ['他说：', '我不要', '我不要', '回家。'],
+  ])
+    assert.deepEqual(extra(timed(parts)), [], parts.join('|'))
+})
+
+test('the wider phrases never change default proposals or replace a filler edit', () => {
+  const filler = timed(['后来', '呃', '有一个', '呃', '有一个', '朋友来了。'])
+  const found = roughItems(filler, [], { ...options, fillers: ['呃'] })
+  assert.deepEqual(
+    found.map((r) => [r.kind, r.start]),
+    [
+      ['filler', 1],
+      ['repeat', 2],
+      ['filler', 3],
+    ],
+  )
+  const spoken = timed(['我', '不', '知道', '我', '不', '知道', '怎么回事。'])
+  const hits = [{ start: 0, end: 2, reason: 'model' }]
+  assert.deepEqual(filterModelRetakes(spoken, hits), hits)
+  assert.deepEqual(roughItems(spoken), [])
+})
+
+/** Words with an explicit silence before some of them. */
+function paced(parts: [string, number?][]) {
+  let at = 0
+  const words = parts.map(([text, gap = 0.05]) => {
+    const start = at + gap
+    at = start + 0.25 * Math.max(1, [...text].length)
+    return { text, start, end: at, speaker: 'A' }
+  })
+  return tokenize(words, at + 0.2)
+}
+const texts = (tokens: Token[], a: number, b: number) =>
+  tokens
+    .slice(a, b + 1)
+    .map((t) => t.text)
+    .join('')
+
+test('a restart after a hesitation or a short pause is offered for review, leaving the hesitation alone', () => {
+  for (const [parts, take, bridge] of [
+    [[['觉得'], ['头痛'], ['啊'], ['头痛'], ['真的', 0.05], ['难受。']], '头痛', '啊'],
+    [[['就是'], ['这样'], ['嗯，'], ['这样'], ['处理。']], '这样', '嗯，'],
+    [[['后来'], ['随后'], ['，'], ['随后'], ['在北京。']], '随后', '，'],
+    [[['其实'], ['我们'], ['明天'], ['我们', 0.6], ['明天'], ['出发。']], '我们明天', ''],
+    [[['很多'], ['免费'], ['呃', 0.5], ['免费', 0.5], ['开放。']], '免费', '呃'],
+  ] as [[string, number?][], string, string][]) {
+    const tokens = paced(parts)
+    const rows = extra(tokens)
+    const name = parts.map((p) => p[0]).join('|')
+    assert.equal(rows.length, 1, name)
+    const [row] = rows
+    assert.equal(row.reviewFirst, true)
+    assert.equal(texts(tokens, row.start, row.end), take)
+    assert.equal(texts(tokens, row.alternate!.start, row.alternate!.end), take)
+    assert.equal(texts(tokens, row.end + 1, row.alternate!.start - 1), bridge)
+    assert.equal(roughItems(tokens, [], { fillers: [] }).filter((r) => r.kind === 'repeat').length, 0, name)
+    const alternate = otherTake(row)!
+    for (const chosen of [row, alternate]) {
+      const after = edit(
+        initial(tokens),
+        roughAction([chosen], 0.3, { confirmedRepeats: [chosen.id] }),
+      ).tokens
+      assert.deepEqual(
+        after.map((t) => !!t.deleted),
+        tokens.map((_, i) => i >= chosen.start && i <= chosen.end),
+      )
+    }
+  }
+})
+
+test('a filler between two takes keeps its own row and both can be applied', () => {
+  const tokens = paced([['就是'], ['这样'], ['嗯'], ['这样'], ['处理。']])
+  const rows = roughItems(tokens, [], { moreChinese: true, fillers: ['嗯'] })
+  assert.deepEqual(
+    rows.map((r) => r.kind),
+    ['repeat', 'filler'],
+  )
+})
+
+test('distant, edited, uncertain, numeric or emphatic repeats are not joined across a break', () => {
+  for (const parts of [
+    [['其实'], ['车站'], ['车站', 1.2], ['出发。']],
+    [['选了'], ['第一'], ['嗯'], ['第一'], ['名。']],
+    [['这个'], ['非常'], ['啊'], ['非常'], ['重要。']],
+    [['听到'], ['是', 0.05], ['是', 0.6], ['他。']],
+    [['我们'], ['然后'], ['我们'], ['出发。']],
+    [['他说'], ['快走'], ['！'], ['快走'], ['出去。']],
+  ] as [string, number?][][])
+    assert.deepEqual(extra(paced(parts)), [], parts.map((p) => p[0]).join('|'))
+  const base = paced([['其实'], ['车站'], ['车站', 0.6], ['出发。']])
+  assert.equal(extra(base).length, 1)
+  const gap = base.findIndex((t, i) => i > 1 && t.kind === 'pause')
+  for (const change of [
+    { reviewBefore: true },
+    { audible: true },
+    { protected: true },
+    { deleted: true },
+    { keep: 0.2 },
+  ])
+    assert.deepEqual(extra(base.map((t, i) => (i === gap ? { ...t, ...change } : t))), [])
+})
+
+test('a comma after the first word of the second take leaves ordinary suggestions as they were', () => {
+  const close = (line: string) => {
+    let at = 0
+    const words = line.split(' ').map((text) => {
+      const start = at
+      at += 0.2 * text.replace('，', '').length
+      return { text, start, end: at, speaker: 'A' }
+    })
+    return tokenize(words, at)
+  }
+  const rows = (tokens: Token[], start?: number) =>
+    roughItems(
+      tokens,
+      start === undefined ? [] : filterModelRetakes(tokens, [{ start, end: start, reason: 'm' }]),
+    ).map((r) => [r.start, r.end, r.kind, !!r.reviewFirst])
+  assert.deepEqual(rows(close('就是， 那个 嗯 那个， 嗯 嗯， 在')), [[2, 2, 'filler', false]])
+  assert.deepEqual(rows(close('去 那个 那个， 在'), 1), [])
+  assert.deepEqual(rows(close('在 我们 在， 我们 我们，'), 3), [[3, 3, 'repeat', false]])
 })

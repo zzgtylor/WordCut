@@ -92,7 +92,7 @@ export function validateArrangement(doc: Arrangement, durations: number[]) {
         (t.kind !== 'word' || typeof t.originalText !== 'string' || !t.originalText.trim())) ||
       (t.waveCut !== undefined &&
         (t.waveCut !== true || t.protected || (t.kind !== 'pause' && !t.mediaOnly))) ||
-      [t.protected, t.reviewBefore, t.audible, t.breakBefore, t.mediaOnly].some(
+      [t.protected, t.reviewBefore, t.unsure, t.audible, t.breakBefore, t.mediaOnly].some(
         (v) => v !== undefined && typeof v !== 'boolean',
       ) ||
       (furthest &&
@@ -107,7 +107,7 @@ export function validateArrangement(doc: Arrangement, durations: number[]) {
 }
 
 type TimedSpan = Span & { offset: number; stop: number }
-function timed(sequence: Span[]) {
+export function timed(sequence: Span[]) {
   let pos = 0
   return sequence.map((s) => {
     const offset = pos
@@ -354,7 +354,10 @@ function audioView(sources: AudioSource[], sequence: Span[]): AudioSource {
   const length = Math.round(duration * sampleRate)
   const peaks = new Float32Array(Math.min(180000, Math.max(256, Math.ceil(duration * 100))))
   const rates = new Map<number, ReturnType<typeof converter>>()
+  const complete = () => active.every((source) => source.peaksReady?.() !== false)
+  let whole = false
   function refresh() {
+    whole = complete()
     let n = 0
     for (let i = 0; i < peaks.length; i++) {
       const time = ((i + 0.5) * duration) / peaks.length
@@ -366,6 +369,44 @@ function audioView(sources: AudioSource[], sequence: Span[]): AudioSource {
     }
   }
   refresh()
+  const edges = (index: number) => {
+    const { offset, stop } = spans[index]
+    return [Math.round(offset * sampleRate), Math.round(stop * sampleRate)]
+  }
+  /** Samples from one recording, optionally from before or after its piece. */
+  async function piece(index: number, from: number, to: number, beyond = false) {
+    const out = Array.from({ length: numberOfChannels }, () => new Float32Array(to - from))
+    const span = spans[index],
+      source = sources[span.asset]
+    const rate = source.sampleRate
+    const offset = Math.round(span.start * sampleRate) + from - edges(index)[0]
+    // A verified, slightly shorter decode can have a few missing samples
+    // at EOF. Leave silence there on every read, even across a page edge.
+    const end = Math.min(offset + to - from, Math.round((source.length * sampleRate) / rate))
+    if (end <= offset) return out
+    const pad = rate === sampleRate ? 0 : PAD + 1
+    const first = Math.floor((offset * rate) / sampleRate) - pad,
+      last = Math.ceil((end * rate) / sampleRate) + pad
+    const lo = Math.max(first, beyond ? 0 : Math.round(span.start * rate), 0)
+    const hi = Math.min(last, beyond ? source.length : Math.round(span.end * rate), source.length)
+    if (hi <= lo) return out
+    const raw = await source.read(lo, hi)
+    if (raw.length !== source.numberOfChannels || raw.some((c) => c.length !== hi - lo)) throw invalid()
+    if (pad && !rates.has(rate)) rates.set(rate, converter(rate, sampleRate))
+    const planes = raw.map((plane) => {
+      if (!pad && lo === first && hi === last) return plane
+      const extended = new Float32Array(last - first)
+      extended.set(plane, lo - first)
+      extended.fill(plane[0], 0, lo - first)
+      extended.fill(plane[plane.length - 1], hi - first)
+      return pad ? rates.get(rate)!(extended, first, offset, end) : extended
+    })
+    out.forEach((dest, channel) => {
+      const data = planes[planes.length === 1 ? 0 : channel]
+      if (data) dest.set(data)
+    })
+    return out
+  }
   return {
     sampleRate,
     numberOfChannels,
@@ -373,6 +414,11 @@ function audioView(sources: AudioSource[], sequence: Span[]): AudioSource {
     length,
     duration,
     peaks,
+    peaksReady() {
+      // A recording can be complete without anybody listening here.
+      if (!whole && complete()) refresh()
+      return whole
+    },
     onPeaks(cb) {
       const cleanup = active.map((source) =>
         source.onPeaks?.(() => {
@@ -382,6 +428,21 @@ function audioView(sources: AudioSource[], sequence: Span[]): AudioSource {
       )
       return () => cleanup.forEach((fn) => fn?.())
     },
+    parts: spans.map((span, index) => {
+      const [start, stop] = edges(index)
+      const origin = Math.round(span.start * sampleRate)
+      const source = sources[span.asset]
+      const all = Math.floor((source.length * sampleRate) / source.sampleRate)
+      return {
+        start,
+        stop,
+        recording: source,
+        origin,
+        before: origin,
+        after: Math.max(0, all - origin - (stop - start)),
+        read: (from, to) => piece(index, from, to, true),
+      }
+    }),
     async read(from, to) {
       if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to > length)
         throw invalid()
@@ -391,50 +452,23 @@ function audioView(sources: AudioSource[], sequence: Span[]): AudioSource {
         lastBefore(spans, (s) => Math.round(s.offset * sampleRate) <= from),
       )
       for (; index < spans.length; index++) {
-        const span = spans[index],
-          source = sources[span.asset]
-        const start = Math.round(span.offset * sampleRate),
-          stop = Math.round(span.stop * sampleRate)
+        const [start, stop] = edges(index)
         if (start >= to) break
         const a = Math.max(start, from),
           b = Math.min(stop, to)
         if (b <= a) continue
-        const rate = source.sampleRate
-        const offset = Math.round(span.start * sampleRate) + a - start
-        // A verified, slightly shorter decode can have a few missing samples
-        // at EOF. Leave silence there on every read, even across a page edge.
-        const end = Math.min(offset + b - a, Math.round((source.length * sampleRate) / rate))
-        if (end <= offset) continue
-        const pad = rate === sampleRate ? 0 : PAD + 1
-        const first = Math.floor((offset * rate) / sampleRate) - pad,
-          last = Math.ceil((end * rate) / sampleRate) + pad
-        const lo = Math.max(first, Math.round(span.start * rate), 0)
-        const hi = Math.min(last, Math.round(span.end * rate), source.length)
-        if (hi <= lo) continue
-        const raw = await source.read(lo, hi)
-        if (raw.length !== source.numberOfChannels || raw.some((c) => c.length !== hi - lo)) throw invalid()
-        if (pad && !rates.has(rate)) rates.set(rate, converter(rate, sampleRate))
-        const planes = raw.map((plane) => {
-          if (!pad && lo === first && hi === last) return plane
-          const extended = new Float32Array(last - first)
-          extended.set(plane, lo - first)
-          extended.fill(plane[0], 0, lo - first)
-          extended.fill(plane[plane.length - 1], hi - first)
-          return pad ? rates.get(rate)!(extended, first, offset, end) : extended
-        })
-        for (let channel = 0; channel < out.length; channel++) {
-          const data = planes[planes.length === 1 ? 0 : channel]
-          if (!data) continue
+        const planes = await piece(index, a, b)
+        // Everything that is heard goes through the mixer, which fades from one
+        // recording to the next. Here only avoid a click in the plain sound.
+        const edge = Math.min(Math.floor((stop - start) / 2), Math.round(sampleRate * 0.002))
+        planes.forEach((plane, channel) => {
           const dest = out[channel]
-          dest.set(data, a - from)
-          // De-click hard joins in a non-linear sequence without changing
-          // duration, using only samples that actually belong to that slice.
-          const edge = Math.min(Math.floor((stop - start) / 2), Math.round(sampleRate * 0.002))
+          dest.set(plane, a - from)
           if (index > 0)
             for (let i = a; i < Math.min(b, start + edge); i++) dest[i - from] *= (i - start) / edge
           if (index + 1 < spans.length)
             for (let i = Math.max(a, stop - edge); i < b; i++) dest[i - from] *= (stop - i - 1) / edge
-        }
+        })
       }
       return out
     },

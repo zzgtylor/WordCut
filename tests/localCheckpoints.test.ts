@@ -140,6 +140,42 @@ test('a resumed preview continuation remains on absolute times and skips complet
   assert.ok(words.length && words.every((w) => w.start >= 80))
 })
 
+test('a resumed job keeps the marks for unreadable voice, and a failed job starts over', async (t) => {
+  let fail = true
+  let runs = 0
+  let stop: AbortController | undefined
+  class Stub {
+    onmessage?: (event: { data: AsrResponse }) => void
+    postMessage(msg: AsrRequest) {
+      const send = (data: AsrResponse) => queueMicrotask(() => this.onmessage?.({ data }))
+      if (msg.type === 'load') return send({ type: 'result', chunks: [] })
+      runs++
+      if (stop && runs === 2) return stop.abort()
+      if (fail) return send({ type: 'result', chunks: [], unread: [[0, 22]], skipped: true })
+      send({ type: 'result', chunks: [{ text: 'at' + msg.pcm[0], timestamp: [3, 4] }], unread: [[4, 22]] })
+    }
+    terminate() {}
+  }
+  replace(t, 'document', { baseURI: 'https://example.org/WordCut/' })
+  replace(t, 'Worker', Stub)
+  const options = { mediaHash, model: 'base' as const, device: 'cpu' as const }
+  await assert.rejects(transcribeLocal(audio, options), /unreliable/i)
+  assert.equal(runs, 3)
+  // The retry must read the recording again instead of returning nothing.
+  await assert.rejects(transcribeLocal(audio, options), /unreliable/i)
+  assert.equal(runs, 6)
+
+  fail = false
+  const whole = await transcribeLocal(audio, options)
+  assert.equal(whole[1].reviewBefore, true)
+  runs = 0
+  stop = new AbortController()
+  await assert.rejects(transcribeLocal(audio, { ...options, signal: stop.signal }), { name: 'AbortError' })
+  stop = undefined
+  assert.deepEqual(await transcribeLocal(audio, options), whole)
+  assert.equal(runs, 4)
+})
+
 test('unavailable IDB cannot stop recognition; pending hash never stalls a trial', async (t) => {
   replace(t, 'indexedDB', undefined)
   const { reads } = workers(t)
@@ -161,8 +197,13 @@ test('damaged or missing windows invalidate the suffix only, and a stale tab can
   assert.equal(await first.save(slices[1], []), false)
   assert.equal(await first.clear(), false)
   assert.equal(await second.save(slices[1], [{ ...word, start: 18, end: NaN }]), true)
-  const third = await open()
+  let third = await open()
   assert.equal(third.from, 20)
+  for (const bad of [[['18', '19']], [[18, 19, 20]], [[19, 18]], [[18, 99]], [[NaN, 19]]] as unknown[]) {
+    assert.equal(await third.save(slices[1], [], undefined, bad as [number, number][]), true)
+    third = await open()
+    assert.equal(third.from, 20, JSON.stringify(bad))
+  }
   await third.save(slices[1], [])
   const fourth = await open()
   assert.equal(fourth.from, 40)
@@ -269,29 +310,30 @@ test('a stalled checkpoint transaction aborts instead of writing a late window',
   assert.deepEqual(next.words, [])
 })
 
-test('a failed alignment keeps the last complete checkpoint including untimed fragments', async (t) => {
+test('an unusable decode keeps the last complete checkpoint including untimed fragments', async (t) => {
   let run = 0
   class Stub {
     onmessage?: (event: { data: AsrResponse }) => void
     postMessage(msg: AsrRequest) {
       const send = (data: AsrResponse) => queueMicrotask(() => this.onmessage?.({ data }))
       if (msg.type === 'load') return send({ type: 'result', chunks: [] })
+      if (++run > 1) return send({ type: 'error' })
       send({
         type: 'result',
-        chunks:
-          ++run === 1
-            ? [
-                { text: 'Hello', timestamp: [0.5, 1.2] },
-                { text: 'world', timestamp: [1.2, null] },
-              ]
-            : [{ text: 'Hi', timestamp: [3, 3] }],
+        chunks: [
+          { text: 'Hello', timestamp: [0.5, 1.2] },
+          { text: 'world', timestamp: [1.2, null] },
+        ],
       })
     }
     terminate() {}
   }
   replace(t, 'document', { baseURI: 'https://example.org/WordCut/' })
   replace(t, 'Worker', Stub)
-  await assert.rejects(transcribeLocal(audio, { mediaHash, device: 'cpu' }), /timing/)
+  await assert.rejects(
+    transcribeLocal(audio, { mediaHash, device: 'cpu' }),
+    /本地转写失败|transcription failed/,
+  )
   const saved = await openCheckpoint(mediaHash, 'auto', 'tiny', 0, 60, 'A')
   assert.equal(saved.from, 20)
   assert.deepEqual(saved.words, [{ text: 'Hello world', start: 0.5, end: 1.2, speaker: 'A' }])
@@ -305,4 +347,37 @@ test('a checkpoint replays the punctuation heard in the next overlap exactly onc
   await job.save(slices[0], [end])
   await job.save(slices[1], [{ ...end, text: 'end.' }, next])
   for (let i = 0; i < 2; i++) assert.deepEqual((await open()).words, [{ ...end, text: 'end.' }, next])
+})
+
+test('an unusable window cannot decide the language of a resumed job', async (t) => {
+  const stop = new AbortController()
+  const loads: unknown[] = []
+  let runs = 0
+  class Stub {
+    onmessage?: (event: { data: AsrResponse }) => void
+    postMessage(msg: AsrRequest) {
+      const send = (data: AsrResponse) => queueMicrotask(() => this.onmessage?.({ data }))
+      if (msg.type === 'load') {
+        loads.push(msg.detectedLanguage)
+        return send({ type: 'result', chunks: [] })
+      }
+      if (++runs === 1)
+        return send({
+          type: 'result',
+          chunks: [],
+          unread: [[0, 22]],
+          skipped: true,
+          detectedLanguage: 'en',
+        })
+      if (runs === 2) return stop.abort()
+      send({ type: 'result', chunks: [{ text: 'hi', timestamp: [3, 4] }] })
+    }
+    terminate() {}
+  }
+  replace(t, 'document', { baseURI: 'https://example.org/WordCut/' })
+  replace(t, 'Worker', Stub)
+  const options = { mediaHash, model: 'base' as const, device: 'cpu' as const }
+  await assert.rejects(transcribeLocal(audio, { ...options, signal: stop.signal }), { name: 'AbortError' })
+  await transcribeLocal(audio, options)
+  assert.deepEqual(loads, [undefined, undefined])
 })

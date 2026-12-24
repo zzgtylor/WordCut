@@ -1,4 +1,4 @@
-import { defineConfig } from '@playwright/test'
+import { defineConfig, devices } from '@playwright/test'
 
 const executablePath = process.env.WORDCUT_CHROME
 const url = 'http://127.0.0.1:4198/WordCut/'
@@ -14,11 +14,22 @@ export default defineConfig({
     locale: 'en-US',
     actionTimeout: 15000,
     navigationTimeout: 20000,
-    channel: executablePath ? undefined : 'chrome',
-    launchOptions: { executablePath, args: process.env.CI ? ['--disable-webgpu'] : [] },
     screenshot: 'only-on-failure',
     viewport: { width: 1366, height: 768 },
   },
+  projects: [
+    {
+      name: 'chrome',
+      testIgnore: 'compat.spec.ts',
+      use: {
+        channel: executablePath ? undefined : 'chrome',
+        launchOptions: { executablePath, args: process.env.CI ? ['--disable-webgpu'] : [] },
+      },
+    },
+    // Safari's engine. Run `npx playwright install webkit` once.
+    { name: 'webkit', testMatch: 'compat.spec.ts', use: { ...devices['Desktop Safari'], locale: 'en-US' } },
+    { name: 'phone', testMatch: 'compat.spec.ts', use: { ...devices['iPhone 15'], locale: 'en-US' } },
+  ],
   webServer: {
     command: 'npm run preview -- --base /WordCut/ --host 127.0.0.1 --port 4198 --strictPort',
     url,

@@ -1,6 +1,7 @@
-import { useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import type { History } from './edl'
 import type { Track } from './project'
+import { keepStorageOnce } from './storage'
 import {
   checkDraftRevision,
   DraftConflict,
@@ -109,6 +110,11 @@ export function useDrafts(track: Track, history: History, initialId: string | un
       document.removeEventListener('visibilitychange', visible)
     }
   }, [state, session])
+  const keep = state.status === 'saved' && !track.demo
+  useEffect(() => {
+    // Wait until there is a real project to protect. Demos can be reloaded.
+    if (keep) void keepStorageOnce()
+  }, [keep, session])
   return {
     id: session.id,
     ...state,

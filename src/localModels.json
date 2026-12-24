@@ -27,6 +27,34 @@
         "tokenizer.json": "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566",
         "tokenizer_config.json": "2a4c4281cf9f51ac6ccc406fdc711a087afe6530f671fa7b80953edc498275ce"
       }
+    },
+    "sense": {
+      "name": "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+      "revision": "2365baeacb507f821a0c8120fcee3d484dba7a07",
+      "bytes": 239549735,
+      "files": {
+        "model.int8.onnx": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+        "tokens.txt": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"
+      },
+      "tokenBytes": 315894
+    }
+  },
+  "voice": {
+    "name": "onnx-community/wespeaker-voxceleb-resnet34-LM",
+    "revision": "6a61a1833ff2583aabeba044f5c8221f00b67ceb",
+    "bytes": 6685543,
+    "files": {
+      "config.json": "4a65a1544d2085d7819632f130583d83f6815f49ef6c8ba6c8eb460bd4085041",
+      "onnx/model_quantized.onnx": "f73f647730ae440ae411c2241290f42ff5b2106dd3176c897fe6fbb1950d5393",
+      "preprocessor_config.json": "a81bbded0530b1bf5c3d395d2c5c7c266686e348be5989171290ace960f24ec2"
+    }
+  },
+  "speech": {
+    "name": "onnx-community/silero-vad",
+    "revision": "e71cae966052b992a7eca6b17738916ce0eca4ec",
+    "bytes": 639335,
+    "files": {
+      "onnx/model_quantized.onnx": "982c96dc518784fb9d19bc7f56cc8252473b020e4f2099f32049e4ad0b3b43e7"
     }
   },
   "runtime": {

@@ -11,6 +11,7 @@
     "test:tools": "node --test tools/*.test.mjs",
     "schemas": "node --import tsx scripts/build-tools.mjs --write-schemas",
     "build": "tsc --noEmit && vite build",
+    "check:langsmith": "node --import tsx scripts/checkLangsmith.ts",
     "eval:rough": "node --import tsx scripts/eval-rough.ts",
     "test": "node --import tsx --test tests/*.test.ts",
     "preview": "vite preview",
@@ -18,17 +19,20 @@
     "prepare:local": "node scripts/prepare-local.mjs",
     "predev": "npm run prepare:local",
     "prebuild": "npm run prepare:local",
-    "test:browser": "playwright test"
+    "test:browser": "playwright test --project=chrome",
+    "test:safari": "playwright test --project=webkit --project=phone"
   },
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",
     "@google/genai": "3.9.0",
+    "@hevcjs/mediabunny-plugin": "0.2.0",
     "@huggingface/transformers": "3.8.1",
     "@mediabunny/aac-encoder": "1.66.7",
     "@noble/hashes": "^2.5.0",
     "@tanstack/react-virtual": "^3.14.34",
     "lucide-react": "^0.563.0",
     "mediabunny": "^1.66.7",
+    "onnxruntime-web": "1.22.0-dev.20250409-89f8206ba4",
     "opencc-js": "1.4.2",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
@@ -50,5 +54,9 @@
     "vite": "^7.3.1",
     "zod": "4.6.7"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "overrides": {
+    "sharp": "0.35.6",
+    "tar": "8.1.12"
+  }
 }

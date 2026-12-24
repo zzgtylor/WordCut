@@ -292,13 +292,15 @@ export async function transcribe(
       try {
         await client.files.delete({ name, config: { httpOptions: { timeout: 8000 } } })
       } catch {
-        if (!signal.aborted)
-          (onWarning ?? onStatus)(
-            tr(
-              '未能确认云端文件已删除。Google Files 会在上传后 48 小时自动清理。',
-              'Could not confirm remote file removal. Google Files deletes uploads after 48 hours.',
-            ),
-          )
+        // The upload may still exist after a cancel too. Progress text is
+        // stale by then, so use only the dedicated warning channel.
+        const warn = onWarning ?? (signal.aborted ? undefined : onStatus)
+        warn?.(
+          tr(
+            '未能确认云端文件已删除。Google Files 会在上传后 48 小时自动清理。',
+            'Could not confirm remote file removal. Google Files deletes uploads after 48 hours.',
+          ),
+        )
       }
     }
     signal.throwIfAborted()

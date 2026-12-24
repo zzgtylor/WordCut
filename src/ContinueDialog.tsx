@@ -8,6 +8,7 @@ import { recognitionText } from './recognitionText'
 import { completeHistory } from './partial'
 import { inspectGaps } from './intake'
 import { transcribeLocal, preferredDevice } from './localAsr'
+import { usableModel } from './localModel'
 import { clearCheckpoints, type PendingCheckpoints } from './localCheckpoint'
 import type { History } from './edl'
 
@@ -44,7 +45,8 @@ export function ContinueDialog({
           device: attempt ? 'cpu' : preferredDevice(),
           startSeconds: partial.seconds,
           language: partial.language,
-          model: partial.model,
+          // Previews made before v0.4.1 used Tiny without naming it.
+          model: usableModel(partial.model ?? 'tiny'),
           mediaHash: track.hash,
           onProgress: (text) => {
             if (!signal.aborted) setStatus(text)

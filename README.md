@@ -16,7 +16,7 @@
 
 ## Try your own file
 
-1. Drop a recording or video with sound into [WordCut](https://zzgtylor.github.io/WordCut/). Keep **On device** selected. Base is the default. Choose Tiny for a faster first pass. The first local run needs about 65 MB for Tiny or 101 MB for Base, including shared runtime files.
+1. Drop a recording or video with sound into [WordCut](https://zzgtylor.github.io/WordCut/). Keep **On device** selected. Whisper Base is the default in English. For Chinese, Cantonese, Japanese or Korean choose SenseVoice, which is the default on computers when the interface is Chinese. Tiny is the smallest. The first local run needs about 65 MB for Tiny, 101 MB for Base or 261 MB for SenseVoice, including shared runtime files.
 2. Choose **Transcribe locally** for the whole recording or **Try 60 s** for the first minute. Leave **Preview rough cut after transcription** checked to review suggestions automatically. Listen to each suggestion and uncheck anything you want to keep.
 3. Apply the cuts and choose **Export**. Use **MP4** for a video, or **MP3** for a podcast. You can undo the entire rough cut in one step.
 
@@ -58,14 +58,14 @@ Use a recent desktop browser over HTTPS or localhost. Choose one or more recordi
 
 ### Local transcription
 
-The default **On device** mode runs multilingual Whisper Base. Tiny is faster and uses less memory. Test both on the first minute before choosing. Select **Chinese · Simplified** to convert the local transcript to simplified Chinese. Auto-detect preserves the model’s spelling. Download progress includes an estimate once the browser has measured its speed. Longer transcriptions estimate the remaining time from completed windows. A failed local run never switches to Gemini automatically. CPU compatibility mode uses WebAssembly by default. Choose **Try WebGPU** to attempt acceleration with CPU fallback. The browser caches model files when storage is available. A slow device or a noisy recording is a good reason to try **the first 60 seconds** before committing to a long job.
+The default **On device** mode offers multilingual Whisper Base and Tiny, and SenseVoice for Chinese, Cantonese, Japanese, Korean and English. On public Mandarin recordings SenseVoice made far fewer mistakes than Base and was faster. [See the measurements](./docs/evaluate-asr.md). No model is free of errors, so check names and numbers. A small voice detector marks speech that has no words, so you can listen before you cut there. If part of a recording cannot be read, the rest is kept and the gap is marked for listening. Select **Chinese · Simplified** to convert the local transcript to simplified Chinese. Auto-detect preserves the model’s spelling. Download progress includes an estimate once the browser has measured its speed. Longer transcriptions estimate the remaining time from completed windows. A failed local run never switches to Gemini automatically. CPU compatibility mode uses WebAssembly by default. Choose **Try WebGPU** to attempt acceleration with CPU fallback. The browser caches model files when storage is available. A slow device or a noisy recording is a good reason to try **the first 60 seconds** before committing to a long job.
 
 - With **Try 60 s**, WordCut verifies the file in the background after reading the timeline. Start editing the first minute while it finishes. Wait for verification before continuing transcription or saving a draft or JSON backup. Shorter recordings are transcribed in full. **The rest of a longer recording stays in audio and video exports.** WordCut locks that section against cuts until you continue transcription. Captions and text only cover recognized speech.
 - Choose **Continue transcription** to process the rest with your edits and undo history intact. Check the words around the one-minute boundary. A phrase that crosses it may be split.
 - If a long local transcription stops, reopen the same file in the same browser and site with the same language and model, then restart the same operation. For an interrupted continuation, use **Continue transcription** in the saved preview. WordCut can resume at the last saved window. If a later file fails in a batch, try the completed files again with the same settings. Unverified previews do not use checkpoints.
 - Select a phrase and press Enter to correct it in place. When several words share a timestamp, choose **Align words** to separate them, listen and adjust the boundary. New boundaries are estimates. A partial search match shows the affected duration before cutting. [Walk through a precise edit](./docs/studio-preview.md#cut-part-of-a-sentence).
 - Click a word and choose **Correct word** to fix the transcript and captions while keeping the original sound and timestamps. You can undo a correction. A lock on a word marks overlapping speech on one track. Both speakers stay in the transcript.
-- Whisper starts with a single speaker label. Choose **Speakers → Detect speakers** for experimental local grouping or import labeled timings. Review short turns, names and word boundaries by ear. Select a phrase and choose **Retranscribe** to replace only that passage.
+- Whisper starts with a single speaker label. Choose **Speakers → Detect speakers** to group up to 10 voices on this device or import labeled timings. The voice model is about 7 MB, or 28 MB with the shared runtime. [How it was tested](./docs/evaluate-asr.md#speakers). Review short turns, names and word boundaries by ear. Select a phrase and choose **Retranscribe** to replace only that passage.
 
 ### Other ways to import
 
@@ -87,19 +87,19 @@ On your own recording, **Find retakes locally** identifies repeated phrases and 
 
 | Output | Use |
 | --- | --- |
-| MP4 | A finished H.264 / AAC video with audio crossfades and optional styled, burned-in captions. Requires a video source. |
-| WAV / MP3 | 16-bit PCM or 128 kbps MP3 with the same crossfades as preview. Playback speed does not affect exports. |
+| MP4 | A finished H.264 / AAC video with audio crossfades and optional burned-in captions. Keep the original shape or crop to 9:16, 4:5, 1:1 or 16:9. Requires a video source. |
+| WAV / MP3 | 16-bit PCM or 128 kbps MP3 with the same crossfades as preview. Playback speed does not affect exports. Like MP4, they can have less steady noise and an even loudness of −16 LUFS. |
 | SRT / WebVTT | Speaker names and cues timed to the edited audio. |
-| FCPXML 1.10 | Cuts referencing original files for Final Cut Pro and DaVinci Resolve. |
+| FCPXML | Cuts referencing original files for Final Cut Pro and DaVinci Resolve. Version 1.10, or 1.11 for an HDR project (Final Cut Pro 10.6.6 or later). |
 | FCP 7 XML | Separate interchange file for [Premiere](https://helpx.adobe.com/premiere/desktop/organize-media/import-files/migrate-from-final-cut-pro-x.html). |
 | TXT / Show notes | Clean transcript or a timestamped chapter list. |
-| JSON | An edit backup including deletions, timings, source hashes and sequence order. Keep every original file alongside it. |
+| JSON | An edit backup including deletions, timings, source hashes and sequence order. Keep every original file alongside it, or include them in one `.wordcut.zip` package. |
 
 ### Export a finished MP4
 
 Import a video with sound, make a cut and choose **Export → MP4**. The browser must decode your source and encode H.264 through WebCodecs. WordCut uses the browser’s AAC encoder when available and a local software encoder otherwise. Import checks decoding and H.264 support and estimates the uncut file size. Export checks the edited duration and proposes a compatible resolution up to 1080p without upscaling. Smaller options include 720p, 480p and 360p. Original resolution is available when supported. Sizes are estimates and depend on the footage.
 
-MP4 uses a constant frame rate up to 60 fps. Review the first and last cuts on variable-frame-rate phone footage. Studio checks the video sources used in the edit. If the browser cannot decode HEVC, keep the original and use [the CLI](./docs/developers.md) or XML. Browser MP4 is SDR. Use XML to relink HDR originals for grading. Export SRT or WebVTT alongside the video, or enable **Burn captions into MP4** for permanent text. Large videos need a top-level desktop tab with direct file saving.
+MP4 uses a constant frame rate up to 60 fps. Review the first and last cuts on variable-frame-rate phone footage. Studio checks the video sources used in the edit. If the browser cannot decode HEVC, WordCut loads its own decoder. It is slower than the built-in one, so try a short clip first or use [the CLI](./docs/developers.md). MP4 is SDR by default. For one HDR source, **Color** also offers HDR where the browser can encode it. **HDR · HEVC** plays in QuickTime and on Apple devices. It stores 8 bits per color. **HDR · VP9** is 10-bit and plays in Chrome, not in QuickTime. Both keep the source size and can have burned-in captions. FCPXML exports an HDR timeline, so Final Cut Pro keeps the look of the originals for grading. Export SRT or WebVTT alongside the video, or enable **Burn captions into MP4** for permanent text. Large videos need a top-level desktop tab with direct file saving.
 
 To try the same edit with known timings, import [before.mp4](./public/examples/before.mp4) and [words.json](./public/examples/words.json) together. [Follow the manual cut](./docs/case-study.md#repeat-the-edit), then export MP4. The published comparison clip was assembled separately with FFmpeg.
 
@@ -113,7 +113,7 @@ For XML, check the detected frame rate and enter the original file’s absolute 
 
 The Studio preview reads EDL v1–v5. Simple edits use v2, first-minute previews use v3 and recovered projects can use v4. Rearranged or joined projects use **v5**. Reopen v5 in this preview with the original files. Use the preview to retain fine trims and other new edit metadata. [Recover an older MP3 project](./docs/v0.4.1.md#recover-an-older-mp3-edit).
 
-The app has no application server. IndexedDB normally stores media, transcripts, edits and up to 100 undo steps on this device. If you see **Edits saved**, the browser could only cache some or none of the media. Keep every original. After reload, choose the originals in **Drafts**. WordCut verifies their size and SHA-256. If saving times out, back up JSON before refreshing. Saving a JSON file leaves the draft status unchanged.
+The app has no application server. IndexedDB normally stores media, transcripts, edits and up to 100 undo steps on this device. If you see **Edits saved**, the browser could only cache some or none of the media. Keep every original. After reload, choose the originals in **Drafts**. WordCut verifies their size and SHA-256. The same step restores your edits if the browser has cleared the cached media. With enough free space, WordCut keeps the chosen originals so you are not asked again. **Drafts** shows the estimated space left and whether the browser may clear drafts by itself. If saving times out, back up JSON before refreshing. Saving a JSON file leaves the draft status unchanged.
 
 Keep the originals and a private JSON backup before closing a temporary session, switching devices or clearing site data. JSON includes deleted words. The system clipboard gets retained text only. The project has its own temporary media clipboard.
 
@@ -132,9 +132,11 @@ npm ci
 npm run dev
 ```
 
-Open the URL printed by Vite. Both `npm run dev` and `npm run build` prepare the local speech assets. The first build needs network access to fetch the pinned [Whisper Tiny](https://huggingface.co/Xenova/whisper-tiny/tree/5332fcc35e32a33b86612b9a57a89be7906102b1) and [Whisper Base](https://huggingface.co/Xenova/whisper-base/tree/64da57285918e20ea79ea5c88eed7197933abaa8) assets. The browser only loads the selected model. The [setup script](./scripts/prepare-local.mjs) verifies each model file by SHA-256. Run `npm run prepare:local` to prepare them separately.
+Open the URL printed by Vite. Both `npm run dev` and `npm run build` prepare the local speech assets. The first build needs network access to fetch the pinned [Whisper Tiny](https://huggingface.co/Xenova/whisper-tiny/tree/5332fcc35e32a33b86612b9a57a89be7906102b1), [Base](https://huggingface.co/Xenova/whisper-base/tree/64da57285918e20ea79ea5c88eed7197933abaa8), [SenseVoice Small](https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/2365baeacb507f821a0c8120fcee3d484dba7a07), [Silero VAD](https://huggingface.co/onnx-community/silero-vad/tree/e71cae966052b992a7eca6b17738916ce0eca4ec) and [WeSpeaker](https://huggingface.co/onnx-community/wespeaker-voxceleb-resnet34-LM/tree/6a61a1833ff2583aabeba044f5c8221f00b67ceb) assets, about 370 MB in total. The browser only loads the selected model. For a smaller site, name the models to include, for example `WORDCUT_MODELS=base npm run build` for about 119 MB instead of 402 MB. SenseVoice has [its own license](./public/licenses/FunASR-model-license.txt), which is neither MIT nor Apache. Read it before you host the model. The [setup script](./scripts/prepare-local.mjs) verifies each model file by SHA-256. Run `npm run prepare:local` to prepare them separately.
 
 The **EN / 中文** switch remembers your preference. Click a speaker’s name to update every paragraph and caption for that speaker. Use **⌘ / Ctrl + Z** to undo, **⌘ / Ctrl + Shift + Z** to redo, **⌘ / Ctrl + F** to search and **?** for shortcuts. Selecting deleted words and pressing Backspace restores them.
+
+**Optional LangSmith metrics (local development only).** Off by default. Use a trusted, private loopback server. Set `WORDCUT_LANGSMITH_API_KEY` securely in the server process, `WORDCUT_LANGSMITH_TRACING=true`, and `WORDCUT_LANGSMITH_REGION` to `us`, `eu`, `apac` or `aws` (AWS US). Set `WORDCUT_LANGSMITH_WORKSPACE_ID` for a key spanning multiple workspaces. Start `npm run dev -- --host 127.0.0.1`. Never put credentials in `VITE_*`. Each local transcription can send model, language setting, rounded media length, word count, timing and status to the `wordcut` project, not file names, media, transcript or error text. Check `wordcut.transcribe_local` in LangSmith; uploads are best effort. Restart without the flag to stop. To check a key first, run `npm run check:langsmith` in a terminal. It asks for the region and the key without showing or storing it, sends one made-up run and says whether LangSmith accepted it. Production builds and preview servers do not enable this integration.
 
 ## Automate an edit
 
@@ -146,6 +148,8 @@ Use the [JavaScript SDK, Python package, CLI or local MCP tools](./docs/develope
 npm run build:tools
 node build/wordcut/cli.js export examples/two-takes.json --format srt
 ```
+
+To rough cut a whole folder, or to let an assistant prepare a cut, see [batch cuts and assistants](./docs/agents.md).
 
 The resulting subtitles run for three seconds. Use [Docker](./docs/developers.md#docker) to self-host Studio or render local files with FFmpeg. Keep the original files and [Studio EDL](./schemas/edl-v5.schema.json) together to reopen an edit.
 
@@ -161,7 +165,7 @@ npm run build
 npm run test:browser
 ```
 
-The browser tests use the production build at `localhost:4198` and the bundled recordings. They require no API key. By default, Playwright starts the installed stable version of Google Chrome. To use Chrome for Testing, set `WORDCUT_CHROME=/absolute/path/to/chrome` before running `npm run test:browser`. For manual testing, use `npm run preview`.
+The browser tests use the production build at `localhost:4198` and the bundled recordings. They require no API key. By default, Playwright starts the installed stable version of Google Chrome. To use Chrome for Testing, set `WORDCUT_CHROME=/absolute/path/to/chrome` before running `npm run test:browser`. To check the core path in Safari's engine on a desktop and a phone screen, run `npx playwright install webkit` once and then `npm run test:safari`. For manual testing, use `npm run preview`.
 
 To self-host, publish all of `dist/`, including `models/` and `ort/`, on a static host over HTTPS. Serve `.wasm` as `application/wasm` and `.mjs` as JavaScript. Relative paths support subdirectories. To package committed source, write the archive outside the project.
 
@@ -175,7 +179,7 @@ The Gemini tests use simulated responses. See [third-party notices and synthetic
 
 | Editor | Transcription path | Video delivery |
 | --- | --- | --- |
-| WordCut | Local Whisper Tiny or Base, timed JSON, SRT, WebVTT or optional Gemini | MP4 in compatible browsers, FCPXML or FCP 7 XML |
+| WordCut | Local Whisper or SenseVoice, timed JSON, SRT, WebVTT or optional Gemini | MP4 in compatible browsers, FCPXML or FCP 7 XML |
 | Descript | Built-in transcription of uploaded media | MP4 and timeline exports on eligible plans |
 | Adobe Premiere | Offline with installed language packs | MP4 or continue in the Premiere sequence |
 | Kdenlive | Local Vosk or Whisper after setup | MP4 and OpenTimelineIO interchange |
@@ -208,14 +212,14 @@ Can you test a short timeline in your video editor, or share a case where a fill
 
 ### 用自己的素材试剪
 
-1. 拖入录音或带音轨的 MP4、MOV，保留默认的本地转写。默认选用 Whisper Base，首次加载约 101 MB。也可选更快的 Tiny，首次加载约 65 MB。下载时会显示进度和预计等待时间，浏览器会在存储允许时缓存。默认使用 CPU 兼容模式。也可选用 WebGPU 加速，运行失败时回到 CPU。
+1. 拖入录音或带音轨的 MP4、MOV，保留默认的本地转写。中文界面在电脑上默认选用 SenseVoice，首次加载约 261 MB，中文错字比 Whisper Base 少得多，也更快。手机默认选用 Base，首次加载约 101 MB。Tiny 最小，约 65 MB。任何模型都会出错，请核对人名和数字。[实测结果](./docs/evaluate-asr.md#中文)。下载时会显示进度和预计等待时间，浏览器会在存储允许时缓存。默认使用 CPU 兼容模式。也可选用 WebGPU 加速，运行失败时回到 CPU。
 2. 可自动识别语言，也可指定「中文 · 简体」或英语。选「试剪前 60 秒」先检查人名、数字和剪口。打开时间轴后，后台会同步校验原片。校验完成后才可保存草稿、备份和续转。点「继续转写」会保留已做的修改和撤销记录。**未转写的尾段会锁定，并保留在导出的音视频中。** 字幕和文稿只覆盖已识别的讲话。
 3. 保留默认勾选的「转写后预览智能粗剪」，就能在转写完成时直接查看建议。先听效果，再勾选要应用的修改。想手动剪时，关闭预览即可。
 4. 导入视频后，在编辑器或智能粗剪中按文稿跳转，画面会跟随试听。导入时会检查编解码器并估计成片大小。「导出 → MP4」会按剪后时长重新估算。浏览器需要能解码原片并通过 WebCodecs 编码 H.264，音频采用 AAC。默认最高 1080p，不会放大小画面。也可选 720p、480p、360p 或设备支持的原始分辨率。字幕可单独导出，也可调整颜色、字号和位置后烧录到 MP4。
 
 长录音本地转写中断后，在同一浏览器和站点重新导入原片，选择相同模型和语言并重新启动相同任务，可从上次保存的片段接续。如果中断的是试剪后的续转，请打开试剪草稿再点「继续转写」。批量导入中途失败，可用原来的设置重新导入已识别的素材。浏览器最多保留 8 个任务的部分或完整文字和时间戳，超出后可能重新计算。编辑器接收结果后会请求清理断点，存储异常时清理可能延迟。下次启动可接续任务时，会清理超过 7 天的断点。
 
-本地转写初始使用一位说话人，可在「说话人 → 自动区分」中按音色分组并逐段试听。该功能仍在试验中。自动转写有时会输出繁体字或把几个汉字合成一个词。选择「中文 · 简体」会将本地识别结果转为简体。识别失败时不会自动改用 Gemini。已有逐词 JSON 或 SRT、VTT 字幕时，可和原片一起导入，跳过模型下载。字幕默认按整句剪辑，选中一句可局部重新转写。也可以选择 Gemini，输入自己的密钥并确认上传音轨。该模式支持最长 8 小时的素材，仅对不超过 15 分钟的录音请求说话人识别。
+本地转写初始使用一位说话人，可在「说话人 → 自动区分」中用本机声纹模型分组，最多 10 人，再逐段试听核对。个别片段无法识别时，会保留其余文稿，并标出需要试听的空白。自动转写有时会输出繁体字或把几个汉字合成一个词。选择「中文 · 简体」会将本地识别结果转为简体。识别失败时不会自动改用 Gemini。已有逐词 JSON 或 SRT、VTT 字幕时，可和原片一起导入，跳过模型下载。字幕默认按整句剪辑，选中一句可局部重新转写。也可以选择 Gemini，输入自己的密钥并确认上传音轨。该模式支持最长 8 小时的素材，仅对不超过 15 分钟的录音请求说话人识别。
 
 ### 一键智能粗剪
 
@@ -233,11 +237,13 @@ Can you test a short timeline in your video editor, or share a case where a fill
 
 欢迎参加[随机盲听](https://zzgtylor.github.io/WordCut/listening.html)，或在[两分钟试剪讨论](https://github.com/zzgtylor/WordCut/discussions/21)中分享结果，无需上传录音。[桌面实测](./docs/benchmarks.md)覆盖 Safari 和 Chrome 中 1、3、8 小时的 WAV、MP3，以及 iPhone 12 Pro、Pixel 6 Pro、Galaxy A3 和 Redmi S2 拍摄的 5 份横竖屏原片。手机浏览器和更多机型仍需验证。[Final Cut Pro 实测](./docs/edit-safety.md#final-cut-pro-round-trip)使用合成固定帧率竖屏视频，重连后 270 帧逐帧匹配。
 
-[开发者指南](./docs/developers.md#中文快速上手) 提供 JS/TS、Python、命令行、MCP 和 Docker 示例。用同一份 [JSON 任务](./examples/two-takes.json) 可复现剪点、生成字幕、在本机渲染成片，并将工程带回网页继续剪辑。
+[开发者指南](./docs/developers.md#中文快速上手) 提供 JS/TS、Python、命令行、MCP 和 Docker 示例。用同一份 [JSON 任务](./examples/two-takes.json) 可复现剪点、生成字幕、在本机渲染成片，并将工程带回网页继续剪辑。批量粗剪和配合 AI 助手的用法见[这份说明](./docs/agents.md#中文)。
 
 ### 本地启动与试剪
 
-安装 Node.js 24，在项目根目录执行 `npm ci` 和 `npm run dev`，打开终端显示的本地地址。首次启动或构建会联网拉取并校验模型文件，也可以提前执行 `npm run prepare:local`。首次打开会按浏览器语言显示界面，顶栏可切换中英文。通过「导入」可以随时打开两段免密钥示例。未配置密钥时，示例的 AI 工具直接使用本地预置结果。英文示例标出「Wait, let me start over.」，中文示例标出迟疑语气词。播客章节会跟随剪辑后的时间轴更新。
+**LangSmith 指标仅限本机开发，默认关闭。** 在受信任的本机进程中安全设置 `WORDCUT_LANGSMITH_API_KEY`、`WORDCUT_LANGSMITH_TRACING=true` 和工作区对应的 `WORDCUT_LANGSMITH_REGION`（`us`、`eu`、`apac` 或 AWS 美国区 `aws`）；多工作区密钥另设 `WORDCUT_LANGSMITH_WORKSPACE_ID`。运行 `npm run dev -- --host 127.0.0.1`。密钥不要放在 `VITE_*` 中。本地转写只向 `wordcut` 项目发送模型、语言设置、取整后的媒体时长、词数、计时和状态，不发送文件名、媒体、文稿或错误原文。请在 LangSmith 中核对 `wordcut.transcribe_local`，上报失败不影响转写。移除开关后重启即可关闭。想先验证密钥，可在终端运行 `npm run check:langsmith`，按提示输入区域和密钥（不显示、不保存），它会发送一条虚构的测试记录并告诉你 LangSmith 是否接受。生产构建和预览服务不启用此功能。
+
+安装 Node.js 24，在项目根目录执行 `npm ci` 和 `npm run dev`，打开终端显示的本地地址。首次启动或构建会联网拉取并校验模型文件，也可以提前执行 `npm run prepare:local`。想缩小自托管网站，可指定要包含的模型，例如 `WORDCUT_MODELS=base npm run build`，体积从约 402 MB 降到约 119 MB。SenseVoice 使用[单独的许可协议](./public/licenses/FunASR-model-license.txt)，不是 MIT 或 Apache，托管前请先阅读。首次打开会按浏览器语言显示界面，顶栏可切换中英文。通过「导入」可以随时打开两段免密钥示例。未配置密钥时，示例的 AI 工具直接使用本地预置结果。英文示例标出「Wait, let me start over.」，中文示例标出迟疑语气词。播客章节会跟随剪辑后的时间轴更新。
 
 1. 拖选一段口误，按 **Backspace** 删除，再选中删除线文字按同一个键即可恢复。按 **空格** 试听，按 **⌘ / Ctrl + Z** 撤销。
 2. 「缩短停顿」默认将超过 0.8 秒且不超过 5 秒的空白压到 0.3 秒，可改为 0.25 或 0.2 秒。更长、识别时间有冲突或检测到明显声音的空白，请逐段试听并勾选。点击已缩短的停顿可单独还原。批量删语气词默认只选呃、额、嗯、um、uh，并保护独立应答和粤语否定词。就是、然后、那个需要手动勾选。
@@ -246,15 +252,17 @@ Can you test a short timeline in your video editor, or share a case where a fill
 
 ### 交付与备份
 
-- 播客可导出含交叉淡化的 WAV、128 kbps MP3、净稿和带时间戳的章节。SRT、WebVTT 字幕均使用剪辑后的时间。
+- 播客可导出含交叉淡化的 WAV、128 kbps MP3、净稿和带时间戳的章节。SRT、WebVTT 字幕均使用剪辑后的时间。导出音视频时可以降低持续的底噪，把响度统一到 −16 LUFS。
+- MP4 可以裁成 9:16、4:5、1:1 或 16:9，字幕有现成模板。裁切位置对整段视频生效，不会自动跟随人物。
+- 换电脑继续剪时，在「导出 → JSON」勾选「把原片一起打包」，再到另一台电脑的「导入」里选这个 `.wordcut.zip`。包里有完整原片和已删内容，请当作私人文件。
 - 直接导出的 MP4 采用最高 60 fps 的恒定帧率。需要在桌面软件里继续精剪时，可导出 FCPXML，Premiere 请另选 XML。请核对帧率，导入后按需重新链接原片。时间轴按恒定帧率、零起始时码处理，包含剪点。想保留相同的淡化效果，可将导出的 WAV 放在时间轴起点并静音原轨。变帧率、相机时码和不同剪辑软件版本都需要用短片复核。剪映专业版的时间轴直导尚未验证。
-- 草稿通常在当前浏览器中保存原片、文稿与最多 100 步撤销记录。看到「剪辑已保存」时，有原片尚未缓存，请保留所有原片，重开草稿时重新选择，编辑器会核对大小和 SHA-256。保存超时时结果尚未确认，请先备份 `.wordcut.json` 再刷新。关闭临时会话或跨设备前也要备份。JSON 含已删文字，不含媒体和密钥。常规项目用 v2，试剪用 v3，部分恢复过尾段的项目用 v4。重排和多素材工程使用 v5。请用本预览版打开 v5 和包含剪口微调的工程，保留每份原始素材。预览版兼容 v1 至 v4。
+- 草稿通常在当前浏览器中保存原片、文稿与最多 100 步撤销记录。看到「剪辑已保存」时，有原片尚未缓存，请保留所有原片，重开草稿时重新选择，编辑器会核对大小和 SHA-256。浏览器清掉原片缓存时也用同样方式恢复剪辑。空间充足时会重新存下选好的原片，下次不必再选。草稿箱会显示估计的剩余空间，以及浏览器是否可能自动清理。保存超时时结果尚未确认，请先备份 `.wordcut.json` 再刷新。关闭临时会话或跨设备前也要备份。JSON 含已删文字，不含媒体和密钥。常规项目用 v2，试剪用 v3，部分恢复过尾段的项目用 v4。重排和多素材工程使用 v5。请用本预览版打开 v5 和包含剪口微调的工程，保留每份原始素材。预览版兼容 v1 至 v4。
 - 复制文稿仅包含保留词。保存失败时可取消切换、重试或导出当前修改的 JSON 备份。旧项目若少了 MP3 尾段，请参考 [0.4.1 恢复步骤](./docs/v0.4.1.md#旧版-mp3-项目恢复)。
-- 超过 0.4 秒的停顿可单独选择。保留词前最多保护 30 毫秒，剪口两侧各借最多 15 毫秒做等功率交叉淡化。末词距结尾超过 120 秒时，尾段会弹窗提示并锁定，请定位试听后单独补转写。
+- 超过 0.4 秒的停顿可单独选择。保留词前最多保护 30 毫秒，剪口两侧各借最多 15 毫秒做等功率交叉淡化，剪在停顿里时最多 80 毫秒。末词距结尾超过 120 秒时，尾段会弹窗提示并锁定，请定位试听后单独补转写。
 - 大文件分段解码并流式计算 SHA-256。一小时以上的素材用 24 kHz 单声道试听，导出时可从兼容的单声道和双声道原片读取，面板会显示实际采样率和声道数。内存下载上限为 400 MB。大音频可直接写盘或暂存到浏览器，空间不足时可在「WAV → 导出范围」按顺序逐段下载。
-- 手机视频导出前会检查成片中用到的素材。浏览器不支持 HEVC 时可用[命令行](./docs/developers.md)或 XML。网页 MP4 输出为 SDR，HDR 调色请用 XML 重连原片。大型视频请用支持直接写盘的桌面浏览器独立标签页。
+- 手机视频导出前会检查成片中用到的素材。浏览器不支持 HEVC 时会改用内置解码器，速度较慢，长视频请先试一小段或用[命令行](./docs/developers.md)。MP4 默认输出 SDR。只用一个 HDR 原片时，浏览器支持的话可在「色彩」中选 HDR：HEVC 版能在 QuickTime 和苹果设备上播放，每种颜色存为 8 位；VP9 版为 10 位，适合 Chrome，QuickTime 不能播放。两种都保留原尺寸，也能烧录字幕。HDR 调色请导出 FCPXML，时间线会设为 HDR，需要 Final Cut Pro 10.6.6 或更高版本。大型视频请用支持直接写盘的桌面浏览器独立标签页。
 - 新密钥默认保存在当前标签页的 sessionStorage。勾选「在这台设备上记住密钥」后使用 localStorage。旧版已保存的密钥会继续生效，可清除或取消勾选后重新保存。同源脚本可以读取相应存储。使用真实密钥和私人素材时，推荐在本机或可信的独立域名部署。同一 GitHub Pages 域名下的其他项目也能访问相同的浏览器存储。选择 Gemini 转写并确认后，音轨会发给 Google，视频画面留在本地。应用结束转写时会请求删除远端文件，中断或失败时可能留有副本。Gemini 重录分析和章节生成仅发送保留文字与编号。精彩片段默认本地推荐，主动选择云端复选才会发送候选文稿和编号。长文稿可能分批请求，按 Google 的实际条款、配额与计费规则执行。
 
-执行 `npm test` 运行单元测试，再用 `npm run build` 构建静态站点。构建后执行 `npm run test:browser`，会用本机 Chrome 稳定版访问 `localhost:4198`，使用内置素材测试，无需密钥。也可通过环境变量 `WORDCUT_CHROME` 指定 Chrome for Testing 可执行文件的绝对路径。发布时请保留构建产物中的 `models/` 和 `ort/` 目录。源码发布请使用上面的 Git 打包命令。
+执行 `npm test` 运行单元测试，再用 `npm run build` 构建静态站点。构建后执行 `npm run test:browser`，会用本机 Chrome 稳定版访问 `localhost:4198`，使用内置素材测试，无需密钥。也可通过环境变量 `WORDCUT_CHROME` 指定 Chrome for Testing 可执行文件的绝对路径。首次执行 `npx playwright install webkit` 后，可用 `npm run test:safari` 检查 Safari 内核在桌面和手机屏幕上的核心流程。发布时请保留构建产物中的 `models/` 和 `ort/` 目录。源码发布请使用上面的 Git 打包命令。
 
 [MIT 许可](./LICENSE) · [依赖许可与合成语音说明](./public/NOTICE.txt)

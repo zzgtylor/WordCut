@@ -11,7 +11,54 @@ export interface AudioSource {
   /** Use for rendering only. Closing this reader never closes the editing stream. */
   original?: { sampleRate: number; numberOfChannels: number; open: () => AudioSource }
   dispose?: () => void
+  /** Fills `peaks` in the background as long as somebody listens. */
   onPeaks?: (fn: () => void) => () => void
+  /** False while more of `peaks` will be filled. */
+  peaksReady?: () => boolean
+  /** The pieces of recordings that follow each other here, if there are several. */
+  parts?: Part[]
+}
+
+/** One piece of a recording. Unlike the joined reader, `read` continues into
+ * the same recording beyond the piece, so a mixer can fade from one to the next. */
+export interface Part {
+  start: number
+  stop: number
+  recording: unknown
+  /** Position of `start` in the recording. */
+  origin: number
+  /** Frames that exist before `start` and after `stop`. */
+  before: number
+  after: number
+  read(from: number, to: number): Promise<Float32Array[]>
+}
+
+/** Wait until the volume of the whole recording is known, as far as it can be read. */
+export function wholeOverview(source: AudioSource, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    signal.throwIfAborted()
+    let off: (() => void) | undefined
+    let done = false
+    const stop = () => {
+      done = true
+      off?.()
+      signal.removeEventListener('abort', cancel)
+    }
+    const cancel = () => {
+      stop()
+      reject(signal.reason)
+    }
+    const check = () => {
+      if (done || source.peaksReady?.() === false) return
+      stop()
+      resolve()
+    }
+    signal.addEventListener('abort', cancel, { once: true })
+    off = source.onPeaks?.(check)
+    check()
+    // It can be complete before there is something to unsubscribe.
+    if (done) off?.()
+  })
 }
 
 export function isDownmixed(source: AudioSource) {

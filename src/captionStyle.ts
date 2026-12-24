@@ -8,8 +8,31 @@ export type CaptionStyle = {
   position: 'top' | 'middle' | 'bottom'
   theme: 'ink' | 'outline' | 'gold'
   names: boolean
+  /** Leave room for the buttons of short-video apps. */
+  safe?: boolean
 }
 export const defaultStyle: CaptionStyle = { size: 'medium', position: 'bottom', theme: 'ink', names: false }
+
+type Look = Pick<CaptionStyle, 'size' | 'position' | 'theme'>
+export const captionTemplates: { id: string; style: Look }[] = [
+  { id: 'subtitle', style: { size: 'medium', position: 'bottom', theme: 'ink' } },
+  { id: 'interview', style: { size: 'small', position: 'bottom', theme: 'outline' } },
+  { id: 'short', style: { size: 'large', position: 'middle', theme: 'outline' } },
+  { id: 'highlight', style: { size: 'large', position: 'bottom', theme: 'gold' } },
+]
+export function templateOf(style: CaptionStyle) {
+  return captionTemplates.find(({ style: look }) =>
+    (Object.keys(look) as (keyof Look)[]).every((key) => look[key] === style[key]),
+  )?.id
+}
+
+/** Short-video apps put the title, the account and the buttons over the lower
+ * fifth and the right edge. Centered captions keep the same distance on both sides. */
+export function captionArea(w: number, h: number, { safe }: CaptionStyle) {
+  return safe
+    ? { top: h * 0.12, bottom: h * 0.79, width: w * 0.74 }
+    : { top: h * 0.08, bottom: h * 0.92, width: w * 0.9 }
+}
 export type BurnIn = { style: CaptionStyle; rows: Cue[] }
 
 const ends = new WeakMap<Cue[], number[]>()
@@ -34,6 +57,7 @@ type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
 export function paintCaption(ctx: Context, text: string, style: CaptionStyle) {
   if (!text) return
   const { width: w, height: h } = ctx.canvas
+  const area = captionArea(w, h, style)
   ctx.save()
   const scale = { small: 0.042, medium: 0.058, large: 0.077 }[style.size]
   let size = Math.max(7, Math.round(Math.min(w, h) * scale))
@@ -41,14 +65,18 @@ export function paintCaption(ctx: Context, text: string, style: CaptionStyle) {
   let lines: string[] = []
   do {
     ctx.font = '700 ' + size + 'px system-ui, "PingFang SC", sans-serif'
-    lines = linesForCaption(text, w * 0.9, measure)
-    if (lines.length * size * 1.35 < h * 0.8 || size <= 5) break
+    lines = linesForCaption(text, area.width, measure)
+    if (lines.length * size * 1.35 < (area.bottom - area.top) * 0.952 || size <= 5) break
     size = Math.max(5, Math.floor(size * 0.88))
   } while (true)
   const row = size * 1.34
   const total = lines.length * row
   const y =
-    style.position === 'top' ? h * 0.08 : style.position === 'middle' ? (h - total) * 0.5 : h * 0.92 - total
+    style.position === 'top'
+      ? area.top
+      : style.position === 'middle'
+        ? (area.top + area.bottom - total) * 0.5
+        : area.bottom - total
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.lineJoin = 'round'

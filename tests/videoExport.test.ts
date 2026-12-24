@@ -5,6 +5,8 @@ import { buildPlan, tokenize, type Plan, type Word } from '../src/edl'
 import type { Track } from '../src/project'
 import { videoClock, videoSettings } from '../src/videoSettings'
 import { encodeMp4, movieDownload, movieFrames } from '../src/videoExport'
+import { hdrCodec } from '../src/hdr'
+import { canDecodeVideo } from '../src/hevc'
 import {
   Input,
   MP4,
@@ -286,4 +288,123 @@ test('a native decoder cannot silently substitute only part of a movie', async (
     if (original) Object.defineProperty(globalThis, 'OfflineAudioContext', original)
     else Reflect.deleteProperty(globalThis, 'OfflineAudioContext')
   }
+})
+
+test('10-bit VP9 levels follow picture size and frame rate', () => {
+  assert.equal(hdrCodec('vp9', 1920, 1080, 30), 'vp09.02.40.10')
+  assert.equal(hdrCodec('vp9', 1080, 1920, 60), 'vp09.02.41.10')
+  assert.equal(hdrCodec('vp9', 3840, 2160, 29.97), 'vp09.02.50.10')
+  assert.equal(hdrCodec('vp9', 3840, 2160, 60), 'vp09.02.51.10')
+  assert.equal(hdrCodec('vp9', 7680, 4320, 60), 'vp09.02.61.10')
+})
+
+test('missing picture in an HDR movie is black in ten bits, not washed out', async () => {
+  const clock = {
+    length: 1,
+    *timestamps() {
+      yield 0
+    },
+  }
+  const sink = { async *samplesAtTimestamps() {} }
+  const range = { start: 1, end: 2 }
+  // Black is 64 in limited range and 0 in full range, where 64 would look gray.
+  for (const [fullRange, luma] of [
+    [false, 64],
+    [true, 0],
+  ] as const) {
+    const colorSpace = {
+      primaries: 'bt2020',
+      transfer: 'hlg',
+      matrix: 'bt2020-ncl',
+      fullRange,
+    } as unknown as VideoColorSpaceInit
+    let frames = 0
+    for await (const frame of movieFrames(sink, clock, range, 4, 2, colorSpace)) {
+      frames++
+      assert.equal(frame.format, 'I420P10')
+      assert.equal(frame.colorSpace.transfer, 'hlg')
+      assert.equal(frame.colorSpace.fullRange, fullRange)
+      const data = new Uint8Array(frame.allocationSize())
+      await frame.copyTo(data)
+      assert.deepEqual(Array.from(new Uint16Array(data.buffer)), [
+        ...new Array(8).fill(luma),
+        ...new Array(4).fill(512),
+      ])
+      frame.close()
+    }
+    assert.equal(frames, 1)
+  }
+})
+
+test('missing picture in an HDR movie has the same proportions as the picture', async () => {
+  const clock = {
+    length: 1,
+    *timestamps() {
+      yield 0
+    },
+  }
+  const sink = { async *samplesAtTimestamps() {} }
+  const range = { start: 1, end: 2 }
+  const colors = {
+    primaries: 'bt2020',
+    transfer: 'hlg',
+    matrix: 'bt2020-ncl',
+  } as unknown as VideoColorSpaceInit
+  const wide = { displayWidth: 6, displayHeight: 2 }
+  const sizes = []
+  for await (const frame of movieFrames(sink, clock, range, 4, 2, colors, wide)) {
+    sizes.push([frame.codedWidth, frame.codedHeight, frame.squarePixelWidth, frame.squarePixelHeight])
+    frame.close()
+  }
+  assert.deepEqual(sizes, [[4, 2, 6, 2]])
+})
+
+test('a picture that cannot get its proportions back is released', async () => {
+  const clock = {
+    length: 1,
+    *timestamps() {
+      yield 0
+    },
+  }
+  const frame = new VideoSample(new Uint8Array(12), {
+    format: 'I420',
+    codedWidth: 4,
+    codedHeight: 2,
+    timestamp: 0,
+  })
+  const sink = {
+    async *samplesAtTimestamps() {
+      yield frame
+    },
+  }
+  const wide = { displayWidth: 6, displayHeight: 2 }
+  // Node has no VideoFrame, so the copy fails.
+  await assert.rejects(
+    movieFrames(sink, clock, { start: 0, end: 1 }, 4, 2, undefined, wide).next(),
+    /VideoFrame/,
+  )
+  assert.throws(() => frame.clone(), /closed/)
+})
+
+test('the software HEVC decoder loads only when the browser cannot read a file', async () => {
+  let loads = 0
+  let works = false
+  const load = async () => {
+    loads++
+    works = true
+  }
+  const track = (codec: string, native: boolean) => ({
+    getCodec: async () => codec,
+    canDecode: async () => native || (codec === 'hevc' && works),
+  })
+  assert.equal(await canDecodeVideo(track('hevc', true), load), true)
+  assert.equal(await canDecodeVideo(track('avc', false), load), false)
+  assert.equal(loads, 0)
+  assert.equal(await canDecodeVideo(track('hevc', false), load), true)
+  assert.equal(loads, 1)
+  works = false
+  const broken = async () => {
+    throw new Error('offline')
+  }
+  assert.equal(await canDecodeVideo(track('hevc', false), broken), false)
 })

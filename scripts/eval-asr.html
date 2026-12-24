@@ -1,0 +1,89 @@
+<!doctype html>
+<!-- Development page for docs/evaluate-asr.md. It runs the app's own local
+     transcription on public clips and is never part of the production build. -->
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <base href="/" />
+    <title>WordCut ASR evaluation</title>
+  </head>
+  <body>
+    <button id="start">Start</button>
+    <pre id="status">idle</pre>
+    <script type="module">
+      import { transcribeLocal } from '/src/localAsr.ts'
+      import { recognitionText } from '/src/recognitionText.ts'
+      import { makeTrack } from '/src/media.ts'
+      import { tokenize } from '/src/edl.ts'
+      import { detectSpeakers } from '/src/speakers.ts'
+      import { openVoiceModel } from '/src/voiceModel.ts'
+
+      const query = new URLSearchParams(location.search)
+      const data = query.get('data') ?? 'http://127.0.0.1:5199'
+      const model = query.get('model') ?? 'base'
+      const lanes = Number(query.get('lanes') ?? 2)
+      const status = document.querySelector('#status')
+      const clips = await (await fetch(data + '/clips.json')).json()
+      const label = query.get('label') ?? model
+      const queue = clips
+        .filter((c) => !query.get('set') || c.set === query.get('set'))
+        .slice(0, Number(query.get('limit') ?? Infinity))
+      let done = 0
+      let failed = 0
+      const total = queue.length
+      let ending = ''
+      const show = () => (status.textContent = `${label} ${done}/${total}, ${failed} failed${ending}`)
+      show()
+      // Vite reloads this page after every source edit. Never restart by itself.
+      await new Promise((resolve) => document.querySelector('#start').addEventListener('click', resolve))
+      async function lane() {
+        for (let clip; (clip = queue.shift());) {
+          const started = performance.now()
+          const out = { id: clip.id, model: label }
+          try {
+            const blob = await (await fetch(data + '/' + clip.file)).blob()
+            const track = await makeTrack(new File([blob], clip.id + '.wav', { type: 'audio/wav' }), false)
+            const raw = await transcribeLocal(track.buffer, { device: 'cpu', language: 'zh', model })
+            const words = await recognitionText(raw, 'zh', () => {})
+            out.seconds = (performance.now() - started) / 1000
+            out.words = words.map(({ text, start, end }) => ({ text, start, end }))
+            if (clip.speakers) {
+              const tokens = tokenize(words, track.duration)
+              const from = performance.now()
+              let voice
+              try {
+                voice = await openVoiceModel(new AbortController().signal)
+                out.turns = (
+                  await detectSpeakers(track.buffer, tokens, 0, undefined, undefined, voice?.embed)
+                ).map(({ start, end, group, uncertain }) => ({ start, end, group, uncertain }))
+              } catch (error) {
+                // The transcript is still valid.
+                out.speakerError = String(error)
+              } finally {
+                voice?.close()
+              }
+              out.voiceModel = !!voice
+              out.voiceSeconds = (performance.now() - from) / 1000
+            }
+          } catch (error) {
+            failed++
+            out.seconds ??= (performance.now() - started) / 1000
+            out.error = String(error)
+          }
+          const saved = await fetch(data + '/result', { method: 'POST', body: JSON.stringify(out) })
+          if (!saved.ok) throw new Error('Result was not saved for ' + clip.id)
+          done++
+          show()
+        }
+      }
+      try {
+        await Promise.all(Array.from({ length: lanes }, lane))
+        ending = ' · finished'
+      } catch (error) {
+        queue.length = 0
+        ending = ' · stopped: ' + error
+      }
+      show()
+    </script>
+  </body>
+</html>

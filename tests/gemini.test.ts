@@ -91,6 +91,39 @@ test('a completed interaction warns only when the unchecked tail exceeds 120 sec
   assert.throws(() => parseTranscript({ ...result, status: 'incomplete' }), /did not finish/)
 })
 
+test('cancelling reports when removal of the uploaded audio could not be confirmed', async (t) => {
+  const host = 'https://generativelanguage.googleapis.com'
+  const controller = new AbortController()
+  t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, options?: RequestInit) => {
+    const req = new Request(input, options)
+    if (req.url === host + '/upload/v1beta/files')
+      return Response.json({}, { headers: { 'x-goog-upload-url': host + '/upload/session' } })
+    if (req.url.startsWith(host + '/upload/session')) {
+      controller.abort()
+      return Response.json(
+        { file: { name: 'files/abc', uri: host + '/v1beta/files/abc', state: 'ACTIVE' } },
+        { headers: { 'x-goog-upload-status': 'final' } },
+      )
+    }
+    return Response.json({ error: { code: 403, message: 'redact-this' } }, { status: 403 })
+  })
+  const warnings: string[] = []
+  await assert.rejects(
+    transcribe(
+      new File(['test'], 'a.wav'),
+      'redact-this',
+      () => {},
+      controller.signal,
+      90,
+      (s) => warnings.push(s),
+    ),
+    { name: 'AbortError' },
+  )
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /48/)
+  assert.doesNotMatch(warnings[0], /redact-this/)
+})
+
 // Exercise the browser SDK end to end with only the network boundary mocked.
 for (const scenario of ['short', 'long', 'processing', 'failure', 'cancel'] as const) {
   test('Gemini browser SDK uploads, transcribes and cleans up: ' + scenario, async (t) => {

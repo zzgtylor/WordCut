@@ -15,7 +15,13 @@ type TimelineSource = Pick<
 }
 type Subtitle = 'srt' | 'vtt'
 type Timeline = 'fcpxml' | 'xml'
-type Options = { fps?: number; path?: string; paths?: string[] }
+type Options = {
+  fps?: number
+  path?: string
+  paths?: string[]
+  /** The brightness curve of HDR footage. FCPXML then describes an HDR timeline. */
+  hdr?: 'hlg' | 'pq'
+}
 export type Cue = { speaker: string; text: string; start: number; end: number }
 
 function clean(s: string) {
@@ -28,6 +34,16 @@ function clean(s: string) {
 
 function escapeText(s: string) {
   return s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+}
+
+// SRT has no escape syntax, and players such as FFmpeg show "AT&amp;T" as is.
+// Escape only what a parser would otherwise drop as a tag, decode as an entity
+// or read as a time line. WebVTT requires the full set.
+function srtText(s: string) {
+  return s
+    .replace(/&(?=(?:amp|lt|gt|quot|nbsp|#39);)/gi, '&amp;')
+    .replace(/<(?=\/?(?:[a-z]|\d{2,}:)[^>]*>)/gi, '&lt;')
+    .replaceAll('-->', '--&gt;')
 }
 
 function xml(s: string) {
@@ -96,10 +112,11 @@ export function captions(tokens: Token[], plan: Plan, format: Subtitle): string 
         'Restore at least one spoken word before exporting captions.',
       ),
     )
+  const escape = format === 'srt' ? srtText : escapeText
   const blocks = rows.map((cue, i) => {
     const when = timestamp(cue.start, format) + ' --> ' + timestamp(cue.end, format)
     const body = (cue.speaker ? '[' + cue.speaker + '] ' : '') + cue.text
-    return (format === 'srt' ? String(i + 1) + '\n' : '') + when + '\n' + escapeText(wrapSubtitle(body))
+    return (format === 'srt' ? String(i + 1) + '\n' : '') + when + '\n' + escape(wrapSubtitle(body))
   })
   return (format === 'vtt' ? 'WEBVTT\n\n' : '') + blocks.join('\n\n') + '\n\n'
 }
@@ -267,7 +284,7 @@ function describe(track: TimelineSource, plan: Plan, options: Options) {
 }
 type Description = ReturnType<typeof describe>
 
-function fcpxml(m: Description) {
+function fcpxml(m: Description, hdr: Options['hdr']) {
   const time = (frames: number) => {
     const n = frames * m.rate.denominator,
       d = m.rate.numerator
@@ -275,8 +292,11 @@ function fcpxml(m: Description) {
   }
   // Final Cut validates the project color space separately from the camera's.
   // Let it identify original media on import, even when the dimensions match.
+  const color = hdr
+    ? { hlg: '9-18-9 (Rec. 2020 HLG)', pq: '9-16-9 (Rec. 2020 PQ)' }[hdr]
+    : '1-1-1 (Rec. 709)'
   const formats = [
-    `    <format id="r1" frameDuration="${time(1)}" width="${m.width}" height="${m.height}" colorSpace="1-1-1 (Rec. 709)"/>`,
+    `    <format id="r1" frameDuration="${time(1)}" width="${m.width}" height="${m.height}" colorSpace="${color}"/>`,
   ]
   if (m.used.some((i) => !m.assets[i].video))
     formats.push('    <format id="r3" name="FFFrameRateUndefined"/>')
@@ -296,12 +316,15 @@ function fcpxml(m: Description) {
   })
   const clips = m.segments.map(({ asset, offset, source, length }) => {
     const a = m.assets[asset]
-    return `        <asset-clip ref="${a.id}" name="${a.name}" offset="${time(offset)}" start="${time(source)}" duration="${time(length)}" audioRole="dialogue"/>`
+    const clip = `        <asset-clip ref="${a.id}" name="${a.name}" offset="${time(offset)}" start="${time(source)}" duration="${time(length)}" audioRole="dialogue"`
+    if (!hdr || !a.video) return clip + '/>'
+    // Final Cut imports a clip without this as "no conversion". An SDR clip would then look wrong.
+    return `${clip}><adjust-colorConform autoOrManual="automatic" peakNitsOfPQSource="1000" peakNitsOfSDRToPQSource="203"/></asset-clip>`
   })
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<!DOCTYPE fcpxml>',
-    '<fcpxml version="1.10">',
+    `<fcpxml version="${hdr ? '1.11' : '1.10'}">`,
     '  <resources>',
     ...formats,
     ...files,
@@ -400,5 +423,5 @@ export function timelineXml(
   options: Options = {},
 ): string {
   const meta = describe(track, plan, options)
-  return format === 'fcpxml' ? fcpxml(meta) : xmeml(meta)
+  return format === 'fcpxml' ? fcpxml(meta, options.hdr) : xmeml(meta)
 }

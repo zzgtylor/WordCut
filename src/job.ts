@@ -17,6 +17,7 @@ const word = z.strictObject({
   end: duration,
   speaker: label.optional(),
   reviewBefore: z.boolean().optional(),
+  unsure: z.boolean().optional(),
 })
 const media = z.strictObject({
   name,
@@ -51,6 +52,10 @@ export const jobSchema = z.strictObject({
   version: z.literal(1),
   title: label.max(120).optional(),
   locale: z.enum(['en', 'zh']).optional(),
+  listened: z
+    .boolean()
+    .optional()
+    .describe('The recordings were checked for voices without words, as by "wordcut init --listen"'),
   sources: z.array(media).min(1),
   // The Studio reader checks version-specific rules, including old backups.
   project: z.looseObject({ format: z.literal('wordcut-edl'), version: z.int().min(1).max(5) }).optional(),
@@ -87,6 +92,7 @@ export const edlSchema = z.strictObject({
         keep: duration.optional(),
         keepSide: z.enum(['start', 'end', 'both']).optional(),
         reviewBefore: flag,
+        unsure: flag,
         breakBefore: flag,
         mediaOnly: flag,
         waveCut: flag,

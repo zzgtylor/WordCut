@@ -66,7 +66,14 @@ function wordErrorRate(reference: string[], actual: string[]) {
   return row[actual.length] / reference.length
 }
 
-for (const model of ['base', 'tiny'] as const) {
+// These regression limits describe one sample, not a quality claim for other recordings.
+const samples = {
+  base: { size: '101 MB', label: 'Whisper Base', folder: '/whisper-base/', wer: 0.2 },
+  tiny: { size: '65 MB', label: 'Whisper Tiny', folder: '/whisper-tiny/', wer: 0.65 },
+  sense: { size: '261 MB', label: 'SenseVoice', folder: '/sherpa-onnx-sense-voice', wer: 0.2 },
+}
+for (const model of ['base', 'tiny', 'sense'] as const) {
+  const sample = samples[model]
   test(`LibriSpeech WER and private on-device transcription with ${model}`, async ({ page }, info) => {
     test.setTimeout(330000)
     const { unexpected, models } = await enter(page)
@@ -83,14 +90,19 @@ for (const model of ['base', 'tiny'] as const) {
     }, manifest.runtime)
     const select = page.getByLabel('Local model')
     await expect(select).toHaveValue('base')
-    if (model === 'tiny') await select.selectOption('tiny')
+    if (model !== 'base') await select.selectOption(model)
     await file(page).setInputFiles('public/voice/before.wav')
-    await expect(dialog(page)).toContainText(model === 'base' ? '101 MB' : '65 MB')
+    await expect(dialog(page)).toContainText(sample.size)
+    // The terms of SenseVoice ask for its source wherever it is used.
+    const terms = dialog(page).getByRole('link', { name: 'Model license' })
+    if (model === 'sense') {
+      await expect(dialog(page)).toContainText('FunASR, Alibaba Group')
+      const response = await page.request.get(new URL((await terms.getAttribute('href'))!, page.url()).href)
+      expect(await response.text()).toContain('FunASR Model Open Source License Agreement')
+    } else await expect(terms).toHaveCount(0)
     await page.screenshot({ path: info.outputPath('import.png') })
     await button(page, 'Transcribe locally').click()
-    await expect(dialog(page).getByRole('status')).toContainText(
-      new RegExp('Whisper ' + model + ' .*%', 'i'),
-    )
+    await expect(dialog(page).getByRole('status')).toContainText(new RegExp(sample.label + ' .*%', 'i'))
     await waitForRecognition(page, dialog(page).getByRole('heading', { name: 'AI Rough Cut' }))
     await dialog(page).getByRole('button', { name: 'Close', exact: true }).click()
     await expect(page.locator('.draft-btn.saved')).toBeVisible()
@@ -104,10 +116,14 @@ for (const model of ['base', 'tiny'] as const) {
       `LibriSpeech ${model} WER ${(wer * 100).toFixed(1)}% (${reference.length} reference words)`,
       actual.join(' '),
     )
-    // These regression limits describe one sample, not a quality claim for other recordings.
-    expect(wer).toBeLessThanOrEqual(model === 'base' ? 0.2 : 0.65)
-    expect(models.filter((url) => url.endsWith('.onnx'))).toHaveLength(2)
-    expect(models.every((url) => url.includes('whisper-' + model + '/'))).toBe(true)
+    expect(wer).toBeLessThanOrEqual(sample.wer)
+    // Only the chosen model and the small voice detector are downloaded.
+    const [detector, recognizer] = [true, false].map((small) =>
+      models.filter((url) => url.includes('/silero-vad/') === small),
+    )
+    expect(detector).toHaveLength(1)
+    expect(recognizer.filter((url) => url.endsWith('.onnx'))).toHaveLength(model === 'sense' ? 1 : 2)
+    expect(recognizer.every((url) => url.includes(sample.folder))).toBe(true)
     const dir = new URL(runtimeDir, info.project.use.baseURL)
     expect(runtimeRequests.filter((url) => url.endsWith('.wasm'))).toEqual([
       new URL(manifest.runtime.name, dir).href,
@@ -207,7 +223,8 @@ test('60 s local preview protects the tail, resumes after reload and preserves u
   expect(await page.locator('.words [data-idx]').count()).toBeGreaterThan(count)
   await button(page, 'Undo').click()
   await expect(button(page, 'Redo')).toBeEnabled()
-  expect(models.filter((url) => url.endsWith('.onnx'))).toHaveLength(2)
+  // Encoder, decoder and the voice detector, each loaded from the network once.
+  expect(models.filter((url) => url.endsWith('.onnx'))).toHaveLength(3)
   expect(unexpected).toEqual([])
 })
 
@@ -294,6 +311,41 @@ test('transcribes a video, checks the suggested edits and exports it without JSO
     .click()
   await expect(button(page, 'Undo')).toBeEnabled()
   await verifyExport(page, info, false)
-  expect(models.filter((url) => url.endsWith('.onnx'))).toHaveLength(2)
+  // Encoder, decoder and the voice detector, each loaded from the network once.
+  expect(models.filter((url) => url.endsWith('.onnx'))).toHaveLength(3)
+  expect(unexpected).toEqual([])
+})
+
+test('the model downloads while the options are open, once, and only until it is stopped', async ({
+  page,
+}) => {
+  const { unexpected, models } = await enter(page)
+  await page.getByLabel('Local model').selectOption('tiny')
+  // Nothing before there is a recording, and nothing for a finished transcript.
+  await page.waitForTimeout(500)
+  expect(models).toEqual([])
+  const early = dialog(page).locator('.early-download')
+  let release = () => {}
+  const hold = new Promise<void>((resolve) => (release = resolve))
+  await page.route('**/onnx/decoder_model_merged_quantized.onnx', async (route) => {
+    await hold
+    await route.continue().catch(() => {})
+  })
+  await file(page).setInputFiles('public/voice/before.wav')
+  await expect(early).toContainText(/Whisper Tiny · \d+%/)
+  await button(page, 'Stop download').click()
+  await expect(early).toHaveCount(0)
+  await expect(dialog(page)).toContainText('65 MB')
+  release()
+  await page.unroute('**/onnx/decoder_model_merged_quantized.onnx')
+  await button(page, 'Gemini').click()
+  await button(page, 'On device').click()
+  await expect(dialog(page)).toContainText('Whisper Tiny is cached', { timeout: 60000 })
+  await expect(early).toHaveCount(0)
+  const before = models.length
+  await button(page, 'Transcribe locally').click()
+  await waitForRecognition(page, dialog(page).getByRole('heading', { name: 'AI Rough Cut' }))
+  // Only the small voice detector was still missing.
+  expect(models.slice(before).filter((url) => !url.includes('/silero-vad/'))).toEqual([])
   expect(unexpected).toEqual([])
 })

@@ -33,8 +33,9 @@ import {
   SquareCheckBig,
   Keyboard,
 } from 'lucide-react'
+import { doubtful } from './doubt'
 import { fmt, lastBefore, type Token, paragraphs, needsSpace, type Paragraph, type History } from './edl'
-import { findMatches, type Sel } from './matches'
+import { findMatches, resumeMatch, stepMatch, type Sel } from './matches'
 export type { Sel } from './matches'
 export function bounds(sel: Sel) {
   return [Math.min(sel.anchor, sel.edge), Math.max(sel.anchor, sel.edge)]
@@ -160,6 +161,7 @@ const Line = memo(function Line({
     if (!show && t.deleted) continue
     const pause = t.kind === 'pause'
     const overlap = t.protected && !pause
+    const doubt = doubtful(t)
     const seconds = t.keep ? String(t.keep) : (t.end - t.start).toFixed(1)
     const selected = i >= start && i <= end
     if (selected && editField) {
@@ -177,6 +179,7 @@ const Line = memo(function Line({
       t.protected ? 'guarded' : '',
       t.keep ? 'trimmed' : '',
       marked.has(i) ? 'suggested' : '',
+      doubt ? 'unsure' : '',
       t.deleted ? 'deleted' : '',
       hits.has(i) ? 'hit' : '',
       preview?.has(i) ? 'highlight' : '',
@@ -198,7 +201,9 @@ const Line = memo(function Line({
               : pause
                 ? (t.audible ? tr('可能有人声，请试听 ', 'Possible speech, review ') : '') +
                   tr('停顿 ' + seconds + ' 秒', seconds + ' second gap')
-                : undefined
+                : doubt
+                  ? tr('可能听错 · ', 'Possibly misheard · ') + t.text
+                  : undefined
         }
         title={
           (overlap
@@ -209,7 +214,9 @@ const Line = memo(function Line({
                 ? tr('未转写，已锁定 · ', 'Protected tail · ')
                 : pause
                   ? tr('原始停顿 · ', 'Source gap · ')
-                  : '') +
+                  : doubt
+                    ? tr('可能听错，请试听核对 · ', 'Possibly misheard · Listen and check · ')
+                    : '') +
           fmt(t.start, true) +
           ' – ' +
           fmt(t.end, true) +
@@ -271,7 +278,7 @@ interface Props {
   moveClip?: (a: number, b: number, at: number) => void
   correct: () => void
   rename: (s: string) => void
-  jump: { idx: number } | null
+  jump: { idx: number; focus?: true } | null
   resetGap: (i: number) => void
   history: History
   preview: Set<number> | null
@@ -407,6 +414,7 @@ export function Transcript({
   const editField = activeEditor ? (
     <InlineCorrection
       text={textOf(tokens, a, b)}
+      doubt={tokens.slice(a, b + 1).some(doubtful)}
       commit={activeEditor}
       close={(focus) => {
         setInline(null)
@@ -488,6 +496,7 @@ export function Transcript({
     if (jump) {
       setFollow(true)
       reveal(jump.idx, true)
+      if (jump.focus) scroller.current?.focus({ preventScroll: true })
     }
   }, [jump])
   useEffect(() => {
@@ -513,9 +522,12 @@ export function Transcript({
       cancelAnimationFrame(frame)
     }
   }, [])
+  // Remember the place, not the index. A cut can remove the visited hit.
+  const visited = useRef<Sel | undefined>(undefined)
   function selectMatch(index: number) {
     setMatch(index)
     const hit = matches[index]
+    visited.current = hit
     setSel(hit ?? null)
     if (hit) reveal(hit.anchor, true)
   }
@@ -523,7 +535,12 @@ export function Transcript({
   const selectFirst = useEffectEvent(() => selectMatch(0))
   useEffect(() => {
     if (search) selectFirst()
-  }, [q, show, search])
+  }, [q, search])
+  // Showing or hiding cuts must not send a long search back to the start.
+  const keepPlace = useEffectEvent(() => selectMatch(Math.max(0, resumeMatch(matches, visited.current))))
+  useEffect(() => {
+    if (search) keepPlace()
+  }, [show])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.isComposing || document.querySelector('dialog[open]')) return
@@ -543,8 +560,13 @@ export function Transcript({
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [])
-  const cycle = (n: number) => {
-    if (matches.length) selectMatch((match + n + matches.length) % matches.length)
+  const cycle = (step: 1 | -1) => {
+    if (matches.length) selectMatch(stepMatch(matches, visited.current, step))
+  }
+  // Reading ahead during playback must not be undone by the next word.
+  function scrollAway() {
+    cancelReveal()
+    if (playing) setFollow(false)
   }
   function startDrag(e: PointerEvent<HTMLDivElement>) {
     if (!e.isPrimary || e.button !== 0) return
@@ -562,6 +584,10 @@ export function Transcript({
     }
     if (!el) {
       setSel(null)
+      const view = e.currentTarget
+      const right = view.getBoundingClientRect().left + view.clientLeft + view.clientWidth
+      // Overlay scrollbars have no width of their own.
+      if (target === view && e.clientX >= right - 16) scrollAway()
       return
     }
     const idx = Number(el.dataset.idx),
@@ -770,7 +796,14 @@ export function Transcript({
       <div
         className={drop ? 'page reordering' : 'page'}
         onKeyDown={(e) => {
-          if (e.target !== e.currentTarget || e.nativeEvent.isComposing) return
+          if (e.nativeEvent.isComposing) return
+          // A focused timestamp button scrolls the page too. A text field does not.
+          if (
+            ['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key) &&
+            !(e.target as Element).closest('input, textarea, select, [contenteditable]')
+          )
+            scrollAway()
+          if (e.target !== e.currentTarget) return
           if ((e.key === 'Enter' || e.key === 'F2') && onCorrect && !e.repeat) {
             e.preventDefault()
             beginCorrection()
@@ -796,14 +829,8 @@ export function Transcript({
             setDrop(null)
           }
         }}
-        onWheel={() => {
-          cancelReveal()
-          if (playing) setFollow(false)
-        }}
-        onTouchMove={() => {
-          cancelReveal()
-          if (playing) setFollow(false)
-        }}
+        onWheel={scrollAway}
+        onTouchMove={scrollAway}
         onClick={(e) => {
           const speaker = (e.target as HTMLElement).closest<HTMLElement>('[data-rename]')
           if (speaker?.dataset.rename) {
