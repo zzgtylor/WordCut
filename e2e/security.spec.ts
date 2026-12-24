@@ -45,7 +45,9 @@ for (const path of [
     expect(reached).toEqual([])
   })
 
-test('background tasks are held to the same rules', async ({ page }) => {
+// WordCut starts its tasks from memory, where the rules of the page apply on any
+// host, see backgroundRules.spec.ts. The header also covers a file started directly.
+test('the header holds a script started directly to the same rules', async ({ page }) => {
   const script = (await readdir('dist/assets')).find((name) => /^localAsr\.worker-.*\.js$/.test(name))!
   let reached = false
   await page.route('https://example.com/**', (route) => {
