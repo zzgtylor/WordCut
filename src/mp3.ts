@@ -3,6 +3,7 @@ import { tr } from './i18n'
 import { writeAudio } from './mix'
 import type { AudioSource } from './source'
 import type { Range } from './edl'
+import { mp3Worker } from './workers'
 
 async function openEncoder(sampleRate: number, channels: number, signal?: AbortSignal) {
   // The in-process path also makes the codec testable without a browser.
@@ -19,7 +20,7 @@ async function openEncoder(sampleRate: number, channels: number, signal?: AbortS
       signal?.throwIfAborted()
       // Start lazily, so a load failure cannot fire while the first block
       // is still being decoded and no error listener has been attached.
-      worker ??= new Worker(new URL('./mp3.worker.ts', import.meta.url), { type: 'module' })
+      worker ??= mp3Worker()
       const cancel = () => reject(signal?.reason)
       const clean = () => signal?.removeEventListener('abort', cancel)
       worker.onmessage = (event) => {

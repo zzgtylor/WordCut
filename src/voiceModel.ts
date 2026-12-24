@@ -1,6 +1,7 @@
 import type { VoiceRequest, VoiceResponse } from './voicePrint.worker'
 import type { Embed } from './voicePrints'
 import { askWorker } from './workerCall'
+import { voiceWorker } from './workers'
 
 /** Load the voice model from this site. The recording never leaves the device.
  * Resolves to undefined when the model cannot run here, so the caller can fall
@@ -9,7 +10,7 @@ export async function openVoiceModel(signal: AbortSignal) {
   if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined') return
   let worker: Worker
   try {
-    worker = new Worker(new URL('./voicePrint.worker.ts', import.meta.url), { type: 'module' })
+    worker = voiceWorker()
   } catch {
     return
   }

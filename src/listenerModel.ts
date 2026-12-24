@@ -3,6 +3,7 @@ import { language, tr } from './i18n'
 import type { AsrRequest, AsrResponse, HearRequest } from './localAsr'
 import { modelStatus } from './localModel'
 import { askWorker } from './workerCall'
+import { speechWorker } from './workers'
 
 /** Load SenseVoice from this site to hear cuts. The recording stays on the device. */
 export async function openListener(
@@ -20,7 +21,7 @@ export async function openListener(
       signal.throwIfAborted()
       // A new worker would not have the model, and the old one never answers.
       if (closed) throw new Error('closed')
-      worker ??= new Worker(new URL('./localAsr.worker.ts', import.meta.url), { type: 'module' })
+      worker ??= speechWorker()
       return await askWorker<AsrResponse>(worker, msg, limit, signal, (data) =>
         status(modelStatus('sense', data)),
       )

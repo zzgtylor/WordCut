@@ -4,6 +4,7 @@ import { tr } from './i18n'
 import { digestBlob } from './mediaHash'
 import type { AudioSource } from './source'
 import { partialTokens, readPartial, type PartialTranscript } from './partial'
+import { hashWorker } from './workers'
 import {
   correctDuration,
   DECODER_DRIFT,
@@ -46,9 +47,7 @@ export async function fingerprint(
     let worker: Worker | undefined
     let stop: (() => void) | undefined
     try {
-      const task = (worker = new Worker(new URL('./mediaHash.worker.ts', import.meta.url), {
-        type: 'module',
-      }))
+      const task = (worker = hashWorker())
       return await new Promise<string>((resolve, reject) => {
         stop = () => reject(signal?.reason)
         signal?.addEventListener('abort', stop, { once: true })

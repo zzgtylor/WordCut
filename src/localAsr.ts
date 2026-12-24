@@ -10,6 +10,7 @@ import type { AudioSource } from './source'
 import type { Span } from './recognize'
 import type { Expected } from './senseVoice'
 import { traceRun } from './tracing'
+import { speechWorker } from './workers'
 
 export type LocalLanguage = 'auto' | Language
 export type DeviceChoice = 'cpu' | 'auto'
@@ -214,7 +215,7 @@ async function transcribeLocalInner(source: AudioSource, options: LocalAsrOption
   }
 
   async function load() {
-    worker = new Worker(new URL('./localAsr.worker.ts', import.meta.url), { type: 'module' })
+    worker = speechWorker()
     await request(worker, {
       type: 'load',
       base: document.baseURI,

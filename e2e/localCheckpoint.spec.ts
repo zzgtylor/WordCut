@@ -77,8 +77,8 @@ test('a failed second import keeps every window of the first recording until ret
 }) => {
   test.setTimeout(540000)
   let recognizers = 0
-  page.on('worker', (w) => {
-    if (w.url().includes('localAsr.worker')) recognizers++
+  page.on('request', (r) => {
+    if (r.url().includes('/localAsr.worker-')) recognizers++
   })
   // The page downloads the model in advance. The recognizer must not do it again.
   const models: string[] = []

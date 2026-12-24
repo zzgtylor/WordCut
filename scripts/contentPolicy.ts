@@ -7,7 +7,8 @@ import type { Plugin } from 'vite'
 const policy = {
   'default-src': "'self'",
   'script-src': "'self' 'wasm-unsafe-eval'",
-  // The audio and HEVC libraries start their workers from memory.
+  // Background tasks start from memory, see src/workers.ts. So do the workers
+  // of the audio and HEVC libraries.
   'worker-src': "'self' blob:",
   'connect-src': "'self' blob: data: https://generativelanguage.googleapis.com",
   'img-src': "'self' blob: data:",
@@ -48,8 +49,7 @@ export function contentPolicy(): Plugin {
         )
       }
     },
-    // A background task follows the header of its own script, not the page, and
-    // only a header can stop framing. docker/nginx.conf sends the same one.
+    // Only a header can stop framing. docker/nginx.conf sends the same one.
     configurePreviewServer(server) {
       server.middlewares.use((_req, res, next) => {
         res.setHeader('Content-Security-Policy', content + "; frame-ancestors 'self'")

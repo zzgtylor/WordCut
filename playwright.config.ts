@@ -3,6 +3,9 @@ import { defineConfig, devices } from '@playwright/test'
 const executablePath = process.env.WORDCUT_CHROME
 const url = 'http://127.0.0.1:4198/WordCut/'
 
+// Safari's engine runs the core path and the rules for background tasks.
+const safari = ['compat.spec.ts', 'backgroundRules.spec.ts']
+
 export default defineConfig({
   testDir: './e2e',
   timeout: 180000,
@@ -26,9 +29,9 @@ export default defineConfig({
         launchOptions: { executablePath, args: process.env.CI ? ['--disable-webgpu'] : [] },
       },
     },
-    // Safari's engine. Run `npx playwright install webkit` once.
-    { name: 'webkit', testMatch: 'compat.spec.ts', use: { ...devices['Desktop Safari'], locale: 'en-US' } },
-    { name: 'phone', testMatch: 'compat.spec.ts', use: { ...devices['iPhone 15'], locale: 'en-US' } },
+    // Run `npx playwright install webkit` once.
+    { name: 'webkit', testMatch: safari, use: { ...devices['Desktop Safari'], locale: 'en-US' } },
+    { name: 'phone', testMatch: safari, use: { ...devices['iPhone 15'], locale: 'en-US' } },
   ],
   webServer: {
     command: 'npm run preview -- --base /WordCut/ --host 127.0.0.1 --port 4198 --strictPort',
