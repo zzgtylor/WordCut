@@ -18,7 +18,7 @@ import { ErrorNote, FeedbackLink, message, safeName, saveAs } from './Dialogs'
 import { projectData, type Track } from './project'
 import { transcript, fmt, type Plan, type Token } from './edl'
 import { CaptionOptions, PicturePreview } from './CaptionOptions'
-import { defaultStyle } from './captionStyle'
+import { defaultStyle, type CaptionStyle } from './captionStyle'
 import { cropAxis, framedVideo, wholePicture, type Framing, type Shape } from './framing'
 import { packProject, usedRecordings } from './projectPackage'
 import { splitPlan } from './sequence'
@@ -121,6 +121,7 @@ export function ExportDialog({
     () => ({ ...chosenStyle, safe: upright && (chosenStyle.safe ?? true) }),
     [chosenStyle, upright],
   )
+  const changeStyle = (part: Partial<CaptionStyle>) => setStyle((chosen) => ({ ...chosen, ...part }))
   const resolutions = hdr ? [{ ...hdr, value: 'source' as const }] : (advice?.rows ?? [])
   const incompatible = !!movie && !!check && !hdr && !check.codecs.includes(resolution)
   const original = useMemo(() => qualityFor(track), [track])
@@ -537,7 +538,7 @@ export function ExportDialog({
               </select>
             </div>
           )}
-          {timed.length > 0 && <CaptionOptions {...{ style, setStyle, burn, setBurn, upright, busy }} />}
+          {timed.length > 0 && <CaptionOptions {...{ style, changeStyle, burn, setBurn, upright, busy }} />}
           {axis && (
             <div className="crop-position">
               <label htmlFor="focus">{tr('保留的部分', 'Visible part')}</label>

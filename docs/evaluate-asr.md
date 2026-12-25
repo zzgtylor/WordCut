@@ -21,25 +21,25 @@ The meetings are hard on purpose. One channel of a table microphone records five
 
 Character error rate counts wrong, missing and added characters against the reference, so lower is better. The same number written as digits or characters counts as equal. The range in brackets is a 95% bootstrap interval over clips. With three meetings it is wide. A recording that fails counts as 100%.
 
-| Set and build                    | Model      |  Failed | Character error rate |
-| -------------------------------- | ---------- | ------: | -------------------: |
-| Read, before                     | Tiny       | 1 of 90 |   34.3% [30.6, 38.1] |
-| Read, before                     | Base       | 2 of 90 |   19.0% [16.1, 22.5] |
-| Read, unreleased                 | Base       | 0 of 90 |   16.9% [14.7, 19.3] |
-| Read, unreleased                 | SenseVoice | 0 of 90 |      3.6% [2.6, 4.8] |
-| Development meetings, before     | Base       |  2 of 3 |  74.2% [29.8, 100.0] |
-| Development meetings, unreleased | Base       |  0 of 3 |   45.4% [28.3, 60.1] |
-| Development meetings, unreleased | SenseVoice |  0 of 3 |    12.1% [7.6, 16.4] |
-| Other meetings, unreleased       | Base       |  0 of 3 |   51.5% [42.9, 64.7] |
-| Other meetings, unreleased       | SenseVoice |  0 of 3 |    10.3% [6.1, 13.0] |
+| Set and build                | Model      |  Failed | Character error rate |
+| ---------------------------- | ---------- | ------: | -------------------: |
+| Read, before                 | Tiny       | 1 of 90 |   34.3% [30.6, 38.1] |
+| Read, before                 | Base       | 2 of 90 |   19.0% [16.1, 22.5] |
+| Read, v0.7.0                 | Base       | 0 of 90 |   16.9% [14.7, 19.3] |
+| Read, v0.7.0                 | SenseVoice | 0 of 90 |      3.6% [2.6, 4.8] |
+| Development meetings, before | Base       |  2 of 3 |  74.2% [29.8, 100.0] |
+| Development meetings, v0.7.0 | Base       |  0 of 3 |   45.4% [28.3, 60.1] |
+| Development meetings, v0.7.0 | SenseVoice |  0 of 3 |    12.1% [7.6, 16.4] |
+| Other meetings, v0.7.0       | Base       |  0 of 3 |   51.5% [42.9, 64.7] |
+| Other meetings, v0.7.0       | SenseVoice |  0 of 3 |    10.3% [6.1, 13.0] |
 
 Use SenseVoice for Mandarin. With Base, about half the characters in a distant meeting are wrong or missing. SenseVoice still gets about one in ten wrong there, and names and rare words are the most likely. Of the 27 longer numbers in the read sentences SenseVoice got 25 right, Base 23. Check numbers and names before you cut. The read sentences and the meetings have no English, Cantonese, Japanese or Korean. On one short English sample SenseVoice and Base made the same number of mistakes.
 
 The previous build read a difficult 22-second passage again in two halves. If either half also failed, the whole job stopped. It was not run on the other meetings. Applying its rule to their decoding logs would have stopped two of the three.
 
-The unreleased build keeps what it can read and marks the gap for listening. The marks survive a canceled and resumed job. It also raises quiet speech, retries at the original volume, reads voiced gaps again and rejects word times after the end of the audio. A small voice detector, [Silero VAD](https://huggingface.co/onnx-community/silero-vad/tree/e71cae966052b992a7eca6b17738916ce0eca4ec), marks shorter passages that have voice but no words. In our test with added white noise it found at least 99% of passages of 1 to 5 seconds, even with noise as loud as the voice, and gave no false alarm in 72 pauses with noise alone. Voices in the background count as voice. This test found one read sentence that disappeared without a warning. The meetings were measured with the voice detector. The Base result for read sentences is from just before it was added, because these sentences have almost no gaps for it to mark.
+v0.7.0 keeps what it can read and marks the gap for listening. The marks survive a canceled and resumed job. It also raises quiet speech, retries at the original volume, reads voiced gaps again and rejects word times after the end of the audio. A small voice detector, [Silero VAD](https://huggingface.co/onnx-community/silero-vad/tree/e71cae966052b992a7eca6b17738916ce0eca4ec), marks shorter passages that have voice but no words. In our test with added white noise it found at least 99% of passages of 1 to 5 seconds, even with noise as loud as the voice, and gave no false alarm in 72 pauses with noise alone. Voices in the background count as voice. This test found one read sentence that disappeared without a warning. The meetings were measured with the voice detector. The Base result for read sentences is from just before it was added, because these sentences have almost no gaps for it to mark.
 
-In the table above, the rows marked “before” ran in the browser. The unreleased rows ran the same recognition code and model files in Node.js 26.15.1 with the native ONNX Runtime. Results can differ slightly between the two.
+In the table above, the rows marked “before” ran in the browser. The v0.7.0 rows come from a development build, before the later changes to word times and English words, and were not measured again. They ran its recognition code and model files in Node.js 26.15.1 with the native ONNX Runtime. Results can differ slightly between the two. The scoring then misread a number of five or more digits right before 年, as in 12000年. That is fixed, but the tables and the counts of longer numbers were not scored again.
 
 ### Mandarin mixed with English
 
@@ -108,7 +108,7 @@ Base reads a difficult passage several times, so its time depends on the recordi
 
 ## Speakers
 
-Each passage goes through a 7 MB [WeSpeaker](https://huggingface.co/onnx-community/wespeaker-voxceleb-resnet34-LM/tree/6a61a1833ff2583aabeba044f5c8221f00b67ceb) voice model on the device. Similar voices are grouped. The number of people was set to **Auto**, and the passages in the table came from the unreleased Base transcripts above.
+Each passage goes through a 7 MB [WeSpeaker](https://huggingface.co/onnx-community/wespeaker-voxceleb-resnet34-LM/tree/6a61a1833ff2583aabeba044f5c8221f00b67ceb) voice model on the device. Similar voices are grouped. The number of people was set to **Auto**, and the passages in the table came from the v0.7.0 Base transcripts above.
 
 The table shows how much of the time with one active voice was given to the right person. Speech that was never transcribed counts as wrong.
 
@@ -184,7 +184,7 @@ node --import tsx scripts/eval-asr.ts score <folder>
 
 错误率按字计算，包括错字、漏字和多字，越低越好。整段失败按 100% 计。
 
-| 测试                    | 模型       |            旧版 |      未发布版本 |
+| 测试                    | 模型       |            旧版 |          v0.7.0 |
 | ----------------------- | ---------- | --------------: | --------------: |
 | 朗读 90 句              | Base       | 19.0%，2 句失败 | 16.9%，0 句失败 |
 | 朗读 90 句              | SenseVoice |        无此选项 |  3.6%，0 句失败 |
@@ -193,7 +193,7 @@ node --import tsx scripts/eval-asr.ts score <folder>
 | 开发时未使用的会议 3 场 | Base       |            未测 | 51.5%，0 场失败 |
 | 开发时未使用的会议 3 场 | SenseVoice |        无此选项 | 10.3%，0 场失败 |
 
-中文录音请用 SenseVoice。用 Base 识别远距离会议，约有一半的字出错或遗漏。SenseVoice 仍会错约十分之一，人名和生僻词最容易错。朗读句子里的 27 个较长数字，SenseVoice 认对 25 个，Base 认对 23 个，剪辑前请核对人名和数字。朗读句子和会议里没有英语、粤语、日语和韩语。在一段很短的英语样本上，两个模型错得一样多。上面这张表里，旧版在浏览器里测，新版用相同的识别代码和模型文件在 Node.js 里测，两种环境的结果可能略有差别。
+中文录音请用 SenseVoice。用 Base 识别远距离会议，约有一半的字出错或遗漏。SenseVoice 仍会错约十分之一，人名和生僻词最容易错。朗读句子里的 27 个较长数字，SenseVoice 认对 25 个，Base 认对 23 个，剪辑前请核对人名和数字。朗读句子和会议里没有英语、粤语、日语和韩语。在一段很短的英语样本上，两个模型错得一样多。上面这张表里，旧版在浏览器里测。v0.7.0 的数据来自开发期间的版本，用当时的识别代码和模型文件在 Node.js 里测，之后又改进了字词时间和英文单词，没有重测。两种环境的结果可能略有差别。当时的评分脚本会读错紧接「年」字的五位以上数字，例如「12000年」。现已修正，但表格和较长数字的统计没有重新评分。
 
 SenseVoice 会给出每个字的把握程度，低于 80% 的字词会加波浪线。这个界线用朗读句子和开发用会议选定，再用另外三场会议检验。在那三场会议里，9.1% 的字词被标出，其中 39% 确实有错，67% 的错字能被标到。没标出的字词错误率为 1.9%，全部字词为 5.3%。朗读句子里标出 4.4%，能找到 47% 的错字。这里只算错字和多字，漏掉的字无法这样标出。标记只是提示，没有标记不代表一定正确。Whisper 没有这种标记。
 

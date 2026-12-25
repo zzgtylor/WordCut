@@ -63,7 +63,7 @@ export function spoken(text: string) {
       (_, h: string, m: string) =>
         readNumber(h) + '点' + (m === '00' ? '' : (m[0] === '0' ? '零' : '') + readNumber(m)),
     )
-    .replace(/(\d{4})(?=\s*年)/g, readDigits)
+    .replace(/(?<!\d)\d{4}(?=\s*年)/g, readDigits)
     .replace(/((?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?)%/g, (_, n: string) => '百分之' + spokenNumber(n))
     .replace(/(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?/g, spokenNumber)
     .replace(/〇/g, '零')

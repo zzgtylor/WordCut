@@ -16,7 +16,7 @@ node build/wordcut/cli.js plan examples/two-takes.json
 node build/wordcut/cli.js export examples/two-takes.json --format srt
 ```
 
-For a standalone installation download the npm tarball from the release, then run `npm install ./zzgtylor-wordcut-0.6.1.tgz`. In a source checkout you can create the same tarball with `npm pack ./build/wordcut`. The package is distributed through GitHub Releases. Run the local binary as `./node_modules/.bin/wordcut` or use the SDK in [this example](../examples/plan.mjs). No editor, model, key or browser is required.
+For a standalone installation download the npm tarball from the release, then run `npm install ./zzgtylor-wordcut-0.7.0.tgz`. In a source checkout you can create the same tarball with `npm pack ./build/wordcut`. The package is distributed through GitHub Releases. Run the local binary as `./node_modules/.bin/wordcut` or use the SDK in [this example](../examples/plan.mjs). No editor, model, key or browser is required.
 
 ## JavaScript and TypeScript
 
@@ -57,7 +57,7 @@ The example prints the original tokens, including the pause before the second cu
 - The high-level SDK exports v5. A protected preview tail stays locked. Keep the original preview project if you need to resume transcription in Studio. The EDL represents the current state. Replay the job to recover its sequence of operations.
 - The [JSON schemas](../schemas/) cover structure. Run `wordcut validate` for semantic checks such as times, locked tokens and media references. **Jobs, plans, backups and suggestions can contain deleted speech and file names.** Share a reviewed clean export instead.
 
-Studio v0.6.1 can store `spaceBefore` to preserve mixed-language spacing and `originalPart` to mark a shared original spelling in a split correction. Moved or copied pauses can also carry `keepSide` so the original start, end or both are retained even when a pause becomes the first or last item. These fields are optional in the [v5 schema](../schemas/edl-v5.schema.json). Use the matching SDK, Python package and schema together. Older strict validators can reject newer fields. Retain the original files and a pre-upgrade JSON backup for use with older tools. A timing split or a multi-word correction can change the number of tokens.
+Studio v0.7.0 can store `spaceBefore` to preserve mixed-language spacing and `originalPart` to mark a shared original spelling in a split correction. Moved or copied pauses can also carry `keepSide` so the original start, end or both are retained even when a pause becomes the first or last item. Words that recognition was less sure about carry `unsure`. These fields are optional in the [v5 schema](../schemas/edl-v5.schema.json). Use the matching SDK, Python package and schema together. Older strict validators can reject newer fields. The v0.6.1 tools ignore `unsure` in a backup before v5. They refuse it in a v5 project or a job, and they refuse `listened` in a job. Retain the original files and a pre-upgrade JSON backup for use with older tools. A timing split or a multi-word correction can change the number of tokens.
 
 Inspect the current tokens before applying the next operation. Indices are zero-based and include pauses. Cut and restore preserve token indices. Reordering changes the document order. A stale index, impossible edit or attempt to remove all speech fails the job. History keeps up to 100 undo steps.
 
@@ -115,7 +115,7 @@ The report lists seconds before and after, the applied suggestions and the numbe
 
 ## Python
 
-Download `wordcut_studio-0.6.1-py3-none-any.whl` and use `python3 -m pip install ./wordcut_studio-0.6.1-py3-none-any.whl`. Python 3.9+ and Node.js 22.12+ are required. The wheel includes the engine and its validation library. Calls run in a local Node subprocess. See [build instructions](../python/README.md).
+Download `wordcut_studio-0.7.0-py3-none-any.whl` and use `python3 -m pip install ./wordcut_studio-0.7.0-py3-none-any.whl`. Python 3.9+ and Node.js 22.12+ are required. The wheel includes the engine and its validation library. Calls run in a local Node subprocess. See [build instructions](../python/README.md).
 
 ```python
 import wordcut

@@ -119,14 +119,15 @@ export function CaptionOptions({
   burn,
   setBurn,
   style,
-  setStyle,
+  changeStyle,
   upright,
   busy,
 }: {
   burn: boolean
   setBurn: (v: boolean) => void
   style: CaptionStyle
-  setStyle: (v: CaptionStyle) => void
+  /** Only the changed part. The shown style can differ from the stored choice. */
+  changeStyle: (part: Partial<CaptionStyle>) => void
   upright: boolean
   busy: boolean
 }) {
@@ -137,7 +138,7 @@ export function CaptionOptions({
         <select
           aria-label={label}
           value={style[field]}
-          onChange={(e) => setStyle({ ...style, [field]: e.target.value })}
+          onChange={(e) => changeStyle({ [field]: e.target.value })}
         >
           {Object.entries(options).map(([id, value]) => (
             <option key={id} value={id}>
@@ -170,7 +171,7 @@ export function CaptionOptions({
                 type="button"
                 className="btn"
                 aria-pressed={templateOf(style) === id}
-                onClick={() => setStyle({ ...style, ...look })}
+                onClick={() => changeStyle(look)}
               >
                 {templateNames[id]()}
               </button>
@@ -196,7 +197,7 @@ export function CaptionOptions({
               <input
                 type="checkbox"
                 checked={style.names}
-                onChange={(e) => setStyle({ ...style, names: e.target.checked })}
+                onChange={(e) => changeStyle({ names: e.target.checked })}
               />
               {tr('显示说话人姓名', 'Show speaker names')}
             </label>
@@ -205,7 +206,7 @@ export function CaptionOptions({
                 <input
                   type="checkbox"
                   checked={!!style.safe}
-                  onChange={(e) => setStyle({ ...style, safe: e.target.checked })}
+                  onChange={(e) => changeStyle({ safe: e.target.checked })}
                 />
                 {tr('避开短视频平台的按钮', 'Keep clear of short-video buttons')}
               </label>

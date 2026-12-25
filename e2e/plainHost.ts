@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { createServer, type RequestListener } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { extname, join, normalize } from 'node:path'
+import { extname, join } from 'node:path'
 
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -52,7 +52,7 @@ export async function plainHost() {
     }
   }\n`
   const site = await listen(async (req, res) => {
-    const path = normalize(new URL(req.url!, 'http://site').pathname)
+    const path = new URL(req.url!, 'http://site').pathname
     const told = path.match(/^\/WordCut\/told\/(\w+)\/(call|answer)\/(\w+)$/)
     if (told) {
       tasks[told[1]][told[2] as 'call' | 'answer'] = told[3]
