@@ -53,6 +53,7 @@ export type Project = {
 export type DialogName =
   | 'guard'
   | 'append'
+  | 'word'
   | 'arrange'
   | 'repair'
   | 'trim'
@@ -409,12 +410,14 @@ export function ImportDialog({
   hasEdits,
   current,
   currentPlan,
+  openWord,
 }: {
   close: () => void
   files: File[]
   load: (p: Project, notice?: string) => void
   hasEdits: boolean
   current?: Track
+  openWord?: (file?: File) => void
   currentPlan?: Plan
 }) {
   const [recordings, setRecordings] = useState(() => files.filter((f) => !isScript(f) && !isPackage(f)))
@@ -456,6 +459,17 @@ export function ImportDialog({
     // Reading a package takes a moment. A later choice or a started import wins.
     const late = () => mine !== choice.current
     setError('')
+    if (list.some((f) => /\.docx$/i.test(f.name))) {
+      if (openWord && list.length === 1) openWord(list[0])
+      else
+        setError(
+          tr(
+            '先打开原工程，再单独导入一份 WordCut 文档。',
+            'Open the original project, then import one WordCut document by itself.',
+          ),
+        )
+      return
+    }
     const packed = list.find(isPackage)
     if (packed) {
       try {
@@ -718,6 +732,11 @@ export function ImportDialog({
           </button>
         ))}
       </div>
+      {openWord && !status && (
+        <button type="button" className="word-entry link" onClick={() => openWord()}>
+          {tr('导入改过的 Word 文档', 'Edited Word document')}
+        </button>
+      )}
       <div
         onDragOver={(e) => {
           e.preventDefault()
@@ -752,7 +771,7 @@ export function ImportDialog({
         <input
           hidden
           type="file"
-          accept="audio/*,video/mp4,video/quicktime,.mp4,.mov,.wav,.m4a,.flac,.mp3,.ogg,.aac,.webm,.opus,.zip"
+          accept="audio/*,video/mp4,video/quicktime,.mp4,.mov,.wav,.m4a,.flac,.mp3,.ogg,.aac,.webm,.opus,.zip,.docx"
           multiple
           ref={sound}
           onChange={(e) => {

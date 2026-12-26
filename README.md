@@ -6,13 +6,21 @@
 
 **[Open WordCut ↗](https://wordcut-studio-an7.pages.dev/)** · [Backup site](https://zzgtylor.github.io/WordCut/) · [Offline](./docs/hosting.md) · [Listen to a real voice](https://zzgtylor.github.io/WordCut/voice/) · [Watch before & after](https://zzgtylor.github.io/WordCut/examples/) · [Give feedback](https://wordcut-studio-an7.pages.dev/feedback) · [中文说明](#中文说明)
 
-[Developer toolkit](./docs/developers.md) · [v0.7.2 changes](./CHANGELOG.md) · [Downloads](https://github.com/zzgtylor/WordCut/releases/latest) · [MP3 recovery](./docs/v0.4.1.md) · [Run locally](#run-locally) · [Compare editors](./docs/comparison.md) · [Test results](./docs/benchmarks.md) · [Roadmap](./ROADMAP.md) · [Contribute](./CONTRIBUTING.md)
+[Developer toolkit](./docs/developers.md) · [v0.8.0 changes](./CHANGELOG.md) · [Downloads](https://github.com/zzgtylor/WordCut/releases/latest) · [MP3 recovery](./docs/v0.4.1.md) · [Run locally](#run-locally) · [Compare editors](./docs/comparison.md) · [Test results](./docs/benchmarks.md) · [Roadmap](./ROADMAP.md) · [Contribute](./CONTRIBUTING.md)
 
 [![In 15 seconds, watch a false start disappear, three pauses shrink and the edited captions export to SRT.](./docs/wordcut-15s.gif)](https://zzgtylor.github.io/WordCut/)
 
 > **Sam**　~~Well, um, I found a bakery last Friday. Wait, let me start over.~~ I found a bakery last spring, and there's a cat who waits in line.
 
 [Original MP3 · 30.0 s](./public/demo-en.mp3) → [Edited MP3 · 22.4 s](./docs/after.mp3) · [Read the matching subtitles](./docs/after.srt)
+
+## Edit in Microsoft Word
+
+1. Open the English demo. Choose **Word → Download .docx**.
+2. In Microsoft Word, leave Track Changes on and delete **Wait, let me start over.** Save the document.
+3. Back in the same project, choose **Word → Import edits**. Listen to the join, then choose **Apply edits**. The 30-second recording now lasts 28.3 seconds. Undo restores all five words.
+
+[See the Word walkthrough](./docs/word.md) for moving video clips by paragraph, exporting highlighted passages and saving comments with timestamps. WordCut keeps the source files on your computer.
 
 ## Try your own file
 
@@ -92,6 +100,7 @@ On your own recording, **Find retakes locally** identifies repeated phrases and 
 | SRT / WebVTT | Speaker names and cues timed to the edited audio. |
 | FCPXML | Cuts referencing original files for Final Cut Pro and DaVinci Resolve. Version 1.10, or 1.11 for an HDR project (Final Cut Pro 10.6.6 or later). |
 | FCP 7 XML | Separate interchange file for [Premiere](https://helpx.adobe.com/premiere/desktop/organize-media/import-files/migrate-from-final-cut-pro-x.html). |
+| [Word .docx](./docs/word.md) | A timed review copy. Edit it in Microsoft Word and bring it back to the same project. |
 | TXT / Show notes | Clean transcript or a timestamped chapter list. |
 | JSON | An edit backup including deletions, timings, source hashes and sequence order. Keep every original file alongside it, or include them in one `.wordcut.zip` package. |
 
@@ -113,7 +122,7 @@ For XML, check the detected frame rate and enter the original file’s absolute 
 
 The Studio preview reads EDL v1–v5. Simple edits use v2, first-minute previews use v3 and recovered projects can use v4. Rearranged or joined projects use **v5**. Reopen v5 in this preview with the original files. Use the preview to retain fine trims and other new edit metadata. [Recover an older MP3 project](./docs/v0.4.1.md#recover-an-older-mp3-edit).
 
-The app has no application server. IndexedDB normally stores media, transcripts, edits and up to 100 undo steps on this device. If you see **Edits saved**, the browser could only cache some or none of the media. Keep every original. After reload, choose the originals in **Drafts**. WordCut verifies their size and SHA-256. The same step restores your edits if the browser has cleared the cached media. With enough free space, WordCut keeps the chosen originals so you are not asked again. **Drafts** shows the estimated space left and whether the browser may clear drafts by itself. If saving times out, back up JSON before refreshing. Saving a JSON file leaves the draft status unchanged.
+Local editing and Word import run in the browser. The [main site](./docs/hosting.md) also offers voluntary feedback. Its counter receives only the fixed choices you submit and the app version. IndexedDB normally stores media, transcripts, edits and up to 100 undo steps on this device. If you see **Edits saved**, the browser could only cache some or none of the media. Keep every original. After reload, choose the originals in **Drafts**. WordCut verifies their size and SHA-256. The same step restores your edits if the browser has cleared the cached media. With enough free space, WordCut keeps the chosen originals so you are not asked again. **Drafts** shows the estimated space left and whether the browser may clear drafts by itself. If saving times out, back up JSON before refreshing. Saving a JSON file leaves the draft status unchanged.
 
 Keep the originals and a private JSON backup before closing a temporary session, switching devices or clearing site data. JSON includes deleted words. The system clipboard gets retained text only. The project has its own temporary media clipboard.
 
@@ -190,7 +199,7 @@ The Gemini tests use simulated responses. See [third-party notices and synthetic
 
 [Ask a question](https://github.com/zzgtylor/WordCut/discussions) · [Report a bug](https://github.com/zzgtylor/WordCut/issues/new/choose) · [Report privately](./SECURITY.md) · [Review and release process](./MAINTAINERS.md)
 
-[Try the blind listening test](https://zzgtylor.github.io/WordCut/listening.html) with headphones. Play both versions of the same cut, write down any clicks or lost syllables and reveal which version used splice protection. The page keeps notes locally. [Share your result](https://github.com/zzgtylor/WordCut/issues/4) if you wish.
+[Try the blind listening test](https://wordcut-studio-an7.pages.dev/listening) with headphones. Play both versions of the same cut, write down any clicks or lost syllables and reveal which version used splice protection. The page keeps notes locally. [Share your result](https://github.com/zzgtylor/WordCut/issues/4) if you wish.
 
 [Public roadmap](./ROADMAP.md) · [Good first issues](https://github.com/zzgtylor/WordCut/labels/good%20first%20issue) · [Help wanted](https://github.com/zzgtylor/WordCut/labels/help%20wanted)
 
@@ -202,13 +211,19 @@ Can you test a short timeline in your video editor, or share a case where a fill
 
 > **[第一次剪辑、口播粗剪与 MCP 教程](./docs/learn.md#中文)** · [工作室指南](./docs/studio-preview.md#中文) · 打开浏览器里的示例，选中一句话按退格键，或用「重排段落」把结论移到开头。按 ⌘Z 或 Ctrl+Z 可以撤销。
 
-[使用反馈](https://wordcut-studio-an7.pages.dev/feedback) · [查看 v0.7.2 更新](./CHANGELOG.md#中文) · [下载开发包和格式规范](https://github.com/zzgtylor/WordCut/releases/latest) · 选中几个词按回车即可改字，拖动选区可移动对应音视频。一整句只有一个时间戳时，先点「逐字对齐」试听分界，再删字。剪完点「复核剪口」连播检查。[查看操作步骤](./docs/studio-preview.md#精剪一句话)。锁图标表示重叠发言共用音轨，文稿与字幕会保留双方内容。
+[使用反馈](https://wordcut-studio-an7.pages.dev/feedback) · [查看 v0.8.0 更新](./CHANGELOG.md#中文) · [下载开发包和格式规范](https://github.com/zzgtylor/WordCut/releases/latest) · 选中几个词按回车即可改字，拖动选区可移动对应音视频。一整句只有一个时间戳时，先点「逐字对齐」试听分界，再删字。剪完点「复核剪口」连播检查。[查看操作步骤](./docs/studio-preview.md#精剪一句话)。锁图标表示重叠发言共用音轨，文稿与字幕会保留双方内容。
 
 **像改 Word 文档一样剪音频和视频。** 删掉一句口误，把结论移到开头，再粘贴一段补录，声音和画面会跟着文稿走。默认在浏览器本地转写，无需注册、填写密钥或上传素材。试听粗剪后，可以直接导出 MP4、音频或字幕。原文件保持完整。
 
 **[打开字剪](https://wordcut-studio-an7.pages.dev/)** · [备用站](https://zzgtylor.github.io/WordCut/) · [离线版](./docs/hosting.md#中文) · [英文原音 30.0 秒](./public/demo-en.mp3) → [剪后 22.4 秒](./docs/after.mp3) · [配套字幕](./docs/after.srt)
 
 想复现上面的动图，打开「导入 → 英文示例」，从 “Well” 拖选到 “start over.”，按退格键，再把三处长停顿缩到 0.3 秒。按空格试听，切换「原音」和「剪辑版」对比。全程无需注册或填写密钥。
+
+### 直接用 Microsoft Word 剪辑
+
+打开英文示例，点 **Word → 下载 .docx**。在 Word 里保留修订，删掉 **Wait, let me start over.** 并保存。回到同一工程，点 **Word → 导入修改稿**。对听修改前后，确认应用，30 秒的录音就变成 28.3 秒。一步撤销可以还原整次导入。
+
+[查看 Word 剪辑图解](./docs/word.md#中文)，学习按段落重排视频、导出标黄摘录和保存带时间的批注。改错字保留原声，整词删除才会剪掉相应的音视频。
 
 ### 用自己的素材试剪
 
@@ -235,7 +250,7 @@ Can you test a short timeline in your video editor, or share a case where a fill
 
 [提问与交流](https://github.com/zzgtylor/WordCut/discussions) · [报告问题](https://github.com/zzgtylor/WordCut/issues/new/choose) · [私密安全报告](./SECURITY.md) · [贡献指南](./CONTRIBUTING.md#中文贡献说明)
 
-欢迎参加[随机盲听](https://zzgtylor.github.io/WordCut/listening.html)，或在[两分钟试剪讨论](https://github.com/zzgtylor/WordCut/discussions/21)中分享结果，无需上传录音。[桌面实测](./docs/benchmarks.md)覆盖 Safari 和 Chrome 中 1、3、8 小时的 WAV、MP3，以及 iPhone 12 Pro、Pixel 6 Pro、Galaxy A3 和 Redmi S2 拍摄的 5 份横竖屏原片。手机浏览器和更多机型仍需验证。[Final Cut Pro 实测](./docs/edit-safety.md#final-cut-pro-round-trip)使用合成固定帧率竖屏视频，重连后 270 帧逐帧匹配。
+欢迎参加[随机盲听](https://wordcut-studio-an7.pages.dev/listening)并自愿匿名提交结果，或在[两分钟试剪讨论](https://github.com/zzgtylor/WordCut/discussions/21)中分享结果，无需上传录音。[桌面实测](./docs/benchmarks.md)覆盖 Safari 和 Chrome 中 1、3、8 小时的 WAV、MP3，以及 iPhone 12 Pro、Pixel 6 Pro、Galaxy A3 和 Redmi S2 拍摄的 5 份横竖屏原片。手机浏览器和更多机型仍需验证。[Final Cut Pro 实测](./docs/edit-safety.md#final-cut-pro-round-trip)使用合成固定帧率竖屏视频，重连后 270 帧逐帧匹配。
 
 [开发者指南](./docs/developers.md#中文快速上手) 提供 JS/TS、Python、命令行、MCP 和 Docker 示例。用同一份 [JSON 任务](./examples/two-takes.json) 可复现剪点、生成字幕、在本机渲染成片，并将工程带回网页继续剪辑。批量粗剪和配合 AI 助手的用法见[这份说明](./docs/agents.md#中文)。
 

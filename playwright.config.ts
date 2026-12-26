@@ -4,7 +4,7 @@ const executablePath = process.env.WORDCUT_CHROME
 const url = 'http://127.0.0.1:4198/WordCut/'
 
 // Safari's engine runs the core path and the rules for background tasks.
-const safari = ['compat.spec.ts', 'backgroundRules.spec.ts']
+const safari = ['compat.spec.ts', 'backgroundRules.spec.ts', 'wordDoc.spec.ts']
 
 export default defineConfig({
   testDir: './e2e',
@@ -29,7 +29,11 @@ export default defineConfig({
         launchOptions: { executablePath, args: process.env.CI ? ['--disable-webgpu'] : [] },
       },
     },
-    { name: 'edge', testMatch: safari, use: { channel: 'msedge', locale: 'en-US' } },
+    {
+      name: 'edge',
+      testMatch: safari,
+      use: { channel: 'msedge', locale: 'en-US', actionTimeout: 45000, navigationTimeout: 45000 },
+    },
     { name: 'firefox', testMatch: safari, use: { ...devices['Desktop Firefox'], locale: 'en-US' } },
     // Run `npx playwright install webkit firefox` once.
     { name: 'webkit', testMatch: safari, use: { ...devices['Desktop Safari'], locale: 'en-US' } },

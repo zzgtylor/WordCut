@@ -80,3 +80,23 @@ test('HEAD checks the deployed counter schema without adding a response', async 
   assert.equal((await check()).status, 204)
   assert.equal(db.prepare('select count(*) as n from feedback').get()?.n, 0)
 })
+test('a blind result can send just one of four comparisons and the playback format', async (t) => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  db.exec(readFileSync('scripts/feedback.sql', 'utf8'))
+  const blind = { device: 'other', length: '', task: 'blind-preview', result: 'wordcut' }
+  for (const mode of ['preview', 'wav', 'mp3'])
+    for (const result of ['clean', 'hard', 'wordcut', 'both'])
+      assert.equal((await send({ ...blind, task: 'blind-' + mode, result }, db)).status, 204)
+  for (const bad of [
+    { task: 'blind-custom' },
+    { result: 'both ' },
+    { device: 'macSafari' },
+    { device: 'my headphones' },
+    { result: 'constructor' },
+    { length: 'long' },
+    { notes: 'Secret' },
+  ])
+    assert.equal((await send({ ...blind, ...bad }, db)).status, 400)
+  assert.equal(db.prepare('SELECT SUM(votes) as n FROM feedback').get()?.n, 12)
+})

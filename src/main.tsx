@@ -13,6 +13,7 @@ import {
   LockKeyhole,
   Globe2,
 } from 'lucide-react'
+import { WordDialog } from './WordDialog'
 import { HighlightsDialog } from './HighlightsDialog'
 import { SpeakerDialog } from './SpeakerDialog'
 import { BackgroundDialog } from './BackgroundDialog'
@@ -686,7 +687,8 @@ function Editor({
       setDrop(false)
       if (!loadingDemo && e.dataTransfer?.files.length) {
         setFiles([...e.dataTransfer.files])
-        open('import')
+        if ([...e.dataTransfer.files].some((f) => /\.docx$/i.test(f.name))) open('word')
+        else open('import')
       }
     }
     const leave = (e: DragEvent) => {
@@ -1102,6 +1104,29 @@ function Editor({
           }}
         />
       )}
+      {modal === 'word' && (
+        <WordDialog
+          doc={doc}
+          track={track}
+          assets={assets}
+          files={files}
+          close={close}
+          locked={locked}
+          apply={(next, at, before) =>
+            compose(
+              next,
+              [],
+              at,
+              tr('已应用 Word 剪辑，可一次撤销', 'Word edits applied. Undo in one step.'),
+              before,
+            )
+          }
+          done={() => {
+            close()
+            notify(tr('已导出标黄片段，原工程未变', 'Highlights exported. Your edit is unchanged.'))
+          }}
+        />
+      )}
       {modal === 'highlights' && (
         <HighlightsDialog
           doc={doc}
@@ -1350,6 +1375,14 @@ function Editor({
           hasEdits={pending}
           current={track}
           currentPlan={edited}
+          openWord={
+            locked
+              ? undefined
+              : (file) => {
+                  setFiles(file ? [file] : [])
+                  open('word')
+                }
+          }
         />
       )}
       {modal === 'export' && (
@@ -1360,6 +1393,14 @@ function Editor({
           sample={!!preset}
           backup={backup}
           openNotes={() => open('notes')}
+          openWord={
+            locked
+              ? undefined
+              : () => {
+                  setFiles([])
+                  open('word')
+                }
+          }
           close={close}
           done={(_backup, note) => {
             close()

@@ -35,7 +35,7 @@ const table = Uint32Array.from({ length: 256 }, (_, n) => {
   for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1
   return n
 })
-async function checksum(data: Blob, signal: AbortSignal | undefined, read: (bytes: number) => void) {
+export async function checksum(data: Blob, signal: AbortSignal | undefined, read: (bytes: number) => void) {
   let crc = 0xffffffff
   for (let at = 0; at < data.size; at += CHUNK) {
     const bytes = new Uint8Array(await data.slice(at, at + CHUNK).arrayBuffer())

@@ -82,3 +82,41 @@ test('copy success without clipboardData never asks for an export vote', async (
   await expect(page.locator('.toast')).toContainText('Selection copied')
   expect(await page.locator('.export-feedback').count()).toBe(0)
 })
+
+test('sending blind results is voluntary and freezes only the first comparison before reveal', async ({
+  page,
+}) => {
+  const requests: string[] = []
+  await page.route('**/api/feedback', async (route) => {
+    expect(route.request().headers().referer).toBeUndefined()
+    requests.push(route.request().postData()!)
+    await route.fulfill({ status: 204 })
+  })
+  await page.goto('listening.html?who=private')
+  const send = button(page, 'Send anonymous comparison')
+  await expect(send).toBeHidden()
+  await button(page, 'Play A').click()
+  await expect(page.locator('#status')).toContainText('A heard')
+  await button(page, 'Play B').click()
+  await expect(button(page, 'Show comparison')).toBeEnabled()
+  await page.locator('#device').fill('My headphones')
+  await page.locator('#a-click').check()
+  await button(page, 'Show comparison').click()
+  const marked = (await page.locator('#notes').inputValue())
+    .split('\n')
+    .find((line) => line.startsWith('A ·'))!
+  const result = marked.includes('WordCut') ? 'wordcut' : 'hard'
+  await page.locator('#b-attack').check()
+  await button(page, 'Show comparison').click()
+  await expect(send).toBeVisible()
+  expect(requests).toEqual([])
+  await send.click()
+  await expect(page.locator('#vote-state')).toContainText('received')
+  await expect(send).toBeDisabled()
+  expect(requests.map((x) => JSON.parse(x))).toEqual([
+    { task: 'blind-preview', result, device: 'other', length: '' },
+  ])
+  await button(page, 'Shuffle again').click()
+  await expect(send).toBeHidden()
+  await expect(page.locator('#vote-state')).toBeEmpty()
+})

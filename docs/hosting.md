@@ -17,8 +17,10 @@ The archive contains the demo recordings, runtime, model files, license notices 
 - The dedicated Cloudflare Pages deployment uses `build/edge` as its root with the repository's Pages Function and a D1 binding named `FEEDBACK`. Initialize an empty database with [feedback.sql](../scripts/feedback.sql). Only `/api/feedback` invokes the function. A HEAD request checks the binding and table without recording a vote. A rejected request never counts. Static editor assets remain available even when feedback is unavailable.
 - After export an optional choice records one answer. The [feedback form](https://wordcut-studio-an7.pages.dev/feedback) allows a task, a result and optionally a device class and length band. The database increments a count by those choices and app version. It stores no IP address, account, media, filename, free-form text, transcript or per-user identifier. Hosting providers handle network requests in the usual way. Counts are voluntary responses and can include repeat answers. They cannot measure unique users or success rates across all editors.
 
+The [listening page](https://wordcut-studio-an7.pages.dev/listening) also offers an anonymous comparison after both clips have played. A separate click records the format and which version had a problem, from the choices made before revealing the order. The mirror and offline builds make no feedback requests.
+
 ## 中文
 
 [专用站点](https://wordcut-studio-an7.pages.dev/) 支持大模型分块校验。浏览器允许缓存时，中断后可以复用已下载的部分。[备用站点](https://zzgtylor.github.io/WordCut/) 和离线版保留完整模型。不同站点的草稿不互通，切换前请导出项目 ZIP，换站后从「导入」打开。
 
-下载同一版的离线 ZIP 和校验文件，核对后解压。在解压出的 WordCut 文件夹的上一级运行上方命令，打开本机地址，选择本地转写。没有网络时也能编辑和导出。匿名反馈仅在你主动点选时发送。服务按版本和固定选项计数，不保存录音、文稿、文件名或账号。反馈次数可能包含重复提交。
+下载同一版的离线 ZIP 和校验文件，核对后解压。在解压出的 WordCut 文件夹的上一级运行上方命令，打开本机地址，选择本地转写。没有网络时也能编辑和导出。匿名反馈仅在你主动点选时发送。服务按版本和固定选项计数，不保存录音、文稿、文件名或账号。盲听页面也可以在揭晓顺序后主动提交对比，只统计格式和揭晓前标出哪一版有问题，不包含设备备注。反馈次数可能包含重复提交。

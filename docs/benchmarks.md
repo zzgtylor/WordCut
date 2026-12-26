@@ -2,6 +2,20 @@
 
 These are individual runs on an Apple silicon Mac with macOS 27.3 and 16 GiB RAM. The inputs were local. Timing depends on hardware, free storage and other work on the machine. Keep original media and a JSON backup, especially in a private session.
 
+## Word editing on real speech
+
+In Chrome 159 on macOS we imported the MP3 and 621 subtitle cues from [HPR Community News for February 2024, episode 4066](https://www.hackerpublicradio.org/eps/hpr4066/index.html) by HPR Volunteers ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)). No episode files are distributed here. The local demo and recordings in the rest of this repository have separate licenses.
+
+- The player reported 4,231.609 seconds. We downloaded a 360-paragraph Word copy, removed paragraph 181 programmatically, imported the result and exercised the preview controls. The cut crossed two timed cues. The new project survived undo, redo and a page reload. A second copy from the edited project matched the restored draft.
+- Chrome wrote a 405,097,868-byte WAV through its streaming file writer, with the picker directed to private browser storage. The result lasted 4,219.769 seconds. Decoded one-second windows at 13, 810 and 2,072 seconds matched the same source positions. Windows at 2,074, 2,813 and 4,215 seconds matched source positions 11.84 seconds later. All six peaked at zero offset on an 8 kHz mono comparison. MP3 container and decoder padding can produce slightly different source lengths.
+- In a separate test we deleted five words with Track Changes in Microsoft Word for Mac on the [English demo](./word.md), imported Word’s saved file and exported a 28.335-second WAV. Automated video tests checked both the duration and the picture order after moving a paragraph and deleting another. These checks do not establish perceived quality or cover every Office version.
+
+## v0.8.0 video verification
+
+Twelve new Studio and CLI outputs from the five [phone files](#phone-recordings) passed on a Mac. Maximum duration difference was 15.74 ms, maximum measured audio lag 0.063 ms, minimum picture correlation 0.955 and minimum audio correlation 0.961 (bounds rounded outward). Eight synthetic outputs covered portrait, rotated, variable-rate and delayed AAC inputs. Maximum flash-to-tone separation was 31.27 ms and audio drift was at most 0.13 ms. The XML check used the Final Cut Pro 1.10 DTD. This run exercised phone footage on a desktop. Physical phones, Premiere imports and human listening still need separate trials.
+
+中文实测中，70 分钟公开播客导入 621 条字幕，导出文稿后按整段删除，撤销、重做、刷新恢复和整段 WAV 导出均通过。剪口前后与片尾共六处波形都与预期原声位置对齐。另用 Mac 版 Word 实际修订了英文短示例。五份手机原始录像的十二个输出通过桌面检查，尚需手机真机和实际 Premiere 工程验证。
+
 ## Chrome with a local, disk-backed profile
 
 Run `npm ci` and `npm run build` with Node 24. The [browser benchmark](../scripts/benchmark-browser.mjs) uses Chrome or `WORDCUT_CHROME`, FFmpeg with libmp3lame, ffprobe, loopback port 4297 and at least 7 GiB of free disk for the longest test. It creates and removes its own profile and synthetic inputs. Omit the case arguments to run all six.

@@ -404,6 +404,7 @@ const hesitation = /^(?:[嗯啊呃额額哦唉哎]{1,2}[,，]?|[,，、])$/u
 export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) => boolean, wide = false) {
   const pairs: Pair[] = []
   // Do not bridge punctuation, edited gaps or uncertain time boundaries.
+  const terminal = (i: number) => wide && /[。.]$/u.test(tokens[i].text.trim())
   const parts = tokens.map((t, i) => {
     if (
       blocked(i) ||
@@ -419,7 +420,7 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
       t.text.length > 9
     )
       return ''
-    const text = t.text.trim().replace(/[,，]$/u, '')
+    const text = t.text.trim().replace(terminal(i) ? /[。.]$/u : /[,，]$/u, '')
     return /^\p{Script=Han}{1,8}$/u.test(text) &&
       t.end > t.start &&
       t.end - t.start <= 0.48 * text.length + TIME_EPSILON
@@ -504,6 +505,7 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
     }
     let opening = ''
     for (let j = i; j < i + 4 && parts[j] && (j === i || follows(j)); j++) {
+      if (terminal(j)) break // A sentence that ends here is already complete.
       opening += parts[j]
       const run = opening.length >= 2 && opening === subject.repeat(opening.length)
       const restart =
@@ -575,10 +577,11 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
   }
   const comma = (i: number) => /[,，]$/u.test(tokens[i].text.trim())
   for (let i = 0; i < parts.length - 1; i++) {
-    if (!parts[i]) continue
+    if (!parts[i] || terminal(i)) continue
     firstOnly(i)
     let text = ''
     for (let j = i; parts[j] && (j === i || (!comma(j - 1) && follows(j))); j++) {
+      if (terminal(j)) break
       text += parts[j]
       if (text.length > 8 || (!wide && protectedText.test(text))) break
       if (wide && !safeToRepeat(text)) continue
@@ -591,12 +594,37 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
         continue
       let second = parts[from],
         last = from
-      while (second.length < text.length && parts[last + 1] && !comma(last + 1) && follows(last + 1)) {
+      while (
+        second.length < text.length &&
+        !terminal(last) &&
+        parts[last + 1] &&
+        !comma(last + 1) &&
+        follows(last + 1)
+      ) {
         second += parts[++last]
       }
       if (second !== text) continue
       const before = nearby(i, -1).replace(/[,，]$/u, '')
       const after = nearby(last, 1)
+      // A sentence-final repeat lacks a following word. Require a lead-in
+      // and two complete copies. Never offer the closing punctuation as
+      // the alternate cut or join a repeat across a sentence boundary.
+      const ends =
+        terminal(last) ||
+        last === tokens.length - 1 ||
+        (follows(last + 1) && !blocked(last + 1) && /^[。.]$/u.test(tokens[last + 1].text.trim()))
+      const finalPair =
+        wide &&
+        ends &&
+        text.length >= 2 &&
+        !protectedText.test(text) &&
+        i > 0 &&
+        follows(i) &&
+        !blocked(i - 1) &&
+        /\p{Script=Han}$/u.test(before) &&
+        !/[。.]$/u.test(tokens[i - 1].text.trim()) &&
+        !/^(?:各位|大家|一定|朋友|再来|再來)$/u.test(text)
+      if (terminal(last) && !finalPair) continue
       if (text.length === 1 && !single.test(text)) {
         const next = tokens[last + 1]
         if (
@@ -642,7 +670,7 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
           continue
       }
       if (
-        !/^\p{Script=Han}/u.test(after) ||
+        (!finalPair && !/^\p{Script=Han}/u.test(after)) ||
         (negativeStart.test(after) && !(text === '特' && /^[别別]/u.test(after))) ||
         /[!?！？]/u.test(after) ||
         after.startsWith(text) ||
@@ -660,7 +688,14 @@ export function moreChinesePairs(tokens: readonly Token[], blocked: (i: number) 
           /(?:[告给給让讓教找帮幫对對问問听聽看请請诉訴爱愛]|喜[欢歡]|支持|[认認][识識])$/u.test(before))
       )
         continue
-      pairs.push({ first: i, end: j, second: from, last, width: text.length })
+      pairs.push({
+        first: i,
+        end: j,
+        second: from,
+        last,
+        width: text.length,
+        ...(finalPair ? { onlyFirst: true } : {}),
+      })
     }
   }
   // A single repeated character can straddle a word boundary. Prefer
