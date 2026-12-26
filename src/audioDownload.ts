@@ -50,6 +50,19 @@ export async function cleanAudioFiles(folder?: FileSystemDirectoryHandle) {
   }
 }
 
+// A private WebKit session can expose the storage API but reject its very
+// first operation. Only translate errors from storage, never from the codec.
+function storageFailure(cause: unknown): never {
+  if (!(cause instanceof DOMException) || cause.name !== 'UnknownError') throw cause
+  throw new Error(
+    tr(
+      '此窗口无法使用临时存储。请在「WAV → 导出范围」逐段下载，或在普通窗口打开工程备份。',
+      'Temporary storage is unavailable in this window. Under WAV → Export range, download one section at a time or open a project backup in a regular window.',
+    ),
+    { cause },
+  )
+}
+
 /** On browsers without a file picker, stream large exports into a private
  * file. The encoder owns the writer and commits before the download starts. */
 export async function stageAudio(
@@ -60,20 +73,20 @@ export async function stageAudio(
   folder?: FileSystemDirectoryHandle,
 ) {
   signal.throwIfAborted()
-  const dir = folder ?? (await directory(true))
+  const dir = folder ?? (await directory(true).catch(storageFailure))
   const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), (n) =>
     n.toString(16).padStart(2, '0'),
   ).join('')
   const name = Date.now() + '-' + id + '.' + type
-  const file = await dir.getFileHandle(name, { create: true })
+  const file = await dir.getFileHandle(name, { create: true }).catch(storageFailure)
   const remove = () => dir.removeEntry(name).catch(() => {})
   let stream: WritableStream<Uint8Array> | undefined
   try {
     signal.throwIfAborted()
-    stream = await file.createWritable()
+    stream = await file.createWritable().catch(storageFailure)
     await render(stream)
     signal.throwIfAborted()
-    const output = await file.getFile()
+    const output = await file.getFile().catch(storageFailure)
     signal.throwIfAborted()
     if (!output.size) throw new Error(tr('文件为空，请重试。', 'The render is empty. Try again.'))
     download(output)
