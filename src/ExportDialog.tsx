@@ -47,6 +47,7 @@ export function ExportDialog({
   done,
   sample,
   openNotes,
+  openWord,
   backup = false,
 }: {
   track: Track
@@ -56,6 +57,7 @@ export function ExportDialog({
   done: (backup: boolean, note?: string) => void
   sample: boolean
   openNotes?: () => void
+  openWord?: () => void
   backup?: boolean
 }) {
   const [kind, setKind] = useState(!backup && plan.total ? (track.video ? 'mp4' : 'wav') : 'json')
@@ -329,6 +331,12 @@ export function ExportDialog({
             `Only the first ${track.partial.seconds} seconds are transcribed. Media exports include the untranscribed section. Captions cover only transcribed speech.`,
           )}
         </p>
+      )}
+      {openWord && !backup && (
+        <button className="word-entry link" disabled={busy} onClick={openWord}>
+          <FileText size={16} />
+          Word (.docx)
+        </button>
       )}
       <div className="export-grid">
         {groups

@@ -51,6 +51,12 @@
           复制后可以粘贴到讨论区。GitHub 评论会公开显示你的账号，请勿附上私人文稿、文件名或音视频。
         </p>
         <textarea id="note" readonly rows="4"></textarea>
+        <div id="anonymous" hidden>
+          <p lang="en">Send just the choices above to the WordCut counter. No sign-in, media or transcript. Cloudflare processes the request.</p>
+          <p lang="zh">仅提交上面所选的选项，汇总计数。无需登录，不上传音视频或文稿。请求由 Cloudflare 处理。</p>
+          <button type="button" id="submit" disabled><span lang="en">Send anonymously</span><span lang="zh">匿名提交</span></button>
+        </div>
+        <a id="alternate" hidden rel="noreferrer" target="_blank"><span lang="en">Open anonymous feedback without GitHub ↗</span><span lang="zh">免 GitHub 登录，打开匿名反馈 ↗</span></a>
         <div class="share-note">
           <button type="button" class="primary" id="copy" disabled>
             <span lang="en">Copy note</span><span lang="zh">复制记录</span>

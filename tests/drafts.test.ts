@@ -683,6 +683,51 @@ test('a stalled write aborts, exits saving state and ignores late completion', a
   assert.ok(aborted && closed)
 })
 
+test('queued edits cannot overwrite a committed save whose completion arrives after timeout', async (t) => {
+  const id = 'late-commit'
+  const first = history()
+  await saveDraft(id, 0, track(), first)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  // Let IndexedDB commit revision 2, but withhold its notification from the writer.
+  const transaction = IDBDatabase.prototype.transaction
+  const committed = new Promise<() => void>((resolve) => {
+    t.mock.method(
+      IDBDatabase.prototype,
+      'transaction',
+      function (this: IDBDatabase, ...args: Parameters<typeof transaction>) {
+        const tx = transaction.apply(this, args)
+        tx.addEventListener('complete', (event) => {
+          event.stopImmediatePropagation()
+          resolve(() => tx.oncomplete!.call(tx, event))
+        })
+        return tx
+      },
+      { times: 1 },
+    )
+  })
+  const states: string[] = []
+  let finish!: () => void
+  const done = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  const write = draftWriter(id, 1, (state) => {
+    states.push(`${state.status}:${state.revision}:${state.stale ?? false}`)
+    if (state.status !== 'saving') finish()
+  })
+  const saved = edit(first, { type: 'toggle', indices: [2] })
+  write({ ...track(), title: 'Committed' }, saved)
+  const deliver = await committed
+  write({ ...track(), title: 'Queued' }, edit(saved, { type: 'undo' }))
+  t.mock.timers.tick(91000)
+  await done
+  deliver()
+  const restored = await open(id)
+  assert.deepEqual(states, ['saving:1:false', 'saving:1:false', 'error:1:true'])
+  assert.equal(draftRevision(restored.history), 2)
+  assert.equal(restored.track.title, 'Committed')
+  assert.deepEqual(restored.history, saved)
+})
+
 test('an edits-only reference never pins another draft’s media after deletion', async (t) => {
   const source = { ...track(), hash: await fingerprint(file) }
   const add = IDBObjectStore.prototype.add

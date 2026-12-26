@@ -189,16 +189,40 @@ async function renderPictures(files: Original[], clips: Clip[], video: Picture, 
       // frame. Cover that leading fraction only. Resetting all PTS to the
       // first packet can advance an entire VFR take by a missing frame.
       const delay = seconds(Math.max(0, picture.start - clip.start))
-      // Compensate for the rounding of this clip’s output offset. Leave
-      // the final picture in place until its actual presentation end.
-      const phase = seconds(clip.offset - frameAt(clip.offset, video.rate) / fps)
+      // Sample at the centre of each output frame, as Studio does. Looking
+      // only at the leading edge can lose an entire picture after a seek
+      // that misses the next source frame by a few milliseconds.
+      const phase = seconds(clip.offset - (frameAt(clip.offset, video.rate) + 0.5) / fps)
+      // Input seeks read ahead. Trim in source time before pinning the
+      // first decoded frame, including clips shorter than one input frame.
+      const until = seconds(clip.end - clip.start)
       const pts = `if(eq(N,0),${delay}/TB,max(${delay}/TB,PTS+${phase}/TB))`
       const tone = hdr(file.picture) ? toSDR : ''
       const color = video.rec709 ? ':out_color_matrix=bt709:out_range=tv' : ''
       filters.push(
-        `[${i}:${file.picture.index}]setpts='${pts}',${tone}scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2${color},setsar=1,format=yuv420p[fg${i}]`,
+        `[${i}:${file.picture.index}]trim=end=${until},setpts='${pts}',${tone}scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2${color},setsar=1,format=yuv420p[fg${i}]`,
       )
-      v += `[fg${i}]overlay=eof_action=pass:repeatlast=0:x=(W-w)/2:y=(H-h)/2,`
+      // A VFR stream can signal EOF before its last picture has finished
+      // displaying. Hold it only through the measured picture interval.
+      // Quantize on the global clock so an audio-only tail stays black.
+      const pictureEnd = clip.offset + (Math.min(picture.end, clip.end) - clip.start)
+      const stop = frameAt(pictureEnd, video.rate) - frameAt(clip.offset, video.rate)
+      const center = 'x=(W-w)/2:y=(H-h)/2'
+      if (stop >= clip.frames) {
+        v += `[fg${i}]overlay=eof_action=repeat:repeatlast=1:${center},`
+      } else {
+        // With reordered frames the declared track may end before the
+        // last decoded picture. After stop, pass through only real frames,
+        // never the synthetic hold. Both branches share the same decoder.
+        // Beyond the declared end, accept a real frame that still covers
+        // the leading edge. Its midpoint may already be outside the track.
+        filters.push(`[fg${i}]split[hold${i}][edge${i}]`)
+        filters.push(`[edge${i}]setpts=PTS+${seconds(0.5 / fps)}/TB[live${i}]`)
+        filters.push(
+          `${v}[hold${i}]overlay=eof_action=repeat:repeatlast=1:enable='lt(n,${stop})':${center}[base${i}]`,
+        )
+        v = `[base${i}][live${i}]overlay=eof_action=pass:repeatlast=0:enable='gte(n,${stop})':${center},`
+      }
     }
     filters.push(v + `trim=end_frame=${clip.frames},setpts=N/(${fps}*TB)[v${i}]`)
     labels.push(`[v${i}]`)

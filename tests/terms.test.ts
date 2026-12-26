@@ -57,6 +57,12 @@ test('match longest first, preserve punctuation and literal replacement text, an
   )
   assert.equal(suggestTerms(tokens('WordCut'), parseTerms('wordcut => WordCut')).length, 0)
 })
+test('do not add a second accent to a decomposed brand name during batch replacement', () => {
+  const t = tokens('Nestle\u0301, NESTLE!')
+  const changes = suggestTerms(t, parseTerms('Nestle => Nestlé'))
+  assert.equal(applyTerms(t, changes)[0].text, 'Nestle\u0301, Nestlé!')
+  assert.equal(changes[0].count, 1)
+})
 test('a dictionary never crosses voices, protected speech, deleted words, gaps, paragraphs or media-only clips', () => {
   const rules = parseTerms('word cut => WordCut')
   for (const patch of [

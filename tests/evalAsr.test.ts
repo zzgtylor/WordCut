@@ -33,11 +33,29 @@ test('a limit or port that is not a whole number is refused instead of ignored',
   for (const command of ['prepare', 'serve'])
     for (const option of ['many', '1.5', '-1', '']) {
       const args = ['--import', 'tsx', 'scripts/eval-asr.ts', command, dir, option]
-      const { status, stderr } = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 10000 })
+      const { status, stderr } = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 30000 })
       assert.equal(status, 1, command + ' ' + option)
       assert.match(stderr, /Usage: /, command + ' ' + option)
     }
 })
+
+for (const [command, ...options] of [
+  ['serve', '65536'],
+  ['prepare', '9007199254740992'],
+  ['score', '0'],
+  ['prepare', '1', '2'],
+  ['serve', '0', '2'],
+  ['toString'],
+]) {
+  test(`rejects invalid CLI arguments: ${command} <folder> ${options.join(' ')}`, async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'wordcut-eval-'))
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const args = ['--import', 'tsx', 'scripts/eval-asr.ts', command, dir, ...options]
+    const { status, stderr } = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 30000 })
+    assert.equal(status, 1)
+    assert.match(stderr, /Usage: /)
+  })
+}
 
 test('the evaluation page gets its files on Windows and nothing else', { timeout: 60000 }, async (t) => {
   const outside = await mkdtemp(join(tmpdir(), 'wordcut-eval-'))

@@ -2,6 +2,10 @@
 
 Start with the [English demo](https://zzgtylor.github.io/WordCut/) or the Chinese sample under **Import**. Both work without an API key. To test on-device transcription, download the [short reading](./public/voice/before.wav) and import the WAV on its own.
 
+## Two minutes, no code
+
+[Listen to A and B](https://zzgtylor.github.io/WordCut/voice/). B removes “after all”. Does the end of “Greek” sound clipped, or does the breath before “and” sound natural? [Vote or leave one sentence](https://github.com/zzgtylor/WordCut/discussions/26). “No difference on phone speakers” helps too. No recording needed.
+
 ## A useful first contribution
 
 - **Test a local export.** Import [the example video](./public/examples/before.mp4) with [its word timings](./public/examples/words.json). Follow the [manual cut](./docs/case-study.md#repeat-the-edit), export MP4 and compare the frame counters. Include your browser version, resolution and any visible drift.
@@ -52,6 +56,8 @@ Use [Discussions](https://github.com/zzgtylor/WordCut/discussions) for usage que
 You can also help by [listening to two clips](https://zzgtylor.github.io/WordCut/listening.html), adding a small test or running the [three-second example](./docs/developers.md). Provide media you created or have rights to distribute and keep any attribution with it.
 
 ## 中文贡献说明
+
+**不用写代码，两分钟就能参与。** [听一遍 A 和 B](https://zzgtylor.github.io/WordCut/voice/)，B 删了「after all」。留意「Greek」的尾音和「and」前的换气，再[投票或留一句听感](https://github.com/zzgtylor/WordCut/discussions/26)。「手机外放听不出差别」也有帮助，不用上传录音。
 
 [使用答疑](https://github.com/zzgtylor/WordCut/discussions) · [问题模板](https://github.com/zzgtylor/WordCut/issues/new/choose) · [私密报告](./SECURITY.md) · [维护流程](./MAINTAINERS.md)
 

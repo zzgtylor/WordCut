@@ -102,3 +102,20 @@ test('a Chinese page picks the model that suits the device and it runs', async (
   await d.getByRole('button', { name: '关闭', exact: true }).click()
   await expect(page.locator('.words')).toContainText(/doubts/i)
 })
+
+test('a stalled audio clock stops with a useful message and permits a retry', async ({ page }) => {
+  await open(page)
+  // Send real nodes far into the future while the browser reports a stopped clock.
+  await page.evaluate(() => {
+    Object.defineProperty(AudioContext.prototype, 'currentTime', { configurable: true, get: () => 500 })
+  })
+  const wave = page.locator('.wave')
+  const start = Number(await wave.getAttribute('aria-valuenow'))
+  await button(page, 'Play').first().click()
+  await expect(page.locator('.toast')).toContainText('Check your audio output', { timeout: 15000 })
+  await expect(button(page, 'Play').first()).toBeVisible()
+  expect(Number(await wave.getAttribute('aria-valuenow'))).toBe(start)
+  await page.evaluate(() => Reflect.deleteProperty(AudioContext.prototype, 'currentTime'))
+  await button(page, 'Play').first().click()
+  await expect.poll(async () => Number(await wave.getAttribute('aria-valuenow'))).toBeGreaterThan(start)
+})

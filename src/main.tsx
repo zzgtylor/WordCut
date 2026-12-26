@@ -13,6 +13,7 @@ import {
   LockKeyhole,
   Globe2,
 } from 'lucide-react'
+import { WordDialog } from './WordDialog'
 import { HighlightsDialog } from './HighlightsDialog'
 import { SpeakerDialog } from './SpeakerDialog'
 import { BackgroundDialog } from './BackgroundDialog'
@@ -72,6 +73,7 @@ import './onDevice.css'
 import './studio.css'
 import './document.css'
 import { tr, language, setLanguage, type Language } from './i18n'
+import { ExportFeedback } from './ExportFeedback'
 import { ExportDialog } from './ExportDialog'
 import { Modal } from './Modal'
 import { AiDialog } from './AiDialog'
@@ -213,10 +215,15 @@ function Editor({
   const [highlights, setHighlights] = useState<Set<number> | null>(null)
   const [hasKey, setHasKey] = useState(() => !!readKey())
   const timer = useRef<number | undefined>(undefined)
+  const [postExport, setPostExport] = useState(false)
   function notify(s: string) {
+    showNotice(s, false)
+  }
+  function showNotice(s: string, afterExport: boolean) {
+    setPostExport(afterExport)
     window.clearTimeout(timer.current)
     setToast(s)
-    timer.current = window.setTimeout(() => setToast(''), s.length > 30 ? 7500 : 2600)
+    timer.current = window.setTimeout(() => setToast(''), afterExport ? 15500 : s.length > 30 ? 7500 : 2600)
   }
   useEffect(() => {
     if (notice) notify(notice)
@@ -680,7 +687,8 @@ function Editor({
       setDrop(false)
       if (!loadingDemo && e.dataTransfer?.files.length) {
         setFiles([...e.dataTransfer.files])
-        open('import')
+        if ([...e.dataTransfer.files].some((f) => /\.docx$/i.test(f.name))) open('word')
+        else open('import')
       }
     }
     const leave = (e: DragEvent) => {
@@ -978,6 +986,7 @@ function Editor({
       {toast && (
         <div className="toast" role="status">
           <span>{toast}</span>
+          {postExport && <ExportFeedback />}
           <button aria-label={tr('关闭提示', 'Dismiss notification')} onClick={() => setToast('')}>
             <X size={15} />
           </button>
@@ -1092,6 +1101,29 @@ function Editor({
             dispatch(action)
             close()
             notify(tr(`已应用 ${count} 处粗剪，可一次撤销`, `Applied ${count} changes. Undo in one step.`))
+          }}
+        />
+      )}
+      {modal === 'word' && (
+        <WordDialog
+          doc={doc}
+          track={track}
+          assets={assets}
+          files={files}
+          close={close}
+          locked={locked}
+          apply={(next, at, before) =>
+            compose(
+              next,
+              [],
+              at,
+              tr('已应用 Word 剪辑，可一次撤销', 'Word edits applied. Undo in one step.'),
+              before,
+            )
+          }
+          done={() => {
+            close()
+            notify(tr('已导出标黄片段，原工程未变', 'Highlights exported. Your edit is unchanged.'))
           }}
         />
       )}
@@ -1343,6 +1375,14 @@ function Editor({
           hasEdits={pending}
           current={track}
           currentPlan={edited}
+          openWord={
+            locked
+              ? undefined
+              : (file) => {
+                  setFiles(file ? [file] : [])
+                  open('word')
+                }
+          }
         />
       )}
       {modal === 'export' && (
@@ -1353,10 +1393,18 @@ function Editor({
           sample={!!preset}
           backup={backup}
           openNotes={() => open('notes')}
+          openWord={
+            locked
+              ? undefined
+              : () => {
+                  setFiles([])
+                  open('word')
+                }
+          }
           close={close}
           done={(_backup, note) => {
             close()
-            notify([tr('已生成导出文件', 'Export ready'), note].filter(Boolean).join(' · '))
+            showNotice([tr('已生成导出文件', 'Export ready'), note].filter(Boolean).join(' · '), !_backup)
           }}
         />
       )}

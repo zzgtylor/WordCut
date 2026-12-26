@@ -2,6 +2,44 @@
 
 See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versioned downloads. Changes on `main` can precede a release.
 
+## v0.8.0 · 2026-12-26
+
+### Edit a recording in Word
+
+- Export an [editable .docx](./docs/word.md), delete timed words, move complete paragraphs and correct captions. Review the actual words being cut, audition each join and apply the changes in one undoable step. Spelling corrections leave the sound alone.
+- Export yellow highlights as clips and comments as timed notes. Keep Track Changes on for repeated takes. WordCut rejects ambiguous matches, protected cuts, missing project codes and stale documents.
+- Phone exports now sample at frame centers and respect the end of the picture track. This fixes a premature black frame, a one-frame offset on variable-rate footage and a frame leaking past a very short cut.
+- The optional Mandarin pass [found 169 exact suggestions](./docs/evaluate-retakes.md#public-mandarin-conversations) on the public test split, up from 165. It still misses many repeats. Every extra suggestion needs a choice.
+- The [main site](https://wordcut-studio-an7.pages.dev/) can resume verified model parts. The [offline download](./docs/hosting.md) includes complete local models. You can report a result or submit a [blind listening comparison](https://wordcut-studio-an7.pages.dev/listening) without signing into GitHub.
+- Opening a project ZIP checks each recording in small blocks and looks for one WordCut project, even if renamed. Notes and subtitles stay out of the edit. Cancel verification to pick another file. For JSON over 128 MiB, use the separate project and originals.
+- Playback pauses at the last audible position if the audio device stops advancing or a read stalls for 30 seconds with no audio left to play. Retry or reopen the recording.
+- PCM WAV imports use the original samples when the browser resampler changes the frame count. This keeps Word previews and WAV exports aligned across browsers.
+- Includes the v0.7.1 and v0.7.2 milestones below. Existing project and job formats remain supported. Keep the original media and a copy of the project before upgrading. Save separate backups for each site, since browser drafts are local to that site.
+
+### 中文
+
+- [直接用 Word 剪音视频](./docs/word.md#中文)。删整词剪掉原声和画面，带编号移动整段调整顺序，改字只改字幕。可以逐处对听、整次撤销、导出标黄摘录和带时间的批注。
+- 新增文档版本、重复词和受保护语音检查。修正部分手机视频提前黑屏、画面差一帧和极短片段越界的问题。
+- 中文额外补查在公开测试集上精确匹配 169 处，仍有 384 处未精确匹配。需要逐项试听确认。
+- 打开工程包时逐块校验每份原片，识别唯一工程，避免误读随附的笔记和字幕。JSON 超过 128 MiB 时请分开选择工程和原片。
+- 音频输出时钟停滞，或前台播放耗尽缓存后连续 30 秒读不到下一段时，保留播放位置并提示重试。
+- 浏览器重采样改变 PCM WAV 帧数时，改用原始采样重新解码，保持 Word 预览和导出时长一致。
+- 合并下方两个开发版本。主站支持分块续传、匿名反馈和盲听对比，备用站与离线包保留完整模型。跨站点前请先导出工程 ZIP。
+
+## v0.7.2 · Development milestone included in v0.8.0
+
+- The dedicated site resumes large model downloads in verified 8 MiB parts when browser storage permits. GitHub Pages and offline installations still have whole model files.
+- WordCut recognizes more spoken Mandarin restart cues. When two takes have a matching opening, listen and explicitly choose whether to include the first take. Numbers, negation and protected speech limit that choice.
+- A voluntary feedback counter accepts fixed choices only. It never needs a GitHub account, transcript or recording.
+- 专用站点支持大模型分块校验、断点续传和自愿匿名反馈。中文重录识别新增口语提示，扩大剪辑范围需单独确认。
+
+## v0.7.1 · Development milestone included in v0.8.0
+
+- English corrections stop at the next clear Chinese character. A glossary entry no longer adds a second accent to a letter with a combining mark.
+- The transcription evaluator rejects stray options and invalid commands. A regression test covers a late save signal with another edit queued.
+- The import dialog and [tutorial](./docs/learn.md) show how to practice with the built-in recordings before downloading a model.
+- 修复中英混说时英文纠错误吞中文字、词表重复添加重音符号和评测工具参数校验。补充草稿超时回归和免下载入门指引。
+
 ## v0.7.0 · 2026-12-24
 
 ### Transcription

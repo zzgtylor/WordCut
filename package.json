@@ -1,11 +1,14 @@
 {
   "name": "wordcut-studio",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Edit podcasts and talking-head videos by editing their transcripts.",
   "type": "module",
   "private": true,
   "scripts": {
     "dev": "vite",
+    "package:offline": "npm run build && node --import tsx scripts/offline.ts",
+    "test:firefox": "playwright test --project=firefox",
+    "build:edge": "npm run prepare:local && tsc --noEmit && vite build --mode edge --outDir build/edge",
     "build:python": "node scripts/build-python.mjs",
     "build:tools": "node --import tsx scripts/build-tools.mjs",
     "test:tools": "node --test tools/*.test.mjs",
@@ -20,6 +23,7 @@
     "predev": "npm run prepare:local",
     "prebuild": "npm run prepare:local",
     "test:browser": "playwright test --project=chrome",
+    "test:edge": "playwright test -c playwright.edge.config.ts",
     "test:safari": "playwright test --project=webkit --project=phone"
   },
   "dependencies": {

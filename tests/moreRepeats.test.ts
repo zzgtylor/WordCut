@@ -861,3 +861,68 @@ test('a comma after the first word of the second take leaves ordinary suggestion
   assert.deepEqual(rows(close('去 那个 那个， 在'), 1), [])
   assert.deepEqual(rows(close('在 我们 在， 我们 我们，'), 3), [[3, 3, 'repeat', false]])
 })
+
+test('a repeated phrase at the end of a sentence keeps the second timestamp and its punctuation', () => {
+  for (const words of [
+    ['我们需要', '讨论', '讨论'],
+    ['我们需要', '讨', '论', '讨', '论', '。'],
+    ['我们需要', '讨论', '讨论。'],
+    ['会议安排在', '图书馆', '图书', '馆。', '明天见。'],
+    ['他开始', '工作', '嗯', '工作。'],
+    ['這是', '測試', '測試。'],
+  ]) {
+    const tokens = timed(words)
+    const rows = extra(tokens)
+    assert.equal(rows.length, 1, words.join('|'))
+    assert.equal(rows[0].start, 1)
+    assert.equal(rows[0].end, words[1] === '讨' ? 2 : 1)
+    assert.equal(rows[0].reviewFirst, true)
+    assert.equal(rows[0].alternate, undefined)
+    assert.equal(selectRows(new Set(), rows, true).size, 0)
+    assert.equal(roughItems(tokens, [], { fillers: [] }).length, 0)
+  }
+})
+
+test('phrase endings respect emphasis, questions, quotations, pauses and distinct speakers', () => {
+  for (const plain of [
+    '我们需要|讨论|讨论？',
+    '我们需要|讨论|讨论！',
+    '工作|工作。',
+    '他想|他想',
+    '我说，|讨论|讨论。',
+    '我们|非常|非常。',
+    '老师|谢谢|谢谢。',
+    '今晚|八点|八点。',
+    '他想|试试|试试。',
+    '我们|明天|明天|明天。',
+    '我们|决定|决定|吗？',
+    '我们|决定。|决定。',
+    '我们|一定|一定。',
+    '我们|不行|不行。',
+    '她说“|工作|工作|”。',
+    '我|想去|想去南京。',
+    '你|加油|加油。',
+  ])
+    assert.deepEqual(extra(timed(plain.split('|'))), [], plain)
+  for (const patch of [
+    { speaker: 'B' },
+    { protected: true },
+    { breakBefore: true },
+    { deleted: true },
+    { reviewBefore: true },
+  ]) {
+    const t = timed(['我们需要', '讨论', '讨论。'])
+    Object.assign(t[2], patch)
+    assert.deepEqual(extra(t), [])
+  }
+})
+
+test('a complete short sentence cannot become a clipped subject before the next sentence', () => {
+  for (const parts of [
+    ['我', '知道。', '我知道怎么做。'],
+    ['我', '知', '道.', '我知道怎么做。'],
+    ['他', '发', '现。', '他发现了问题。'],
+    ['我', '我。', '我知道怎么做。'],
+    ['我', '知道', '。', '我知道怎么做。'],
+  ]) assert.deepEqual(extra(timed(parts)), [], parts.join('|'))
+})

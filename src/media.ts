@@ -5,13 +5,14 @@ import type { Input, InputAudioTrack, InputVideoTrack } from 'mediabunny'
 import { mp3Windows, type SampleReader } from './mp3Windows'
 import { tr } from './i18n'
 import { fingerprint, type Track } from './project'
-import { readOptions, type AudioSource } from './source'
+import { readOptions, waitForPage, type AudioSource } from './source'
 
 type Progress = (text: string) => void
 type Bunny = typeof import('mediabunny')
 const MiB = 1024 ** 2
 const PAGE_SECONDS = 8
 const MAX_PAGES = 4
+const PARALLEL_SEEKS = 2
 const MAX_UPLOAD = 2048 * MiB
 const percent = (n: number) => Math.min(100, Math.floor(n * 100)) + '%'
 
@@ -75,12 +76,42 @@ async function movieGap(m: Bunny, track: InputAudioTrack) {
   return firstAacGap(first, second, await track.getSampleRate())
 }
 
+// Gapless 24 kHz PCM frame count and strongest sample in the first half
+// second of each bundled recording. Different MP3 decoders retain different
+// amounts of encoder padding. Never infer a cut from a name or a quiet intro.
+const demoClocks = [
+  { hash: 'be567296c6d0df8437461a61d2fde6efce523c5c139ae4e9a8f82f0b7767a56d', frames: 1742966, peak: 2208 },
+  { hash: '6fe50c4e06d7400fc6915b0e22a197a1b3f610c0cfb8255c3afda8fe61b9789c', frames: 720000, peak: 4298 },
+]
+
+async function demoSamples(file: File, data: Float32Array, signal?: AbortSignal) {
+  const clock = demoClocks.find(({ frames }) => data.length > frames && data.length <= frames + 2304)
+  if (!clock || (await fingerprint(file, signal)) !== clock.hash) return data
+  signal?.throwIfAborted()
+  // Only a unique, finite maximum is a reliable anchor. Keep all samples
+  // when the decoder produces silence, clipping ties or an invalid window.
+  let peak = -1
+  let maximum = 0
+  for (let i = 0; i < 12000; i++) {
+    const value = Math.abs(data[i])
+    if (!Number.isFinite(value)) return data
+    if (value > maximum) {
+      maximum = value
+      peak = i
+    } else if (value === maximum) peak = -1
+  }
+  const start = peak - clock.peak
+  if (start < 0 || start + clock.frames > data.length) return data
+  return data.subarray(start, start + clock.frames)
+}
+
 /** Only called on the bundled demo and small, duration-checked files. */
 async function decodeSmall(
   file: File,
   sampleRate: number,
   signal?: AbortSignal,
   movie?: { audioStart: number; audioEnd: number; packetEnd: number; duration: number; gap?: AacGap },
+  demo = false,
 ): Promise<AudioSource> {
   signal?.throwIfAborted()
   const ctx = new OfflineAudioContext(1, 1, sampleRate)
@@ -110,8 +141,10 @@ async function decodeSmall(
         'The browser cannot decode the complete audio track in sync. Use a recent Chrome or convert to MP4 (H.264 and AAC).',
       ),
     )
-  const length = movie ? Math.round(movie.duration * pcm.sampleRate) : pcm.length
-  const valid = movie ? Math.round(movie.audioEnd * pcm.sampleRate) - offset : pcm.length
+  if (demo && !movie && numberOfChannels === 1 && pcm.sampleRate === 24000)
+    channels[0] = await demoSamples(file, channels[0], signal)
+  const length = movie ? Math.round(movie.duration * pcm.sampleRate) : channels[0].length
+  const valid = movie ? Math.round(movie.audioEnd * pcm.sampleRate) - offset : length
   const duration = length / pcm.sampleRate
   const peaks = peaksFor(duration)
   const data = channels.map((c) => c.subarray(0, valid))
@@ -162,22 +195,29 @@ function pagedSource(
   const pageSize = sampleRate * PAGE_SECONDS
 
   const { peaks, decoded: covered } = overview
-  const pages = new Map<number, Promise<Float32Array[]>>()
+  const pages = new Map<number, ReturnType<typeof loadPage>>()
+  // Only completed pages compete for storage. Evicting an unresolved seek
+  // from the LRU would let another reader enqueue the same work twice.
+  const inFlight = new Map<number, ReturnType<typeof loadPage>>()
   const resample = rate === sampleRate ? null : converter(rate, sampleRate)
   let closed = false
-  let running = 0
-  const waiting: Array<() => void> = []
+  const active = new Set<AbortController>()
+  const waiting = new Map<AbortController, () => void>()
+  let unsettled = 0
   const listeners = new Set<() => void>()
   let scanning = false
   let scanFrom = 0
   let unreadable = false
 
-  async function decodePage(page: number) {
-    // Bound parallel seeks, including when scrubbing the waveform.
-    if (running >= 2) await new Promise<void>((resume) => waiting.push(resume))
-    running++
+  async function decodePage(page: number, signal: AbortSignal) {
+    // Native decodes may outlive return(). Allow both slots to recover, but
+    // bound the number of abandoned buffers if the device never responds.
+    if (unsettled >= PARALLEL_SEEKS * 2) throw errorDecode()
+    unsettled++
+    let stop: (() => void) | undefined
+    let ended = false
     try {
-      if (closed) throw new DOMException('Closed', 'AbortError')
+      signal.throwIfAborted()
       const start = page * pageSize,
         end = Math.min(length, start + pageSize)
       const srcStart = resample ? Math.floor((start * rate) / sampleRate) - PAD - 1 : start
@@ -192,13 +232,35 @@ function pagedSource(
       const requiredEnd = Math.min(srcEnd, Math.round(audioSeconds * rate))
       let through = Math.max(0, srcStart)
       const timestamp = overview.clock?.()
-      for await (const sample of sink.samples(from - 0.05, to + 0.001)) {
+      const iter = sink.samples(from - 0.05, to + 0.001)[Symbol.asyncIterator]()
+      // Stop only this seek, never the Input used by exports and other pages.
+      // A generator may queue return() behind a stuck next(). Do not await it.
+      stop = async () => {
+        if (ended) return
+        ended = true
         try {
-          if (closed) throw new DOMException('Closed', 'AbortError')
+          await iter.return?.()
+        } catch {
+          // A retiring iterator can reject after its consumer has already left.
+        }
+      }
+      signal.addEventListener('abort', stop, { once: true })
+      while (true) {
+        // The iterator factory itself can synchronously close the reader.
+        signal.throwIfAborted()
+        const next = await iter.next()
+        if (next.done) {
+          ended = true
+          break
+        }
+        const sample = next.value
+        try {
+          signal.throwIfAborted()
           if (sample.sampleRate !== rate || sample.numberOfChannels !== channels) throw errorDecode()
           const base =
             Math.round(((timestamp ? await timestamp(sample) : sample.timestamp) - origin) * rate) -
             srcStart
+          signal.throwIfAborted()
           const last = Math.min(sample.numberOfFrames, requiredEnd - srcStart - base)
           if (overview.continuousMp3 && through < requiredEnd) {
             if (srcStart + base > through) throw incompleteAudio()
@@ -222,28 +284,69 @@ function pagedSource(
           sample.close()
         }
       }
+      signal.throwIfAborted()
       if (overview.continuousMp3 && through < requiredEnd) throw incompleteAudio()
       const decoded = resample ? data.map((d) => resample(d, srcStart, start, end)) : data
       for (const channel of decoded) addPeaks(peaks, channel, start, length)
       covered.add(page)
       return decoded
     } finally {
-      running--
-      waiting.shift()?.()
+      unsettled--
+      if (stop) {
+        signal.removeEventListener('abort', stop)
+        stop()
+      }
     }
+  }
+
+  function startWaiting() {
+    for (const [controller, start] of waiting) {
+      if (closed || active.size >= PARALLEL_SEEKS) break
+      waiting.delete(controller)
+      if (!controller.signal.aborted) start()
+    }
+  }
+
+  function loadPage(index: number) {
+    const controller = new AbortController()
+    const decoding = new Promise<Float32Array[]>((resolve) => {
+      waiting.set(controller, () => {
+        active.add(controller)
+        resolve(decodePage(index, controller.signal))
+      })
+      startWaiting()
+    })
+    const pending = waitForPage(decoding, controller.signal).finally(() => {
+      waiting.delete(controller)
+      active.delete(controller)
+      startWaiting()
+    })
+    return { pending, controller, readers: 0 }
   }
 
   function getPage(index: number) {
     const cached = pages.get(index)
-    if (cached) pages.delete(index)
-    const promise = cached ?? decodePage(index)
-    pages.set(index, promise)
-    if (!cached)
-      void promise.catch(() => {
-        if (pages.get(index) === promise) pages.delete(index)
-      })
-    if (pages.size > MAX_PAGES) pages.delete(pages.keys().next().value!)
-    return promise
+    if (cached) {
+      pages.delete(index)
+      pages.set(index, cached)
+      return cached
+    }
+    const existing = inFlight.get(index)
+    if (existing) return existing
+    const entry = loadPage(index)
+    inFlight.set(index, entry)
+    void entry.pending.then(
+      () => {
+        if (inFlight.get(index) !== entry) return
+        inFlight.delete(index)
+        pages.set(index, entry)
+        if (pages.size > MAX_PAGES) pages.delete(pages.keys().next().value!)
+      },
+      () => {
+        if (inFlight.get(index) === entry) inFlight.delete(index)
+      },
+    )
+    return entry
   }
 
   /** Scan missing waveform intervals without retaining or resampling PCM. */
@@ -325,14 +428,40 @@ function pagedSource(
     downmixed: numberOfChannels < channels,
     sampleRate,
     peaks,
-    async read(start, end) {
+    async read(start, end, signal) {
       checkRange(start, end, length)
       if (closed) throw new DOMException('Closed', 'AbortError')
       const out = Array.from({ length: numberOfChannels }, () => new Float32Array(end - start))
       for (let i = start; i < end;) {
         const page = Math.floor(i / pageSize),
           offset = i - page * pageSize
-        const pcm = await getPage(page)
+        signal?.throwIfAborted()
+        const entry = getPage(page)
+        entry.readers++
+        let released = false
+        const release = (timedOut: boolean) => {
+          // Count timeouts synchronously, even if several readers leave and
+          // retry in the same turn. The finally block accounts for all others.
+          if (released) return
+          released = true
+          entry.readers--
+          if (!signal?.aborted) return
+          // Share queued work while it has consumers. A timeout during an
+          // active seek needs a fresh retry, but must not stop a shared export.
+          if (entry.readers && (!timedOut || waiting.has(entry.controller))) return
+          if (inFlight.get(page) === entry) inFlight.delete(page)
+          if (!entry.readers) entry.controller.abort()
+        }
+        let pcm: Float32Array[]
+        try {
+          pcm = await waitForPage(entry.pending, signal, () => release(true))
+        } finally {
+          release(false)
+        }
+        // Even a cache hit resumes asynchronously. Closing the source in
+        // that turn must not allow a new page to join the closed queue.
+        if (closed) throw new DOMException('Closed', 'AbortError')
+        signal?.throwIfAborted()
         const n = Math.min(end - i, pcm[0].length - offset)
         if (n <= 0) throw errorDecode()
         for (let c = 0; c < numberOfChannels; c++)
@@ -350,8 +479,14 @@ function pagedSource(
     dispose() {
       if (closed) return
       closed = true
+      // A seek can remain stuck below the browser's decoder. Release all
+      // consumers now and wake queued jobs to see that the reader is closed.
+      for (const controller of active) controller.abort()
+      for (const controller of waiting.keys()) controller.abort()
+      waiting.clear()
       listeners.clear()
       pages.clear()
+      inFlight.clear()
       if (ownsInput) input.dispose()
     },
   }
@@ -413,7 +548,7 @@ async function mp3End(
 
 async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progress?: Progress) {
   if (demo && file.size < 2 * MiB && typeof OfflineAudioContext !== 'undefined') {
-    const buffer = await decodeSmall(file, 24000, signal)
+    const buffer = await decodeSmall(file, 24000, signal, undefined, true)
     return { buffer, audio: { sampleRate: 24000, numberOfChannels: buffer.numberOfChannels } }
   }
   const m = await import('mediabunny')
@@ -478,7 +613,14 @@ async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progre
               }
             : undefined,
         )
-        if (Math.abs(buffer.duration - duration) <= 0.05) return { buffer, audio, video, picture, mp3 }
+        // A PCM WAV has an exact sample count. Native resamplers may trim or
+        // add a few frames. In that case read the original samples below.
+        const pcm = format === m.WAVE && canDecode && (await audioTrack.getCodec())?.startsWith('pcm-')
+        const exact =
+          buffer.sampleRate === outputRate(sampleRate) &&
+          buffer.length === Math.round(duration * buffer.sampleRate)
+        if (pcm ? exact : Math.abs(buffer.duration - duration) <= 0.05)
+          return { buffer, audio, video, picture, mp3 }
       } catch (error) {
         signal?.throwIfAborted()
         if (error instanceof MediaError) throw error

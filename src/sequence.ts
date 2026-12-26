@@ -374,7 +374,7 @@ function audioView(sources: AudioSource[], sequence: Span[]): AudioSource {
     return [Math.round(offset * sampleRate), Math.round(stop * sampleRate)]
   }
   /** Samples from one recording, optionally from before or after its piece. */
-  async function piece(index: number, from: number, to: number, beyond = false) {
+  async function piece(index: number, from: number, to: number, beyond = false, signal?: AbortSignal) {
     const out = Array.from({ length: numberOfChannels }, () => new Float32Array(to - from))
     const span = spans[index],
       source = sources[span.asset]
@@ -390,7 +390,7 @@ function audioView(sources: AudioSource[], sequence: Span[]): AudioSource {
     const lo = Math.max(first, beyond ? 0 : Math.round(span.start * rate), 0)
     const hi = Math.min(last, beyond ? source.length : Math.round(span.end * rate), source.length)
     if (hi <= lo) return out
-    const raw = await source.read(lo, hi)
+    const raw = await source.read(lo, hi, signal)
     if (raw.length !== source.numberOfChannels || raw.some((c) => c.length !== hi - lo)) throw invalid()
     if (pad && !rates.has(rate)) rates.set(rate, converter(rate, sampleRate))
     const planes = raw.map((plane) => {
@@ -440,10 +440,10 @@ function audioView(sources: AudioSource[], sequence: Span[]): AudioSource {
         origin,
         before: origin,
         after: Math.max(0, all - origin - (stop - start)),
-        read: (from, to) => piece(index, from, to, true),
+        read: (from, to, signal) => piece(index, from, to, true, signal),
       }
     }),
-    async read(from, to) {
+    async read(from, to, signal) {
       if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to > length)
         throw invalid()
       const out = Array.from({ length: numberOfChannels }, () => new Float32Array(to - from))
@@ -457,7 +457,7 @@ function audioView(sources: AudioSource[], sequence: Span[]): AudioSource {
         const a = Math.max(start, from),
           b = Math.min(stop, to)
         if (b <= a) continue
-        const planes = await piece(index, a, b)
+        const planes = await piece(index, a, b, false, signal)
         // Everything that is heard goes through the mixer, which fades from one
         // recording to the next. Here only avoid a click in the plain sound.
         const edge = Math.min(Math.floor((stop - start) / 2), Math.round(sampleRate * 0.002))

@@ -1,4 +1,6 @@
 import './listening.css'
+import { canSubmit, sendFeedback } from './submitFeedback'
+import { feedbackNote, type Feedback } from './feedback'
 import { copyText } from './copyNote'
 import { prepareListening, levelPair } from './listening'
 import { makeTrack } from './media'
@@ -13,6 +15,35 @@ const stop = get<HTMLButtonElement>('stop')
 const form = document.querySelector('form')!
 const report = get('report')
 const notes = get<HTMLTextAreaElement>('notes')
+const send = get<HTMLButtonElement>('send-vote')
+let comparison: Feedback | undefined
+let state: 'ready' | 'sending' | 'sent' | 'failed' = 'ready'
+function updateVote() {
+  get('vote').hidden = !canSubmit || !comparison
+  get('vote-note').textContent = comparison ? feedbackNote(comparison, zh ? 'zh' : 'en') : ''
+  send.disabled = !comparison || state !== 'ready'
+  get('vote-state').textContent =
+    state === 'sent'
+      ? tr('Comparison received. Thank you!', '已收到对比结果，谢谢！')
+      : state === 'sending'
+        ? tr('Sending…', '发送中…')
+        : state === 'failed'
+          ? tr(
+              'Delivery unconfirmed. Your local notes are still available.',
+              '无法确认是否送达。本机记录仍可用。',
+            )
+          : ''
+}
+send.onclick = async () => {
+  const first = comparison
+  if (!canSubmit || !first || report.hidden || state !== 'ready') return
+  state = 'sending'
+  updateVote()
+  const ok = await sendFeedback(first)
+  if (comparison !== first) return
+  state = ok ? 'sent' : 'failed'
+  updateVote()
+}
 const shared = get<HTMLTextAreaElement>('share-note')
 let copyId = 0
 function resetCopy() {
@@ -103,6 +134,9 @@ function start() {
     ;(box as HTMLInputElement).checked = false
   })
   report.hidden = true
+  comparison = undefined
+  state = 'ready'
+  updateVote()
   notes.value = ''
   resetCopy()
   refresh()
@@ -212,6 +246,7 @@ get('lang').onclick = () => {
   zh = !zh
   refresh()
   if (!report.hidden) note()
+  updateVote()
 }
 stop.onclick = halt
 buttons.forEach((b, i) => (b.onclick = () => void play(i)))
@@ -221,6 +256,21 @@ form.oninput = () => {
 form.onsubmit = (e) => {
   e.preventDefault()
   if (heard.size !== 2 || busy) return
+  if (canSubmit && !comparison) {
+    // Freeze the first blind observation before revealing A and B. Further
+    // edits are private notes, never a revision to the original comparison.
+    const marked = (i: number) =>
+      defects.some(([id]) => get<HTMLInputElement>((i ? 'b-' : 'a-') + id).checked)
+    const hard = marked(order)
+    const wordcut = marked(1 ^ order)
+    comparison = {
+      task: 'blind-' + mode.value,
+      result: hard ? (wordcut ? 'both' : 'hard') : wordcut ? 'wordcut' : 'clean',
+      device: 'other',
+      length: '',
+    }
+    updateVote()
+  }
   note()
   report.hidden = false
   notes.focus()

@@ -1,3 +1,4 @@
+import { canSubmit, feedbackSite, sendFeedback } from './submitFeedback'
 import './listening.css'
 import { language } from './i18n'
 import { devices, lengths, tasks, outcomes, label, feedbackNote } from './feedback'
@@ -11,7 +12,40 @@ const note = document.querySelector<HTMLTextAreaElement>('#note')!
 const copy = document.querySelector<HTMLButtonElement>('#copy')!
 const toggle = document.querySelector<HTMLButtonElement>('#lang')!
 const status = document.querySelector<HTMLElement>('#status')!
+const submit = document.querySelector<HTMLButtonElement>('#submit')!
+const alternate = document.querySelector<HTMLAnchorElement>('#alternate')!
+const remote = document.querySelector<HTMLElement>('#anonymous')!
+remote.hidden = !canSubmit
+alternate.hidden = canSubmit || location.hostname !== 'zzgtylor.github.io'
+alternate.href = feedbackSite
+let sending = false
+let sent = ''
 let lang = language()
+const values = () => ({
+  task: task.value,
+  result: result.value,
+  device: device.value,
+  length: length.value,
+})
+submit.onclick = async () => {
+  if (submit.disabled || sending) return
+  const data = values()
+  sending = true
+  submit.disabled = true
+  status.textContent = lang === 'zh' ? '正在提交…' : 'Sending…'
+  const ok = await sendFeedback(data)
+  sending = false
+  if (ok) sent = JSON.stringify(data)
+  refresh()
+  if (JSON.stringify(values()) === JSON.stringify(data))
+    status.textContent = ok
+      ? lang === 'zh'
+        ? '已匿名提交，谢谢。'
+        : 'Anonymous vote received. Thank you.'
+      : lang === 'zh'
+        ? '无法确认提交结果，可复制记录。'
+        : 'Could not confirm submission. You can copy your note.'
+}
 
 function options(field: HTMLSelectElement, choices: typeof tasks, keep = true) {
   const key = field.value
@@ -29,6 +63,7 @@ function refresh() {
     lang,
   )
   copy.disabled = !note.value
+  submit.disabled = !note.value || sending || sent === JSON.stringify(values())
   status.textContent = ''
 }
 function results(keep: boolean) {

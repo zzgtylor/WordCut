@@ -114,6 +114,8 @@ function decode(file, wide) {
     wide ? 'scale=64:36:flags=area,format=gray' : 'scale=36:64:flags=area,format=gray',
     '-fps_mode',
     'passthrough',
+    '-enc_time_base',
+    video.time_base,
     '-f',
     'rawvideo',
   )
@@ -165,7 +167,7 @@ function compare(source, output, expected, kind, width, wide) {
   assert.ok(!Object.keys(format.tags ?? {}).some((k) => /location|model|make|gps/i.test(k)))
   assert.ok(!['smpte2084', 'arib-std-b67'].includes(v.color_transfer))
   if (
-    kind === 'cli' &&
+    kind.startsWith('cli') &&
     (!wide ||
       [source.video.color_space, source.video.color_primaries, source.video.color_transfer].every(
         (x) => x === 'bt709',
@@ -264,18 +266,28 @@ async function check(c, dir, browser, wide) {
   assert.equal(expected.clips.length, 3)
   const source = decode(path, wide)
   const paths = ['cli']
+  // The iPhone switches rates at the end. Exercise its measured rate as
+  // well as the requested 30 fps. Both must retain the last picture.
+  if (c.file === 'train.mov') paths.push('cli-native-rate')
   if (browser) paths.push('studio')
   if (browser && c.nativeAudio) paths.push('studio-native')
   for (const kind of paths) {
     const file = join(dir, c.file + '-' + kind + '.mp4')
-    if (kind === 'cli') await render(job, [path], file, 30)
+    const cli = kind.startsWith('cli')
+    if (cli) await render(job, [path], file, kind === 'cli' ? { fps: 30 } : {})
     else
       await studio(browser, path, file, words, {
         resolution: '720',
         hdr: c.hdr,
         nativeAudio: kind === 'studio-native',
       })
-    compare(source, decode(file, wide), expected, kind, kind === 'cli' ? c.width : wide ? 1280 : 720, wide)
+    const output = decode(file, wide)
+    if (cli) {
+      const [num, den] = source.video.avg_frame_rate.split('/').map(Number)
+      const fps = kind === 'cli' ? 30 : num / den
+      assert.equal(output.pictures.length, Math.round(expected.duration * fps))
+    }
+    compare(source, output, expected, kind, cli ? c.width : wide ? 1280 : 720, wide)
   }
 }
 

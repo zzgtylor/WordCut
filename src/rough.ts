@@ -463,9 +463,23 @@ function classifyRetakes(tokens: readonly Token[], quoted: Uint8Array) {
       alternatives.set(r.start, r.preserve)
   }
   const discardStarts = new Map<number, number>()
-  for (const r of review) {
+  for (const [position, r] of review.entries()) {
     const first = 'takeStart' in r ? r.takeStart : undefined
     if (typeof first !== 'number' || reserved.subarray(first, r.start).some(Boolean)) continue
+    // Sharing an opening does not make two statements about quantities interchangeable.
+    if (position < generic.length) {
+      const take = tokens.slice(first, r.start)
+      if (
+        containsQuantity(take) ||
+        /第[一二三四五六七八九十百千万萬亿億零〇两兩]|一[本瓶袋杯包盒只隻支条條位种種套次辆輛箱枚期个個]/u.test(
+          take
+            .map((t) => t.text)
+            .join('')
+            .replace(/\s+/gu, ''),
+        )
+      )
+        continue
+    }
     // An independent suggestion cannot act on a partially reviewed take.
     reserved.fill(1, first, r.start)
     paired.fill(1, first, r.start)
