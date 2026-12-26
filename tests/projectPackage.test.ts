@@ -6,7 +6,14 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { crc32 } from 'node:zlib'
 import type { Track } from '../src/project'
-import { isPackage, packProject, unpackProject, usedRecordings, zipHeaders } from '../src/projectPackage'
+import {
+  isPackage,
+  packageDirectory,
+  packProject,
+  unpackProject,
+  usedRecordings,
+  zipHeaders,
+} from '../src/projectPackage'
 
 const json = JSON.stringify({ format: 'wordcut-edl', title: '访谈' })
 const file = (name: string, text: string) => new File([text], name, { type: 'audio/wav' })
@@ -79,7 +86,7 @@ test('entries above 4 GB get 64-bit sizes and can be found again', async () => {
       return total
     }
     override slice(from = 0, to = total) {
-      if (to - from > 2 ** 20) return new Blob([JSON.stringify({ from, to })])
+      assert.ok(to - from <= 2 ** 20, 'reading a ZIP64 directory must not materialize the video')
       const out = new Uint8Array(to - from)
       for (const { at, data } of parts)
         for (let i = Math.max(0, from - at); i < data.length && at + i < to; i++)
@@ -87,12 +94,19 @@ test('entries above 4 GB get 64-bit sizes and can be found again', async () => {
       return new Blob([out])
     }
   }
-  const files = await unpackProject(new Sparse([], 'x.wordcut.zip'))
-  assert.equal(await files[0].text(), json)
-  const { from, to } = JSON.parse(await files[1].text())
-  assert.deepEqual([from, to], [parts[3].at, parts[3].at + size])
-  assert.equal(new Uint8Array(await files[2].arrayBuffer())[0], 2)
-  assert.equal(files[2].size, 20)
+  const sparse = new Sparse([], 'x.wordcut.zip')
+  const files = await packageDirectory(sparse)
+  const payload = (i: number) => sparse.slice(files[i].from, files[i].from + files[i].length)
+  assert.equal(await payload(0).text(), json)
+  assert.deepEqual([files[1].from, files[1].length], [parts[3].at, size])
+  assert.equal(new Uint8Array(await payload(2).arrayBuffer())[0], 2)
+  assert.equal(files[2].length, 20)
+  // Corrupt only the ZIP64 count, the locator or one of the non-sentinel legacy counts.
+  for (const i of [central.length - 98 + 24, central.length - 42 + 16, central.length - 12]) {
+    central[i] ^= 1
+    await assert.rejects(packageDirectory(sparse), /damaged|损坏/)
+    central[i] ^= 1
+  }
 })
 
 test('damaged, cut off and foreign archives are refused with a reason', async () => {
@@ -116,7 +130,7 @@ test('damaged, cut off and foreign archives are refused with a reason', async ()
   const locked = bytes.slice()
   new DataView(locked.buffer).setUint16(directory + 8, 0x801, true)
   await assert.rejects(open(locked), /another program|其他软件/i)
-  // One changed letter in the project. Recordings are compared by their SHA-256 later.
+  // One changed letter in the project.
   const changed = bytes.slice()
   changed[new TextDecoder('latin1').decode(bytes).indexOf('wordcut-edl')] ^= 1
   await assert.rejects(open(changed), /damaged|损坏/)
@@ -184,4 +198,107 @@ test('a recording that was moved or changed is named in the error', async () => 
     }
   }
   await assert.rejects(packProject(json, [new Gone(['x'], '会议.wav')]), /会议\.wav.*(?:moved|移动)/)
+})
+
+test('a one-byte media error is rejected before unpacked files become available', async () => {
+  const payload = 'backup-content-after-the-first-recording'
+  const packed = await pack(file('ok.wav', 'first recording'), file('tail.wav', payload))
+  const bytes = Buffer.from(await packed.arrayBuffer())
+  const at = bytes.indexOf(payload)
+  assert.ok(at > 0)
+  bytes[at + payload.length - 1] ^= 1
+  await assert.rejects(unpackProject(new File([bytes], 'changed.wordcut.zip')), /damaged|损坏/)
+})
+
+test('unpacking checks large recordings in bounded reads with progress and cancellation', async () => {
+  const size = 9 * 1024 * 1024
+  const media = new File([new Uint8Array(size)], 'recording.mp4')
+  const packed = await pack(media)
+  const steps: number[] = []
+  const files = await unpackProject(packed, undefined, (n) => steps.push(n))
+  assert.equal(files[1].size, size)
+  assert.ok(steps.length >= 4)
+  assert.equal(steps.at(-1), 1)
+  assert.ok(steps.every((n, i) => n > 0 && n <= 1 && (i === 0 || steps[i - 1] < n)))
+  const controller = new AbortController()
+  await assert.rejects(
+    unpackProject(packed, controller.signal, (n) => {
+      if (n > 0.1) controller.abort()
+    }),
+    { name: 'AbortError' },
+  )
+  await assert.rejects(unpackProject(packed, controller.signal), { name: 'AbortError' })
+  const bytes = Buffer.from(await packed.arrayBuffer())
+  const end = bytes.readUInt32LE(bytes.length - 6)
+  bytes[end - 1] ^= 1
+  await assert.rejects(unpackProject(new File([bytes], 'tail.zip')), /damaged|损坏/)
+})
+
+test('two directory entries cannot reuse the same payload or claim incompatible stored sizes', async () => {
+  const bytes = Buffer.from(await (await pack(file('a.wav', 'same'), file('b.wav', 'same'))).arrayBuffer())
+  const directory = bytes.readUInt32LE(bytes.length - 6)
+  const next = (p: number) =>
+    p + 46 + bytes.readUInt16LE(p + 28) + bytes.readUInt16LE(p + 30) + bytes.readUInt16LE(p + 32)
+  const first = next(directory)
+  const second = next(first)
+  const overlap = Buffer.from(bytes)
+  overlap.writeUInt32LE(bytes.readUInt32LE(first + 42), second + 42)
+  await assert.rejects(unpackProject(new File([overlap], 'overlap.zip')), /damaged|损坏/)
+  const size = Buffer.from(bytes)
+  size.writeUInt32LE(1, first + 20)
+  await assert.rejects(unpackProject(new File([size], 'sizes.zip')), /damaged|损坏/)
+})
+
+test('inconsistent counts, a partially consumed directory or a hidden entry cannot report success', async () => {
+  const bytes = Buffer.from(await (await pack(file('track.wav', 'recording'))).arrayBuffer())
+  for (const fields of [[8], [10], [8, 10]]) {
+    const altered = Buffer.from(bytes)
+    for (const field of fields) altered.writeUInt16LE(1, altered.length - 22 + field)
+    const progress: number[] = []
+    await assert.rejects(
+      unpackProject(new File([altered], 'count.zip'), undefined, (n) => progress.push(n)),
+      /damaged|损坏/,
+    )
+    assert.ok(!progress.includes(1))
+  }
+  const short = Buffer.from(bytes)
+  const at = bytes.length - 6
+  short.writeUInt32LE(bytes.readUInt32LE(at) - 1, at)
+  await assert.rejects(unpackProject(new File([short], 'offset.zip')), /damaged|损坏/)
+})
+
+test('the local header agrees with the central directory for each recording', async () => {
+  const bytes = Buffer.from(await (await pack(file('track.wav', 'recording'))).arrayBuffer())
+  const local = bytes.indexOf(Buffer.from([0x50, 0x4b, 0x03, 0x04]), 4)
+  assert.ok(local > 0)
+  for (const field of [6, 8, 14, 18, 22, 26, 30]) {
+    const broken = Buffer.from(bytes)
+    broken[local + field] ^= 1
+    await assert.rejects(unpackProject(new File([broken], 'header.zip')), /damaged|损坏/)
+  }
+  const changed = Buffer.from(bytes)
+  changed[changed.indexOf('recording')] ^= 1
+  const progress: number[] = []
+  await assert.rejects(
+    unpackProject(new File([changed], 'bad.zip'), undefined, (n) => progress.push(n)),
+    /damaged|损坏/,
+  )
+  assert.ok(!progress.includes(1))
+})
+
+test('a valid stored file with a data descriptor and archive comment can still be opened', async () => {
+  const bytes = Buffer.from(await (await pack()).arrayBuffer())
+  const at = bytes.readUInt32LE(bytes.length - 6)
+  const descriptor = Buffer.alloc(16)
+  descriptor.writeUInt32LE(0x08074b50)
+  bytes.copy(descriptor, 4, 14, 26)
+  bytes[6] |= 8
+  bytes[at + 8] |= 8
+  bytes.fill(0, 14, 26)
+  const comment = Buffer.from('Notes PK\u0005\u0006 that are not another directory footer')
+  bytes.writeUInt16LE(comment.length, bytes.length - 2)
+  bytes.writeUInt32LE(at + 16, bytes.length - 6)
+  const file = new File([bytes.subarray(0, at), descriptor, bytes.subarray(at), comment], 'desc.zip')
+  const [project] = await unpackProject(file)
+  assert.equal(await project.text(), json)
 })

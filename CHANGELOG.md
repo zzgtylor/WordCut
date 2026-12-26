@@ -11,6 +11,7 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 - Phone exports now sample at frame centers and respect the end of the picture track. This fixes a premature black frame, a one-frame offset on variable-rate footage and a frame leaking past a very short cut.
 - The optional Mandarin pass [found 169 exact suggestions](./docs/evaluate-retakes.md#public-mandarin-conversations) on the public test split, up from 165. It still misses many repeats. Every extra suggestion needs a choice.
 - The [main site](https://wordcut-studio-an7.pages.dev/) can resume verified model parts. The [offline download](./docs/hosting.md) includes complete local models. You can report a result or submit a [blind listening comparison](https://wordcut-studio-an7.pages.dev/listening) without signing into GitHub.
+- Opening a project ZIP checks each recording in small blocks before offering it to the editor. Cancel verification to pick another file. If the audio output stops advancing, playback pauses with a message and can be retried.
 - Includes the v0.7.1 and v0.7.2 milestones below. Existing project and job formats remain supported. Keep the original media and a copy of the project before upgrading. Save separate backups for each site, since browser drafts are local to that site.
 
 ### 中文
@@ -18,6 +19,7 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 - [直接用 Word 剪音视频](./docs/word.md#中文)。删整词剪掉原声和画面，带编号移动整段调整顺序，改字只改字幕。可以逐处对听、整次撤销、导出标黄摘录和带时间的批注。
 - 新增文档版本、重复词和受保护语音检查。修正部分手机视频提前黑屏、画面差一帧和极短片段越界的问题。
 - 中文额外补查在公开测试集上精确匹配 169 处，仍有 384 处未精确匹配。需要逐项试听确认。
+- 打开工程包时逐块校验每份原片，可随时停止。音频输出时钟停滞时提示检查输出与播放权限，并允许重试。
 - 合并下方两个开发版本。主站支持分块续传、匿名反馈和盲听对比，备用站与离线包保留完整模型。跨站点前请先导出工程 ZIP。
 
 ## v0.7.2 · Development milestone included in v0.8.0

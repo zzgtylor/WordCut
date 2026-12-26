@@ -451,13 +451,24 @@ export function ImportDialog({
   const ab = useRef<AbortController | null>(null)
   const sound = useRef<HTMLInputElement>(null),
     json = useRef<HTMLInputElement>(null)
-  useEffect(() => () => ab.current?.abort(), [])
-  const choice = useRef(0)
+  const verifying = useRef<AbortController | null>(null)
+  const [verified, setVerified] = useState<number>()
+  useEffect(
+    () => () => {
+      ab.current?.abort()
+      verifying.current?.abort()
+    },
+    [],
+  )
+  function stopVerification() {
+    verifying.current?.abort()
+    verifying.current = null
+    setVerified(undefined)
+  }
   async function accept(list: File[]) {
     if (ab.current) return
-    const mine = ++choice.current
-    // Reading a package takes a moment. A later choice or a started import wins.
-    const late = () => mine !== choice.current
+    // A newer choice wins and stops any outstanding CRC reads.
+    stopVerification()
     setError('')
     if (list.some((f) => /\.docx$/i.test(f.name))) {
       if (openWord && list.length === 1) openWord(list[0])
@@ -472,17 +483,27 @@ export function ImportDialog({
     }
     const packed = list.find(isPackage)
     if (packed) {
+      const controller = (verifying.current = new AbortController())
+      const { signal } = controller
+      setVerified(0)
       try {
-        list = await unpackProject(packed)
+        list = await unpackProject(packed, signal, (fraction) => {
+          if (!signal.aborted) setVerified(Math.floor(fraction * 100))
+        })
+        if (signal.aborted) return
       } catch (e) {
-        if (!late()) setError(message(e))
+        if (!signal.aborted) setError(message(e))
         return
+      } finally {
+        if (verifying.current === controller) {
+          verifying.current = null
+          setVerified(undefined)
+        }
       }
-      if (late()) return
     }
     const audio = list.filter((f) => !isScript(f)),
       docs = list.filter(isScript)
-    if (audio.length) setRecordings(audio)
+    if (audio.length || packed) setRecordings(audio)
     if (docs.length) {
       setScripts(docs)
       setMode('json')
@@ -502,7 +523,7 @@ export function ImportDialog({
   }
   async function start(demo?: Language, trial = false) {
     if (ab.current) return
-    choice.current++
+    stopVerification()
     const controller = (ab.current = new AbortController()),
       signal = controller.signal
     let track: Track | undefined
@@ -988,6 +1009,16 @@ export function ImportDialog({
             '当前剪辑尚未保存，打开新项目之前请先导出 JSON。',
             'Unsaved edits may be lost. Export your current project as JSON before switching.',
           )}
+        </p>
+      )}
+      {verified !== undefined && (
+        <p className="early-download">
+          <span role="status">
+            {tr('正在校验工程包', 'Verifying project package')} · {verified}%
+          </span>
+          <button className="link" onClick={stopVerification}>
+            {tr('停止校验', 'Stop verification')}
+          </button>
         </p>
       )}
       {early.text && !status && (

@@ -81,6 +81,8 @@ test('a package that is still being read never replaces a later choice', async (
   // Chosen last, the same package is opened.
   await input.setInputFiles({ name: 'slow.wordcut.zip', mimeType: 'application/zip', buffer })
   await expect(page.locator('.import-dialog')).toContainText('project.wordcut.json')
+  // A JSON-only archive must not silently pick up the previous recording.
+  await expect(page.locator('.import-dialog')).not.toContainText('before.wav', { timeout: 3000 })
 
   // An import that was started and canceled in the meantime does not bring it back.
   await page.reload()
@@ -93,4 +95,72 @@ test('a package that is still being read never replaces a later choice', async (
   await page.waitForTimeout(500)
   await expect(page.locator('.import-dialog')).not.toContainText('project.wordcut.json')
   await expect(button(page, 'Transcribe locally')).toBeEnabled({ timeout: 1000 })
+})
+
+test('a damaged recording is refused before any archived media or project can be selected', async ({
+  page,
+}) => {
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const input = page.locator('.import-dialog input[type=file]').first()
+  const payload = 'original-content-for-verification'
+  const buffer = Buffer.from(
+    await (await packProject('{}', [new File([payload], 'broken.wav')])).arrayBuffer(),
+  )
+  const at = buffer.indexOf(payload)
+  expect(at).toBeGreaterThan(0)
+  buffer[at] ^= 1
+  await input.setInputFiles({ name: 'broken.wordcut.zip', mimeType: 'application/zip', buffer })
+  await expect(page.getByRole('alert')).toContainText('not complete or damaged')
+  await expect(page.locator('.import-dialog')).not.toContainText('broken.wav')
+  await expect(page.locator('.import-dialog')).not.toContainText('project.wordcut.json')
+  await input.setInputFiles('public/voice/before.wav')
+  await expect(button(page, 'Transcribe locally')).toBeEnabled()
+  // Both counts claim the bad recording never existed, but its directory entry remains.
+  buffer.writeUInt16LE(1, buffer.length - 14)
+  buffer.writeUInt16LE(1, buffer.length - 12)
+  await input.setInputFiles({ name: 'short.wordcut.zip', mimeType: 'application/zip', buffer })
+  await expect(page.getByRole('alert')).toContainText('not complete or damaged')
+  await expect(page.locator('.import-dialog')).toContainText('before.wav')
+  await expect(page.locator('.import-dialog')).not.toContainText('project.wordcut.json')
+})
+
+test('stop verification discards the pending archive without replacing the current choice', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const slice = File.prototype.slice
+    const pending = new WeakSet<Blob>()
+    let unblock!: () => void
+    const waiting = new Promise<void>((resolve) => {
+      unblock = resolve
+    })
+    Object.assign(window, { releasePackage: unblock })
+    File.prototype.slice = function (...args) {
+      const part = slice.apply(this, args)
+      if (this.name === 'pending.zip') pending.add(part)
+      return part
+    }
+    const read = Blob.prototype.arrayBuffer
+    Blob.prototype.arrayBuffer = async function () {
+      if (pending.has(this)) await waiting
+      return read.call(this)
+    }
+  })
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const dialog = page.locator('.import-dialog')
+  const input = dialog.locator('input[type=file]').first()
+  const buffer = Buffer.from(
+    await (await packProject('{}', [new File(['recording'], 'pending.wav')])).arrayBuffer(),
+  )
+  await input.setInputFiles({ name: 'pending.zip', mimeType: 'application/zip', buffer })
+  await expect(dialog.getByRole('status')).toContainText('Verifying project package')
+  await button(page, 'Stop verification').click()
+  await expect(button(page, 'Stop verification')).toHaveCount(0)
+  await page.evaluate(() => (window as unknown as { releasePackage: () => void }).releasePackage())
+  await expect(dialog).not.toContainText('pending.wav')
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
+  await input.setInputFiles({ name: 'same.zip', mimeType: 'application/zip', buffer })
+  await expect(dialog).toContainText('pending.wav')
 })

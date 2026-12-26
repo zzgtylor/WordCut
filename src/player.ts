@@ -3,6 +3,7 @@ import { editedAt, sourceAt, type Plan } from './edl'
 import { createMixer } from './mix'
 import type { AudioSource } from './source'
 import { tr } from './i18n'
+import { watchPlaybackClock } from './playbackClock'
 
 let context: AudioContext | undefined
 function audio() {
@@ -177,8 +178,26 @@ export function usePlayer(buffer: AudioSource, plan: Plan, notify: (s: string) =
     setPlaying(true)
     setSource(run.time())
     animation = requestAnimationFrame(frame)
-    timer = window.setInterval(() => void schedule(), 500)
-    void ctx.resume().catch(failed)
+    function unavailable() {
+      if (signal.aborted) return
+      pause()
+      notify(
+        tr(
+          '音频播放已停止。请检查音频输出和浏览器播放权限，然后重试。',
+          'Playback stopped. Check your audio output and browser playback permissions, then retry.',
+        ),
+      )
+    }
+    const stalled = watchPlaybackClock()
+    timer = window.setInterval(() => {
+      if (signal.aborted) return
+      if (stalled(ctx.currentTime, performance.now(), queue.length > 0 && !document.hidden)) {
+        unavailable()
+        return
+      }
+      void schedule()
+    }, 500)
+    void ctx.resume().catch(unavailable)
     void schedule()
   }
   function seek(time: number) {

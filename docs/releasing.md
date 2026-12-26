@@ -2,6 +2,10 @@
 
 Only a repository maintainer publishes a stable release. Use a clean checkout of the exact commit being released. Record the results in the PR or release notes. No npm or PyPI credentials are required.
 
+## Primary site
+
+The main branch publishes a tested `wordcut-edge` Actions artifact with split model files. Download that artifact from the exact successful push, extract into an empty directory, and verify the model parts against the source manifest. Deploy that directory from the matching checkout with its Pages Function and existing D1 binding. Keep credentials off GitHub. Verify the main URL, a demo edit, a part download, the feedback form and a HEAD request to `/api/feedback` (204). Avoid test votes on production. The ordinary GitHub Pages site remains an independent fallback. See [hosting](./hosting.md).
+
 ## Before merge
 
 1. Update the project version in `package.json` and both version fields in `package-lock.json`. Run `npm run schemas` to refresh the versioned schema IDs. Update the [install examples](./developers.md), [README](../README.md) and [changelog](../CHANGELOG.md). Confirm old EDLs still open. Explain any migration and how to return to an older release.
