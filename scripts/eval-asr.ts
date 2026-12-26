@@ -30,7 +30,8 @@ type Result = {
   speakerError?: string
 }
 
-const [command, dir, option] = process.argv.slice(2)
+const [command, dir, rawOption, ...extra] = process.argv.slice(2)
+const option = rawOption === undefined ? undefined : Number(rawOption)
 const json = async <T>(name: string): Promise<T> => JSON.parse(await readFile(join(dir, name), 'utf8'))
 
 function duration(file: string) {
@@ -62,12 +63,7 @@ async function prepare() {
   const present = new Set(await list('fleurs/x/test'))
   const seen = new Set<string>()
   for (const [sentence, name, text] of rows) {
-    if (
-      seen.size >= Number(option ?? 90) ||
-      !present.has(name) ||
-      seen.has(sentence) ||
-      /[()（）]/.test(text)
-    )
+    if (seen.size >= (option ?? 90) || !present.has(name) || seen.has(sentence) || /[()（）]/.test(text))
       continue
     seen.add(sentence)
     const id = 'read-' + sentence
@@ -126,7 +122,7 @@ function serve() {
       res.end()
     }
   })
-  server.listen(Number(option ?? 5199), '127.0.0.1', () =>
+  server.listen(option ?? 5199, '127.0.0.1', () =>
     console.log('http://127.0.0.1:' + (server.address() as AddressInfo).port),
   )
 }
@@ -218,7 +214,16 @@ async function score() {
 }
 
 const commands: Record<string, () => unknown> = { prepare, serve, score }
-if (!dir || !commands[command] || !/^\d+$/.test(option ?? '0'))
+if (
+  !dir ||
+  !Object.hasOwn(commands, command) ||
+  extra.length > 0 ||
+  (option !== undefined &&
+    (command === 'score' ||
+      !/^\d+$/.test(rawOption) ||
+      !Number.isSafeInteger(option) ||
+      (command === 'serve' && option > 65535)))
+)
   throw new Error(
     'Usage: eval-asr.ts prepare <folder> [sentences] | serve <folder> [port] | score <folder>',
   )

@@ -134,7 +134,14 @@ function replaceUnclear(words: Heard[], english: Heard[], was: Frame[], now: Fra
   for (const word of english) {
     if (!latin(word) || both.has(word)) continue
     if (fixed.some((w) => w.from <= word.to && w.to >= word.from)) continue
-    const covered = unclear.filter((w) => w.from <= word.to + LATER && w.to >= word.from - EARLIER)
+    // Timing tolerance must not reach past a word we are keeping.
+    let start = word.from - EARLIER
+    let end = word.to + LATER
+    for (const kept of fixed) {
+      if (kept.to < word.from) start = Math.max(start, kept.to + 1)
+      if (kept.from > word.to) end = Math.min(end, kept.from - 1)
+    }
+    const covered = unclear.filter((w) => w.from <= end && w.to >= start)
     const group = groups.at(-1)
     if (group && covered.some((w) => group.was.includes(w))) {
       group.now.push(word)

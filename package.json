@@ -1,6 +1,6 @@
 {
   "name": "wordcut-studio",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Edit podcasts and talking-head videos by editing their transcripts.",
   "type": "module",
   "private": true,

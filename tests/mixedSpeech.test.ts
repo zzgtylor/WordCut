@@ -346,6 +346,35 @@ test('an English word on top of a clear character is ignored', async () => {
   )
 })
 
+test('a repeated name is corrected only at the misheard occurrence', async () => {
+  const first = passage(30, [
+    ['叫', 2, 2],
+    [' Alex，', 7, 8],
+    [' Alix！', 11, 12, 0.4],
+  ])
+  const english: Said[] = [
+    [' Alex', 7, 8],
+    [' Alex.', 11, 12],
+  ]
+  const { text, chunks } = await read(first, [english])
+  assert.equal(text, '叫 Alex， Alex！')
+  assert.deepEqual(
+    chunks.map((c) => !!c.unsure),
+    [false, false, true],
+  )
+})
+
+test('an English correction does not swallow unclear Chinese across a clear character', async () => {
+  const first = passage(30, [
+    ['用', 2, 2],
+    [' wfi', 7, 9, 0.4],
+    ['就', 10, 10],
+    ['好', 12, 12, 0.5],
+  ])
+  const { text } = await read(first, [[[' wifi', 7, 9]]])
+  assert.equal(text, '用 wifi就好')
+})
+
 test('a name inside a phrase keeps its capital letter', async () => {
   const first = passage(40, [
     [' use', 2, 2],

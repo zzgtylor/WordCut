@@ -984,6 +984,14 @@ export function ImportDialog({
         </p>
       )}
       <ErrorNote error={error} />
+      {!status && !media && (
+        <p className="local-save">
+          {tr(
+            '第一次用？先用内置示例练习剪辑，无需下载模型。',
+            'New here? Practice editing with a built-in demo. No model download needed.',
+          )}
+        </p>
+      )}
       {status ? (
         <div className="actions progress" role="status">
           <LoaderCircle className="spin" size={19} />

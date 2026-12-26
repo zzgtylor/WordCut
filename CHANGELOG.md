@@ -2,6 +2,13 @@
 
 See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versioned downloads. Changes on `main` can precede a release.
 
+## v0.7.1 · Development milestone included in v0.8.0
+
+- English corrections stop at the next clear Chinese character. A glossary entry no longer adds a second accent to a letter with a combining mark.
+- The transcription evaluator rejects stray options and invalid commands. A regression test covers a late save signal with another edit queued.
+- The import dialog and [tutorial](./docs/learn.md) show how to practice with the built-in recordings before downloading a model.
+- 修复中英混说时英文纠错误吞中文字、词表重复添加重音符号和评测工具参数校验。补充草稿超时回归和免下载入门指引。
+
 ## v0.7.0 · 2026-12-24
 
 ### Transcription
