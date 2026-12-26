@@ -12,6 +12,7 @@ type Bunny = typeof import('mediabunny')
 const MiB = 1024 ** 2
 const PAGE_SECONDS = 8
 const MAX_PAGES = 4
+const PARALLEL_SEEKS = 2
 const MAX_UPLOAD = 2048 * MiB
 const percent = (n: number) => Math.min(100, Math.floor(n * 100)) + '%'
 
@@ -167,22 +168,24 @@ function pagedSource(
   // from the LRU would let another reader enqueue the same work twice.
   const inFlight = new Map<number, ReturnType<typeof loadPage>>()
   const resample = rate === sampleRate ? null : converter(rate, sampleRate)
-  const lifetime = new AbortController()
   let closed = false
-  let running = 0
-  const waiting: Array<() => void> = []
+  const active = new Set<AbortController>()
+  const waiting = new Map<AbortController, () => void>()
+  let unsettled = 0
   const listeners = new Set<() => void>()
   let scanning = false
   let scanFrom = 0
   let unreadable = false
 
-  async function decodePage(page: number, started: () => void) {
-    // Bound parallel seeks, including when scrubbing the waveform.
-    if (running >= 2) await new Promise<void>((resume) => waiting.push(resume))
-    running++
-    started()
+  async function decodePage(page: number, signal: AbortSignal) {
+    // Native decodes may outlive return(). Allow both slots to recover, but
+    // bound the number of abandoned buffers if the device never responds.
+    if (unsettled >= PARALLEL_SEEKS * 2) throw errorDecode()
+    unsettled++
+    let stop: (() => void) | undefined
+    let complete = false
     try {
-      if (closed) throw new DOMException('Closed', 'AbortError')
+      signal.throwIfAborted()
       const start = page * pageSize,
         end = Math.min(length, start + pageSize)
       const srcStart = resample ? Math.floor((start * rate) / sampleRate) - PAD - 1 : start
@@ -197,13 +200,31 @@ function pagedSource(
       const requiredEnd = Math.min(srcEnd, Math.round(audioSeconds * rate))
       let through = Math.max(0, srcStart)
       const timestamp = overview.clock?.()
-      for await (const sample of sink.samples(from - 0.05, to + 0.001)) {
+      const iter = sink.samples(from - 0.05, to + 0.001)[Symbol.asyncIterator]()
+      // Stop only this seek, never the Input used by exports and other pages.
+      // A generator may queue return() behind a stuck next(). Do not await it.
+      stop = async () => {
         try {
-          if (closed) throw new DOMException('Closed', 'AbortError')
+          await iter.return?.()
+        } catch {
+          // A retiring iterator can reject after its consumer has already left.
+        }
+      }
+      signal.addEventListener('abort', stop, { once: true })
+      while (true) {
+        const next = await iter.next()
+        if (next.done) {
+          complete = true
+          break
+        }
+        const sample = next.value
+        try {
+          signal.throwIfAborted()
           if (sample.sampleRate !== rate || sample.numberOfChannels !== channels) throw errorDecode()
           const base =
             Math.round(((timestamp ? await timestamp(sample) : sample.timestamp) - origin) * rate) -
             srcStart
+          signal.throwIfAborted()
           const last = Math.min(sample.numberOfFrames, requiredEnd - srcStart - base)
           if (overview.continuousMp3 && through < requiredEnd) {
             if (srcStart + base > through) throw incompleteAudio()
@@ -227,23 +248,44 @@ function pagedSource(
           sample.close()
         }
       }
+      signal.throwIfAborted()
       if (overview.continuousMp3 && through < requiredEnd) throw incompleteAudio()
       const decoded = resample ? data.map((d) => resample(d, srcStart, start, end)) : data
       for (const channel of decoded) addPeaks(peaks, channel, start, length)
       covered.add(page)
       return decoded
     } finally {
-      running--
-      waiting.shift()?.()
+      unsettled--
+      if (stop) {
+        signal.removeEventListener('abort', stop)
+        if (!complete && !signal.aborted) stop()
+      }
+    }
+  }
+
+  function startWaiting() {
+    for (const [controller, start] of waiting) {
+      if (closed || active.size >= PARALLEL_SEEKS) break
+      waiting.delete(controller)
+      if (!controller.signal.aborted) start()
     }
   }
 
   function loadPage(index: number) {
-    let started = false
-    const pending = decodePage(index, () => {
-      started = true
+    const controller = new AbortController()
+    const decoding = new Promise<Float32Array[]>((resolve) => {
+      waiting.set(controller, () => {
+        active.add(controller)
+        resolve(decodePage(index, controller.signal))
+      })
+      startWaiting()
     })
-    return { pending: waitForPage(pending, lifetime.signal), started: () => started }
+    const pending = waitForPage(decoding, controller.signal).finally(() => {
+      waiting.delete(controller)
+      active.delete(controller)
+      startWaiting()
+    })
+    return { pending, controller, readers: 0, expired: false }
   }
 
   function getPage(index: number) {
@@ -359,11 +401,24 @@ function pagedSource(
           offset = i - page * pageSize
         signal?.throwIfAborted()
         const entry = getPage(page)
-        const pcm = await waitForPage(entry.pending, signal, () => {
-          // Retire a stuck seek even if both decoders are occupied. The first
-          // retry waits for a slot, and later retries share that waiting entry.
-          if (entry.started() && inFlight.get(page) === entry) inFlight.delete(page)
-        })
+        entry.readers++
+        let pcm: Float32Array[]
+        try {
+          pcm = await waitForPage(entry.pending, signal, () => {
+            // A retry needs a fresh seek. Other consumers (e.g. an export)
+            // may still need the old one, so let them finish independently.
+            if (inFlight.get(page) === entry && active.has(entry.controller)) {
+              inFlight.delete(page)
+              entry.expired = true
+            }
+          })
+        } finally {
+          entry.readers--
+          if (!entry.readers && (entry.expired || (signal?.aborted && inFlight.get(page) === entry))) {
+            if (inFlight.get(page) === entry) inFlight.delete(page)
+            entry.controller.abort()
+          }
+        }
         const n = Math.min(end - i, pcm[0].length - offset)
         if (n <= 0) throw errorDecode()
         for (let c = 0; c < numberOfChannels; c++)
@@ -383,8 +438,9 @@ function pagedSource(
       closed = true
       // A seek can remain stuck below the browser's decoder. Release all
       // consumers now and wake queued jobs to see that the reader is closed.
-      lifetime.abort()
-      for (const resume of waiting.splice(0)) resume()
+      for (const controller of active) controller.abort()
+      for (const controller of waiting.keys()) controller.abort()
+      waiting.clear()
       listeners.clear()
       pages.clear()
       inFlight.clear()

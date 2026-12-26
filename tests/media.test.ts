@@ -346,7 +346,8 @@ test(
           unlock[i] = resolve
         }),
     )
-    let calls = 0
+    let calls = 0,
+      stopped = 0
     t.mock.method(
       AudioSampleSink.prototype,
       'samples',
@@ -354,10 +355,16 @@ test(
         const request = calls++
         const delegate = samples.apply(this, args)
         if (request >= 2) return delegate
-        return (async function* () {
+        const iter = (async function* () {
           await held[request]
           yield* delegate
         })()
+        const close = iter.return.bind(iter)
+        iter.return = (...args) => {
+          stopped++
+          return close(...args)
+        }
+        return iter
       },
     )
     try {
@@ -372,12 +379,13 @@ test(
       controller.abort(new DOMException('Read expired', 'TimeoutError'))
       await assert.rejects(stuck, { name: 'TimeoutError' })
       const retry = read(9)
-      assert.equal(calls, 2, 'two concurrent reads at most')
+      assert.equal(stopped, 1)
+      assert.equal(calls - stopped, 2, 'only the busy read and retry are active')
+      assert.equal((await retry)[0].length, 10, 'retry succeeds before either old read unblocks')
       unlock[1]()
       await busy
       await new Promise((resolve) => setImmediate(resolve))
       assert.equal(calls, 3, 'do not reuse the old stalled promise')
-      assert.equal((await retry)[0].length, 10)
       unlock[0]()
       await new Promise((resolve) => setImmediate(resolve))
       assert.equal((await read(9))[0].length, 10)
@@ -398,17 +406,24 @@ test('pending seeks share their retry even as more than four different pages are
   const held = new Promise<void>((resolve) => {
     unlock = resolve
   })
-  let calls = 0
+  let calls = 0,
+    stopped = 0
   t.mock.method(
     AudioSampleSink.prototype,
     'samples',
     function (this: InstanceType<typeof AudioSampleSink>, ...args: Parameters<typeof samples>) {
       calls++
       const delegate = samples.apply(this, args)
-      return (async function* () {
+      const iter = (async function* () {
         await held
         yield* delegate
       })()
+      const close = iter.return.bind(iter)
+      iter.return = (...args) => {
+        stopped++
+        return close(...args)
+      }
+      return iter
     },
   )
   try {
@@ -417,16 +432,200 @@ test('pending seeks share their retry even as more than four different pages are
     const controller = new AbortController()
     const first = read(9, controller.signal)
     const other = read(17)
+    assert.equal(calls, 2)
     controller.abort(new DOMException('Read expired', 'TimeoutError'))
     await assert.rejects(first, { name: 'TimeoutError' })
     const queue = [9, 25, 33, 41, 49, 9].map((sec) => read(sec))
-    assert.equal(calls, 2)
+    assert.equal(stopped, 1)
+    assert.equal(calls - stopped, 2, 'all remaining seeks wait behind two active readers')
     unlock()
     const results = await Promise.all([other, ...queue])
     assert.ok(results.every(([plane]) => plane.length === 10))
     assert.equal(calls, 7, 'two started reads plus five unique pending seeks')
   } finally {
     unlock()
+    track.buffer.dispose?.()
+  }
+})
+
+test('two timed-out seeks release both slots without waiting for the old iterators', async (t) => {
+  const rate = 24000
+  const track = await makeTrack(new File([header(40, rate, 1), new Uint8Array(rate * 80)], 'held.wav'))
+  const { AudioSampleSink } = await import('mediabunny')
+  const samples = AudioSampleSink.prototype.samples
+  const finish: (() => void)[] = []
+  let calls = 0,
+    returns = 0,
+    closed = 0
+  t.mock.method(
+    AudioSampleSink.prototype,
+    'samples',
+    function (this: InstanceType<typeof AudioSampleSink>, ...args: Parameters<typeof samples>) {
+      if (++calls > 2) return samples.apply(this, args)
+      const late = new Promise<void>((resolve) => finish.push(resolve))
+      return {
+        [Symbol.asyncIterator]() {
+          return this
+        },
+        async next() {
+          await late
+          return { done: false, value: { close: () => closed++ } }
+        },
+        async return() {
+          returns++
+          await late
+          throw new Error('late cleanup error')
+        },
+      }
+    },
+  )
+  const read = (sec: number, signal?: AbortSignal) => track.buffer.read(sec * rate, sec * rate + 10, signal)
+  try {
+    const requests = [new AbortController(), new AbortController()]
+    const stalled = requests.map((c, i) => read(9 + 8 * i, c.signal))
+    for (const c of requests) c.abort(new DOMException('Read expired', 'TimeoutError'))
+    await Promise.all(stalled.map((p) => assert.rejects(p, { name: 'TimeoutError' })))
+    const retries = Promise.allSettled([read(9), read(25), read(9)])
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(calls, 4, 'two distinct pages must start even if neither old seek replies')
+    assert.equal(returns, 2)
+    assert.ok((await retries).every((r) => r.status === 'fulfilled' && r.value[0].length === 10))
+    finish.forEach((release) => release())
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(closed, 2)
+    assert.equal(returns, 2)
+    assert.equal((await read(9))[0].length, 10)
+    assert.equal(calls, 4, 'late samples must not evict recovered pages')
+  } finally {
+    finish.forEach((release) => release())
+    track.buffer.dispose?.()
+  }
+})
+
+test('a playback timeout leaves a shared export running and permits an independent retry', async (t) => {
+  const rate = 24000
+  const track = await makeTrack(new File([header(20, rate, 1), new Uint8Array(rate * 40)], 'shared.wav'))
+  const { AudioSampleSink } = await import('mediabunny')
+  const samples = AudioSampleSink.prototype.samples
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let calls = 0
+  t.mock.method(
+    AudioSampleSink.prototype,
+    'samples',
+    function (this: InstanceType<typeof AudioSampleSink>, ...args: Parameters<typeof samples>) {
+      const delegate = samples.apply(this, args)
+      if (++calls > 1) return delegate
+      return (async function* () {
+        await held
+        yield* delegate
+      })()
+    },
+  )
+  try {
+    const read = (signal?: AbortSignal) => track.buffer.read(rate * 9, rate * 9 + 10, signal)
+    const exporting = read()
+    const controller = new AbortController()
+    const playing = read(controller.signal)
+    assert.equal(calls, 1)
+    controller.abort(new DOMException('Read expired', 'TimeoutError'))
+    await assert.rejects(playing, { name: 'TimeoutError' })
+    const retry = await read()
+    assert.equal(calls, 2)
+    release()
+    assert.deepEqual(await exporting, retry)
+    assert.deepEqual(await read(), retry)
+    assert.equal(calls, 2)
+  } finally {
+    release()
+    track.buffer.dispose?.()
+  }
+})
+
+test('unresponsive native reads are bounded and recover when the device responds', async (t) => {
+  const rate = 24000
+  const track = await makeTrack(new File([header(20, rate, 1), new Uint8Array(rate * 40)], 'stalls.wav'))
+  const { AudioSampleSink } = await import('mediabunny')
+  const samples = AudioSampleSink.prototype.samples
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let calls = 0
+  t.mock.method(
+    AudioSampleSink.prototype,
+    'samples',
+    function (this: InstanceType<typeof AudioSampleSink>, ...args: Parameters<typeof samples>) {
+      if (++calls > 4) return samples.apply(this, args)
+      return (async function* () {
+        await held
+        throw new Error('late native error')
+      })()
+    },
+  )
+  try {
+    const read = (signal?: AbortSignal) => track.buffer.read(rate * 9, rate * 9 + 1, signal)
+    for (let i = 0; i < 4; i++) {
+      const c = new AbortController()
+      const pending = read(c.signal)
+      c.abort(new DOMException('Read expired', 'TimeoutError'))
+      await assert.rejects(pending, { name: 'TimeoutError' })
+    }
+    await assert.rejects(read(), /cannot be decoded|无法分段解码/i)
+    assert.equal(calls, 4, 'stop allocating pages while all four stale iterators are blocked')
+    release()
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal((await read())[0].length, 1)
+    assert.equal(calls, 5)
+  } finally {
+    release()
+    track.buffer.dispose?.()
+  }
+})
+
+test('unused seeks release slots, skip a cancelled queue entry and preserve a shared reader', async (t) => {
+  const rate = 24000
+  const track = await makeTrack(new File([header(40, rate, 1), new Uint8Array(rate * 80)], 'seek.wav'))
+  const { AudioSampleSink } = await import('mediabunny')
+  const samples = AudioSampleSink.prototype.samples
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const starts: number[] = []
+  t.mock.method(
+    AudioSampleSink.prototype,
+    'samples',
+    function (this: InstanceType<typeof AudioSampleSink>, ...args: Parameters<typeof samples>) {
+      starts.push(Math.round(args[0]!))
+      if (starts.length > 2) return samples.apply(this, args)
+      const reader = this
+      return (async function* () {
+        await held
+        yield* samples.apply(reader, args)
+      })()
+    },
+  )
+  try {
+    const read = (sec: number, c?: AbortController) =>
+      track.buffer.read(rate * sec, rate * sec + 1, c?.signal)
+    const keep = read(9)
+    const controllers = [new AbortController(), new AbortController(), new AbortController()]
+    const cancelled = [9, 17, 25].map((s, i) =>
+      assert.rejects(read(s, controllers[i]), { name: 'AbortError' }),
+    )
+    const next = read(33)
+    assert.deepEqual(starts, [8, 16])
+    for (const c of controllers) c.abort()
+    await Promise.all(cancelled)
+    assert.equal((await next)[0].length, 1)
+    assert.deepEqual(starts, [8, 16, 32])
+    release()
+    assert.equal((await keep)[0].length, 1)
+  } finally {
+    release()
     track.buffer.dispose?.()
   }
 })
