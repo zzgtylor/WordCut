@@ -53,6 +53,7 @@ export type Project = {
 export type DialogName =
   | 'guard'
   | 'append'
+  | 'word'
   | 'arrange'
   | 'repair'
   | 'trim'
@@ -409,12 +410,14 @@ export function ImportDialog({
   hasEdits,
   current,
   currentPlan,
+  openWord,
 }: {
   close: () => void
   files: File[]
   load: (p: Project, notice?: string) => void
   hasEdits: boolean
   current?: Track
+  openWord?: (file?: File) => void
   currentPlan?: Plan
 }) {
   const [recordings, setRecordings] = useState(() => files.filter((f) => !isScript(f) && !isPackage(f)))
@@ -448,27 +451,59 @@ export function ImportDialog({
   const ab = useRef<AbortController | null>(null)
   const sound = useRef<HTMLInputElement>(null),
     json = useRef<HTMLInputElement>(null)
-  useEffect(() => () => ab.current?.abort(), [])
-  const choice = useRef(0)
+  const verifying = useRef<AbortController | null>(null)
+  const [verified, setVerified] = useState<number>()
+  useEffect(
+    () => () => {
+      ab.current?.abort()
+      verifying.current?.abort()
+    },
+    [],
+  )
+  function stopVerification() {
+    verifying.current?.abort()
+    verifying.current = null
+    setVerified(undefined)
+  }
   async function accept(list: File[]) {
     if (ab.current) return
-    const mine = ++choice.current
-    // Reading a package takes a moment. A later choice or a started import wins.
-    const late = () => mine !== choice.current
+    // A newer choice wins and stops any outstanding CRC reads.
+    stopVerification()
     setError('')
+    if (list.some((f) => /\.docx$/i.test(f.name))) {
+      if (openWord && list.length === 1) openWord(list[0])
+      else
+        setError(
+          tr(
+            '先打开原工程，再单独导入一份 WordCut 文档。',
+            'Open the original project, then import one WordCut document by itself.',
+          ),
+        )
+      return
+    }
     const packed = list.find(isPackage)
     if (packed) {
+      const controller = (verifying.current = new AbortController())
+      const { signal } = controller
+      setVerified(0)
       try {
-        list = await unpackProject(packed)
+        list = await unpackProject(packed, signal, (fraction) => {
+          if (!signal.aborted) setVerified(Math.floor(fraction * 100))
+        })
+        if (signal.aborted) return
       } catch (e) {
-        if (!late()) setError(message(e))
+        if (!signal.aborted) setError(message(e))
         return
+      } finally {
+        if (verifying.current === controller) {
+          verifying.current = null
+          setVerified(undefined)
+        }
       }
-      if (late()) return
     }
     const audio = list.filter((f) => !isScript(f)),
       docs = list.filter(isScript)
-    if (audio.length) setRecordings(audio)
+    if (audio.length || packed) setRecordings(audio)
     if (docs.length) {
       setScripts(docs)
       setMode('json')
@@ -488,7 +523,7 @@ export function ImportDialog({
   }
   async function start(demo?: Language, trial = false) {
     if (ab.current) return
-    choice.current++
+    stopVerification()
     const controller = (ab.current = new AbortController()),
       signal = controller.signal
     let track: Track | undefined
@@ -718,6 +753,11 @@ export function ImportDialog({
           </button>
         ))}
       </div>
+      {openWord && !status && (
+        <button type="button" className="word-entry link" onClick={() => openWord()}>
+          {tr('导入改过的 Word 文档', 'Edited Word document')}
+        </button>
+      )}
       <div
         onDragOver={(e) => {
           e.preventDefault()
@@ -752,7 +792,7 @@ export function ImportDialog({
         <input
           hidden
           type="file"
-          accept="audio/*,video/mp4,video/quicktime,.mp4,.mov,.wav,.m4a,.flac,.mp3,.ogg,.aac,.webm,.opus,.zip"
+          accept="audio/*,video/mp4,video/quicktime,.mp4,.mov,.wav,.m4a,.flac,.mp3,.ogg,.aac,.webm,.opus,.zip,.docx"
           multiple
           ref={sound}
           onChange={(e) => {
@@ -971,6 +1011,16 @@ export function ImportDialog({
           )}
         </p>
       )}
+      {verified !== undefined && (
+        <p className="early-download">
+          <span role="status">
+            {tr('正在校验工程包', 'Verifying project package')} · {verified}%
+          </span>
+          <button className="link" onClick={stopVerification}>
+            {tr('停止校验', 'Stop verification')}
+          </button>
+        </p>
+      )}
       {early.text && !status && (
         <p className="early-download">
           <LoaderCircle className="spin" size={15} />
@@ -984,6 +1034,14 @@ export function ImportDialog({
         </p>
       )}
       <ErrorNote error={error} />
+      {!status && !media && (
+        <p className="local-save">
+          {tr(
+            '第一次用？先用内置示例练习剪辑，无需下载模型。',
+            'New here? Practice editing with a built-in demo. No model download needed.',
+          )}
+        </p>
+      )}
       {status ? (
         <div className="actions progress" role="status">
           <LoaderCircle className="spin" size={19} />

@@ -76,6 +76,18 @@
           记录只在本地生成。复制按钮会去掉设备栏，粘贴前请检查。GitHub 评论会公开显示你的账号。
         </p>
         <textarea readonly rows="7" id="notes" aria-label="Listening note / 试听记录"></textarea>
+        <div id="vote" hidden>
+          <p lang="en">
+            Optional. Share only the format and which versions you marked before the first reveal. Your
+            device entry and notes stay here.
+          </p>
+          <p lang="zh">自愿反馈。仅发送播放格式和首次揭晓前标记过问题的版本。设备栏和试听记录留在本机。</p>
+          <p><strong id="vote-note"></strong></p>
+          <button id="send-vote" type="button" disabled>
+            <span lang="en">Send anonymous comparison</span><span lang="zh">匿名提交对比结果</span>
+          </button>
+          <p id="vote-state" role="status"></p>
+        </div>
         <div class="share-note">
           <button type="button" id="copy" class="primary">
             <span lang="en">Copy without device details</span><span lang="zh">复制并省略设备栏</span>

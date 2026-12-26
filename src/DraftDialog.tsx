@@ -23,11 +23,18 @@ const size = (bytes: number) =>
 type Props = {
   currentId: string
   currentRevision?: number
+  relink?: NeedsOriginal
   close: () => void
   load: (project: DraftProject) => void
 }
 
-export function DraftDialog({ currentId, currentRevision, close, load }: Props) {
+function showMissing(row: DraftSummary, request?: NeedsOriginal) {
+  return request && request.draft.id === row.id && request.draft.revision === row.revision
+    ? { ...row, external: request.missing }
+    : row
+}
+
+export function DraftDialog({ currentId, currentRevision, relink, close, load }: Props) {
   const [rows, setRows] = useState<DraftSummary[] | null>(null)
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState('')
@@ -42,7 +49,9 @@ export function DraftDialog({ currentId, currentRevision, close, load }: Props) 
     })
     listDrafts()
       .then((items) => {
-        if (active) setRows(items)
+        // A transient read failure is only a hint for this revision. It must
+        // not change the database or ask for files from a different edit.
+        if (active) setRows(items.map((item) => showMissing(item, relink)))
       })
       .catch((e) => {
         if (active) {
@@ -54,7 +63,7 @@ export function DraftDialog({ currentId, currentRevision, close, load }: Props) 
       active = false
       cancel.current?.abort()
     }
-  }, [])
+  }, [relink])
 
   function dismiss() {
     cancel.current?.abort()
@@ -68,12 +77,14 @@ export function DraftDialog({ currentId, currentRevision, close, load }: Props) 
       remove ? tr('正在删除草稿…', 'Deleting draft…') : tr('正在打开本机草稿…', 'Opening local draft…'),
     )
     setError('')
+    setConfirm('')
     try {
       if (remove) {
         await deleteDraft(row.id, row.revision)
         if (!signal.aborted) {
           setRows((items) => items?.filter((item) => item.id !== row.id) ?? [])
-          setSpace(await storageState())
+          const updated = await storageState()
+          if (!signal.aborted) setSpace(updated)
         }
       } else {
         const project = await loadDraft(
@@ -95,18 +106,38 @@ export function DraftDialog({ currentId, currentRevision, close, load }: Props) 
       if (signal.aborted) return
       // The cache may be gone although the list still expected it. Offer the
       // file picker for exactly the sources this draft is missing.
-      if (e instanceof NeedsOriginal)
+      if (e instanceof NeedsOriginal) {
+        // The list can predate an edit in another tab. Refresh just this
+        // entry without carrying source indices into a different revision.
+        let latest: DraftSummary | undefined = row
+        if (row.revision !== e.draft.revision) {
+          try {
+            latest = (await listDrafts()).find((item) => item.id === row.id)
+          } catch (error) {
+            if (!signal.aborted) setError(draftMessage(error))
+            return
+          }
+          if (signal.aborted) return
+        }
+        const replacement = latest ? [showMissing(latest, e)] : []
         setRows(
           (items) =>
-            items?.map((item) => (item.id === row.id ? { ...item, external: e.missing } : item)) ?? null,
+            items?.flatMap((item) =>
+              item.id === row.id && item.revision === row.revision ? replacement : [item],
+            ) ?? null,
         )
+        if (latest?.revision !== e.draft.revision) {
+          setError(tr('草稿已变更，请重新选择。', 'Draft changed. Select a draft again.'))
+          return
+        }
+      }
       setError(draftMessage(e))
     } finally {
       if (!signal.aborted) {
         setBusy('')
         setConfirm('')
       }
-      cancel.current = null
+      if (cancel.current === controller) cancel.current = null
     }
   }
 

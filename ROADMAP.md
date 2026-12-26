@@ -1,6 +1,10 @@
 # WordCut roadmap · 公开路线图
 
-[Try WordCut](https://zzgtylor.github.io/WordCut/) · [Issues](https://github.com/zzgtylor/WordCut/issues) · [Discussions](https://github.com/zzgtylor/WordCut/discussions) · [How to contribute](./CONTRIBUTING.md)
+[Try WordCut](https://wordcut-studio-an7.pages.dev/) · [Issues](https://github.com/zzgtylor/WordCut/issues) · [Discussions](https://github.com/zzgtylor/WordCut/discussions) · [How to contribute](./CONTRIBUTING.md)
+
+## In v0.8.0
+
+A [Word document](./docs/word.md) can now drive real cuts and paragraph moves. Test the same edit with and without Track Changes, especially when someone repeats a phrase. [Long speech and phone checks](./docs/benchmarks.md) cover specific recordings. We still need independent listening results, physical phones and real desktop editor projects. The [feedback form](https://wordcut-studio-an7.pages.dev/feedback) accepts fixed choices without a GitHub account.
 
 ## In v0.7.0
 
@@ -39,6 +43,8 @@ We prioritize loss of edits, incorrect timing, missing words and failed recovery
 Try [the blind listening page](https://zzgtylor.github.io/WordCut/listening.html) or pick a [good first issue](https://github.com/zzgtylor/WordCut/labels/good%20first%20issue). For larger ideas, describe the editing workflow in [Discussions](https://github.com/zzgtylor/WordCut/discussions). We use these results to choose changes. There is no fixed delivery date.
 
 ## 中文
+
+0.8.0 可在 [Word 文档](./docs/word.md#中文)里删词和重排段落，导回试听后再剪辑。欢迎用[匿名反馈](https://wordcut-studio-an7.pages.dev/feedback)记录真机、长对话和桌面剪辑软件的结果。重复口误仍需听过后逐项选择。
 
 0.7.0 新增中文错字明显更少的本地模型 [SenseVoice](./docs/evaluate-asr.md#中文)，不确定的字词会加波浪线。停顿里的剪口更自然，导出可以降底噪、统一响度、裁成竖屏，工程可以连原片一起打包。中文里夹着的英文单词仍有约四分之一会认错。真实房间的录音、手机真机、Windows 和 Premiere 还需要实际使用的人来验证。
 

@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { stageAudio, cleanAudioFiles, wavParts } from '../src/audioDownload'
-function folder() {
+function folder(onStorage?: (step: string) => void) {
   const removed: string[] = []
   let aborted = 0,
     closed = 0
   const bytes: BlobPart[] = []
   const dir = {
     async getFileHandle(name: string) {
+      onStorage?.('handle')
       return {
         async createWritable() {
+          onStorage?.('open')
           return new WritableStream<Uint8Array>({
             write(b) {
               bytes.push(new Uint8Array(b))
@@ -23,6 +25,7 @@ function folder() {
           })
         },
         async getFile() {
+          onStorage?.('read')
           return new File(bytes, name)
         },
       }
@@ -39,6 +42,53 @@ function folder() {
   } as unknown as FileSystemDirectoryHandle
   return { dir, removed, closed: () => closed, aborted: () => aborted }
 }
+test('private storage failures explain WAV sections without masking decoder errors', async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  try {
+    for (const failure of ['directory', 'handle', 'open', 'read', 'decoder']) {
+      const transient = new DOMException('transient failure', 'UnknownError')
+      const check = (step: string) => {
+        if (step === failure) throw transient
+      }
+      const f = folder(check)
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          storage: {
+            getDirectory: async () => {
+              check('directory')
+              return { getDirectoryHandle: async () => f.dir }
+            },
+          },
+        },
+      })
+      await assert.rejects(
+        stageAudio(
+          'wav',
+          new AbortController().signal,
+          async (stream) => {
+            check('decoder')
+            await stream.close()
+          },
+          () => assert.fail('unexpected download'),
+        ),
+        (error: unknown) => {
+          if (failure === 'decoder') assert.equal(error, transient)
+          else {
+            assert.ok(error instanceof Error)
+            assert.match(error.message, /WAV.*导出范围/)
+            assert.equal(error.cause, transient)
+          }
+          return true
+        },
+      )
+      assert.equal(f.removed.length, failure === 'directory' || failure === 'handle' ? 0 : 1)
+    }
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'navigator', previous)
+    else Reflect.deleteProperty(globalThis, 'navigator')
+  }
+})
 test('a staged download hands off a committed file and limits cleanup to its scratch name', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const f = folder()

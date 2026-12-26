@@ -147,7 +147,7 @@ export function createMixer(source: AudioSource, ranges: readonly Kept[]) {
       const b = Math.min(to, s.stop + s.after)
       if (b <= a) continue
       const first = s.source + a - s.offset
-      const data = await (s.part ?? source).read(first, first + (b - a))
+      const data = await (s.part ?? source).read(first, first + (b - a), signal)
       signal?.throwIfAborted()
       if (data.length !== count || data.some((c) => c.length !== b - a)) {
         throw new Error(

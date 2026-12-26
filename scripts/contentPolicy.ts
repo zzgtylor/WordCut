@@ -24,6 +24,16 @@ const content = Object.entries(policy)
   .map((entry) => entry.join(' '))
   .join('; ')
 
+const samples = ['voice/index.html', 'examples/index.html']
+
+export function publicBytes(name: string, bytes: Buffer) {
+  if (!samples.includes(name)) return bytes
+  const html = bytes.toString('utf8')
+  const tag = `<meta http-equiv="Content-Security-Policy" content="${content}">`
+  if (!html.includes('<head>')) throw new Error(`${name} has no <head> for its content policy.`)
+  return Buffer.from(html.replace('<head>', () => `<head>\n${tag}`))
+}
+
 export function contentPolicy(): Plugin {
   return {
     name: 'wordcut-content-policy',
@@ -38,15 +48,9 @@ export function contentPolicy(): Plugin {
     ],
     // Vite copies the pages under public/ as they are.
     async writeBundle({ dir }) {
-      for (const page of ['voice', 'examples']) {
-        const file = join(dir!, page, 'index.html')
-        const html = await readFile(file, 'utf8')
-        const tag = `<meta http-equiv="Content-Security-Policy" content="${content}">`
-        if (!html.includes('<head>')) throw new Error(`${file} has no <head> for its content policy.`)
-        await writeFile(
-          file,
-          html.replace('<head>', () => `<head>\n${tag}`),
-        )
+      for (const page of samples) {
+        const file = join(dir!, page)
+        await writeFile(file, publicBytes(page, await readFile(file)))
       }
     },
     // Only a header can stop framing. docker/nginx.conf sends the same one.

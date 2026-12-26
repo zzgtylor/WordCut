@@ -78,6 +78,10 @@ The audio and accompanying timing data in this example are available under [Crea
 
 ## Blind listening with matched playback levels
 
+On the [main listening page](https://wordcut-studio-an7.pages.dev/listening), listen to both versions and record your impressions before revealing the order. **Send anonymous comparison** is optional. Only the first comparison from that round is used. It records the format and which version had a reported problem (WordCut, the hard cut, both or neither). Notes and anything typed about your device stay local. The [mirror](https://zzgtylor.github.io/WordCut/listening.html) supports local listening and copying.
+
+[主站盲听](https://wordcut-studio-an7.pages.dev/listening)支持自愿匿名提交。先听完两版、勾选听到的问题，再揭晓顺序和决定是否提交。计数使用揭晓前的第一次选择，只记录格式和哪一版有问题。不会发送手填的设备信息或备注。
+
 [Open the listening test](https://zzgtylor.github.io/WordCut/listening.html). This is a separate cut of the same reading. Choose Preview, WAV or MP3, then play both versions to the end before looking at the mapping. The page randomizes the mapping independently for each round. Switching formats discards the last note. Copy it first if you want to compare rounds. Nothing is sent to the project automatically.
 
 The test uses three seconds of 24 kHz mono audio starting at 2.900 seconds. Both versions remove “really” from “work is really Greek”. We deliberately marked the start of “Greek” 30 ms late to simulate a timing error. One version removes 3,840–4,400 ms and joins the PCM directly. WordCut protects the onset, removes 3,840–4,370 ms and uses a 30 ms equal-power overlap across the join. The two changes are tested together. This test cannot attribute a difference to either change alone.

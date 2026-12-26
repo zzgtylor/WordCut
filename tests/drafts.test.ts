@@ -205,7 +205,7 @@ test('writer coalesces edits during first save, never commits an older title ove
   assert.equal(draftRevision(project.history), 2)
 })
 
-function rejectBlobs(t: TestContext) {
+function freshDatabase(t: TestContext) {
   const prior = indexedDB
   Object.defineProperty(globalThis, 'indexedDB', {
     value: new IDBFactory(),
@@ -215,6 +215,31 @@ function rejectBlobs(t: TestContext) {
   t.after(() =>
     Object.defineProperty(globalThis, 'indexedDB', { value: prior, writable: true, configurable: true }),
   )
+}
+
+test('a successful Blob probe rolls back before the first recording is committed', async (t) => {
+  freshDatabase(t)
+  const events: string[] = []
+  const put = IDBObjectStore.prototype.put
+  t.mock.method(
+    IDBObjectStore.prototype,
+    'put',
+    function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+      if (this.name === 'media' && args[0] instanceof Blob) {
+        for (const name of ['abort', 'complete'])
+          this.transaction.addEventListener(name, () => events.push(name))
+      }
+      return put.apply(this, args)
+    },
+  )
+  await saveDraft('first', 0, track(), history())
+  assert.deepEqual(events, ['abort'])
+  assert.equal((await rawStore('media')).length, 1)
+  assert.deepEqual((await open('first')).history, history())
+})
+
+function rejectBlobs(t: TestContext) {
+  freshDatabase(t)
   let attempts = 0
   for (const key of ['add', 'put'] as const) {
     const write = IDBObjectStore.prototype[key]
@@ -683,6 +708,51 @@ test('a stalled write aborts, exits saving state and ignores late completion', a
   assert.ok(aborted && closed)
 })
 
+test('queued edits cannot overwrite a committed save whose completion arrives after timeout', async (t) => {
+  const id = 'late-commit'
+  const first = history()
+  await saveDraft(id, 0, track(), first)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  // Let IndexedDB commit revision 2, but withhold its notification from the writer.
+  const transaction = IDBDatabase.prototype.transaction
+  const committed = new Promise<() => void>((resolve) => {
+    t.mock.method(
+      IDBDatabase.prototype,
+      'transaction',
+      function (this: IDBDatabase, ...args: Parameters<typeof transaction>) {
+        const tx = transaction.apply(this, args)
+        tx.addEventListener('complete', (event) => {
+          event.stopImmediatePropagation()
+          resolve(() => tx.oncomplete!.call(tx, event))
+        })
+        return tx
+      },
+      { times: 1 },
+    )
+  })
+  const states: string[] = []
+  let finish!: () => void
+  const done = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  const write = draftWriter(id, 1, (state) => {
+    states.push(`${state.status}:${state.revision}:${state.stale ?? false}`)
+    if (state.status !== 'saving') finish()
+  })
+  const saved = edit(first, { type: 'toggle', indices: [2] })
+  write({ ...track(), title: 'Committed' }, saved)
+  const deliver = await committed
+  write({ ...track(), title: 'Queued' }, edit(saved, { type: 'undo' }))
+  t.mock.timers.tick(91000)
+  await done
+  deliver()
+  const restored = await open(id)
+  assert.deepEqual(states, ['saving:1:false', 'saving:1:false', 'error:1:true'])
+  assert.equal(draftRevision(restored.history), 2)
+  assert.equal(restored.track.title, 'Committed')
+  assert.deepEqual(restored.history, saved)
+})
+
 test('an edits-only reference never pins another draft’s media after deletion', async (t) => {
   const source = { ...track(), hash: await fingerprint(file) }
   const add = IDBObjectStore.prototype.add
@@ -892,6 +962,59 @@ function room(t: TestContext, free: number) {
     else Reflect.deleteProperty(globalThis, 'navigator')
   })
 }
+
+test('a short read despite intact Blob metadata asks for the original before decoding', async (t) => {
+  const source = { ...track(), hash: await fingerprint(file) }
+  const after = edit(history(), { type: 'toggle', indices: [0] })
+  await saveDraft('short', 0, source, history())
+  await saveDraft('short', 1, source, after)
+  await changeMedia(source.hash, new Blob(['x'.repeat(file.size)]))
+  const read = Blob.prototype.arrayBuffer
+  t.mock.method(Blob.prototype, 'arrayBuffer', async function (this: Blob) {
+    const bytes = await read.call(this)
+    // On a cold WebKit launch every slice can return just the one-byte probe.
+    return new Uint8Array(bytes).at(-1) === 120 ? Uint8Array.of(46).buffer : bytes
+  })
+  let decodes = 0
+  const decodeOriginal = async (f: File) => {
+    decodes++
+    assert.equal(await f.text(), 'voice data')
+    return { ...source, file: f }
+  }
+  const needsOriginal = (e: unknown) =>
+    e instanceof NeedsOriginal &&
+    e.missing.join() === '0' &&
+    e.draft.id === 'short' &&
+    e.draft.revision === 2
+  await assert.rejects(latestDraft(undefined, undefined, decodeOriginal), needsOriginal)
+  assert.equal((await listDrafts())[0].external, undefined)
+  assert.equal((await rawStore('media')).length, 1)
+  const load = (f?: File) => loadDraft('short', undefined, undefined, decodeOriginal, true, f ? [f] : [])
+  await assert.rejects(load(new File(['other data'], file.name)), needsOriginal)
+  assert.equal(decodes, 0)
+  const fixed = await load(new File([file], 'renamed.mov'))
+  assert.deepEqual(fixed.history, after)
+  assert.deepEqual(edit(fixed.history, { type: 'undo' }).tokens, history().tokens)
+  assert.deepEqual((await load()).history, after)
+  assert.equal(decodes, 2)
+})
+
+test('a stalled cache check times out without losing edits or deleting the shared recording', async (t) => {
+  await saveDraft('slow', 0, track(), history())
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let blocked!: () => void
+  const started = new Promise<void>((ok) => (blocked = ok))
+  const pending = t.mock.method(Blob.prototype, 'arrayBuffer', () => {
+    blocked()
+    return new Promise<ArrayBuffer>(() => {})
+  })
+  const first = open('slow')
+  await started
+  t.mock.timers.tick(16000)
+  await assert.rejects(first, (e) => e instanceof NeedsOriginal && e.missing.join() === '0')
+  pending.mock.restore()
+  assert.deepEqual((await open('slow')).history, history())
+})
 
 test('a copy that can never be read is replaced once by the verified original', async (t) => {
   const { extra, load, h } = await pairDraft()

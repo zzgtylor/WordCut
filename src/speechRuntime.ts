@@ -1,3 +1,4 @@
+import { edgeBuild, modelCache, modelFetch, releaseParts } from './modelParts'
 import { env } from '@huggingface/transformers'
 import { runtimeUrl } from './localModel'
 import manifest from './localModels.json' with { type: 'json' }
@@ -15,6 +16,11 @@ export function useLocalFiles(modelPath: string, appBase: string) {
     env.useBrowserCache = typeof caches !== 'undefined'
   } catch {
     env.useBrowserCache = false
+  }
+  if (edgeBuild) {
+    env.useBrowserCache = false
+    env.useCustomCache = true
+    env.customCache = modelCache
   }
   const wasm = env.backends.onnx.wasm!
   wasm.wasmPaths = new URL('.', runtimeUrl(appBase)).href
@@ -38,7 +44,7 @@ export async function cachedFile(url: string, bytes: number, progress?: (bytes: 
   } catch {
     // CacheStorage can be denied in private or restricted browsing sessions.
   }
-  const response = await fetch(url)
+  const response = await modelFetch(url)
   if (!response.ok || !response.body) throw new Error('runtime')
   const reader = response.body.getReader()
   const binary = new Uint8Array(bytes)
@@ -52,7 +58,11 @@ export async function cachedFile(url: string, bytes: number, progress?: (bytes: 
     progress?.(offset)
   }
   if (offset !== bytes) throw new Error('runtime')
-  if (cache) await cache.put(url, new Response(binary)).catch(() => {})
+  if (cache)
+    await cache
+      .put(url, new Response(binary))
+      .then(() => releaseParts(url))
+      .catch(() => {})
   return binary.buffer
 }
 

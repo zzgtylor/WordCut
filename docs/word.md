@@ -1,0 +1,51 @@
+# Cut a recording in Microsoft Word
+
+[Open WordCut](https://wordcut-studio-an7.pages.dev/) · [Backup site](https://zzgtylor.github.io/WordCut/) · [中文](#中文)
+
+Give a reviewer a transcript while you keep the original video, recording and project on your computer. The reviewer only needs the Word document. You decide which changes reach the timeline.
+
+## Try a 30-second edit
+
+1. Open the English demo in WordCut. Select **Word → Download .docx**. Leave this project open or save a project ZIP so you can return to this exact edit.
+2. Open the document in Word. Leave **Review → Track Changes** on. In Sam's first answer, delete **Wait, let me start over.** Leave the numbered heading and the codes above and below the transcript intact. Save as a Word document.
+3. In the same project, choose **Word → Import edits** or drop the saved document into the Word dialog. The preview should show **00:30.0 → 00:28.3**. Choose **Before** and **After** to listen around the join. **Play edit** plays the proposed sequence.
+4. Choose **Apply edits**. You can undo the entire import in one step. Export a WAV, MP3 or captions. With a video project you can also render an MP4. Your source files stay intact.
+
+![WordCut review of a tracked deletion saved in Microsoft Word. Five timed words are marked for removal, with before and after listening controls.](./word-review.png)
+
+## What each change does
+
+| In the document | In the editor |
+| --- | --- |
+| Delete complete timed words or a numbered paragraph | Cut the corresponding picture and sound. Pauses that need listening stay available for review. |
+| Move a whole paragraph together with its numbered heading | Play the associated source clips in their new order. The printed times describe the exported draft. |
+| Correct a spelling or part of a timed word | Update the text and captions. The recorded voice stays the same. |
+| Highlight text in yellow | Use **Export highlights** for a separate selection of clips. |
+| Add a comment | Use **Save notes** for a text file with times on the edited sequence. |
+
+Save notes and highlights from the review window before applying. They remain in the document. Check the confirmation box if the proposed cuts remove more than half the duration. Choose **Cancel** to keep editing the document.
+
+## Keep the time references
+
+- Start with a copy exported from your current project. WordCut checks the source recording, word timings, text and sequence. A document from an older cut, even with the same title, can be refused. Reopen the matching backup or download a fresh copy and repeat your edits.
+- A recording transcribed with word timestamps can be cut word by word. With SRT or WebVTT, each subtitle cue may be a single timed unit. Delete the whole cue for a media cut. For finer control, start with a [timed transcript](./import-word-json.md) or transcribe locally.
+- Keep revisions for repeated words. If Word has already accepted all changes, two identical takes may be impossible to distinguish. Redo that deletion on a fresh copy with tracking enabled. Keep a little context around every cut and audition it.
+- New sentences have no recorded sound. To add speech, import the additional recording into the editor, then export another document. Keep the paragraph labels intact. Avoid tables, fields, embedded objects, password protection and macros. Use .docx up to 24 MiB with a main document XML up to 16 MiB.
+- The exported file contains the retained text, speaker labels, timings and a matching code. It excludes the media and previously cut words. Editing in Word may add author names, deleted passages, comments and revision history. Choose a local save location if the transcript is confidential. Share only with people authorized to see it. A project ZIP may contain the original media and every outtake.
+
+## 中文
+
+审稿人只需拿到 Word 文稿。原片和工程由剪辑者保管，导回后可以先听再决定。
+
+1. 打开英文示例，选 **Word → 下载 .docx**。保留当前工程，或先导出工程 ZIP 作为备份。
+2. 在 Word 的「审阅」里保持「修订」打开。删去 Sam 说的 **Wait, let me start over.**，保留段落编号和文稿首尾的校验码，保存为 .docx。
+3. 回到同一工程，选 **Word → 导入修改稿**，或把文件拖入这个窗口。预览会从 **00:30.0** 变为 **00:28.3**。点击「修改前」「修改后」对听剪口，再选「试听剪辑」连起来听。
+4. 点「应用剪辑」后，整次导入可以一步撤销。剪掉超过一半的时长需要再次确认。最后从「导出」保存音视频或字幕。
+
+删除完整带时间的词句会剪掉相应的声音和画面。改错字只改文稿和字幕。整段连编号一起移动会调整播放顺序。标黄用于导出摘录，批注会定位到剪辑后的时间。应用前请在预览窗口单独导出标黄片段、保存批注。
+
+SRT 和 WebVTT 往往只有整条字幕的时间，删掉其中几个字只会改字幕。要逐词剪，请先做本地转写或导入带逐词时间的文稿。新写的句子没有原声，需要另录并在编辑器中添加素材。
+
+如果提示无法对齐，请回到导出时的工程，重新下载文稿，保留修订记录再改。特别是连续说了两次相同的话，接受全部修订后可能无法判断删的是哪一遍。不要改动编号或时间标签。文件上限 24 MiB，正文 XML 上限 16 MiB。
+
+文稿不含原片和导出前已经剪掉的词。Word 保存的文件可能包含修订前的文字、批注和作者姓名。处理保密内容时，请选择本地保存，分享前检查修订记录和文件属性。工程 ZIP 可能包含全部原片。

@@ -2,6 +2,7 @@ import {
   Headphones,
   SlidersHorizontal,
   ListOrdered,
+  FileText,
   FilePlus2,
   Scissors,
   Copy,
@@ -35,6 +36,16 @@ export function EditBar({
   return (
     <div className="edit-host">
       <div className="edit-bar">
+        <button
+          className="word-launch"
+          onClick={() => open('word')}
+          disabled={locked}
+          title={tr('用 Word 文档剪辑音视频', 'Edit audio and video with a Word document')}
+          aria-label={tr('用 Word 剪辑', 'Edit in Word')}
+        >
+          <FileText size={16} />
+          Word
+        </button>
         <button
           onClick={() => open('arrange')}
           disabled={locked}

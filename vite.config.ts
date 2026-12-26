@@ -1,3 +1,4 @@
+import { edgeModels } from './scripts/edgeModels'
 import { defineConfig } from 'vite'
 import { chosenModels, onlyChosenModels } from './scripts/chosenModels'
 import { contentPolicy } from './scripts/contentPolicy'
@@ -13,7 +14,7 @@ export default defineConfig({
     __WORDCUT_LOCAL_METRICS__: false,
     __WORDCUT_MODELS__: JSON.stringify(chosenModels()),
   },
-  plugins: [localMetrics(), onlyChosenModels(), contentPolicy()],
+  plugins: [localMetrics(), onlyChosenModels(), edgeModels(), contentPolicy()],
   optimizeDeps: { exclude: ['onnxruntime-web'] },
   worker: {
     format: 'es',

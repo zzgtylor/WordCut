@@ -57,6 +57,10 @@ Only new local Mandarin transcriptions can adjust the edges of an explicit resta
 | Test, v0.7.0 in development, with extra review | 553 | 280 | 216 | 150 | 22 | 44 | 403 |
 | Validation, v0.7.0 with extra review, also across a pause | 588 | 359 | 304 | 204 | 56 | 44 | 384 |
 | Test, v0.7.0 with extra review, also across a pause | 553 | 280 | 236 | 165 | 22 | 49 | 388 |
+| Validation, v0.8.0 with extra review | 588 | 359 | 314 | 212 | 56 | 46 | 376 |
+| Test, v0.8.0 with extra review | 553 | 280 | 240 | 169 | 22 | 49 | 384 |
+
+**v0.8.0.** Extra review offers more interrupted openings and conservatively checks repeated phrases with separate timings. A sentence already completed before a similar opening is protected. All 314 validation and 240 test proposals need a decision. Against v0.7.0, exact matches increased by eight and four respectively. Unmatched proposals increased by two on validation and stayed at 49 on test. These are reruns of previously seen text with simulated timing. They measure neither listener preference nor performance on unseen audio.
 
 **v0.7.0, repeats across a pause.** The optional pass now also compares two identical takes separated by a comma, a few hesitations such as 嗯, or a quiet pause of up to 0.75 seconds. A single syllable on both sides of a silence is not offered. We developed this on training and validation text. It added 20 exact and 3 unmatched suggestions on validation. The test split was run once with the finished rule and gained 15 exact and 5 unmatched suggestions. Default counts were unchanged. The corpus has no real pauses, so the silence rule is covered only by [handwritten tests](../tests/moreRepeats.test.ts). We also measured suggestions for changed openings, where the speaker restarts with different words. About 12% were correct, so they were left out.
 
@@ -86,6 +90,8 @@ node --import tsx scripts/eval-spoken.mjs --more-chinese < /path/to/CS2W/data/te
 Only the transcript enters detection. Each Unicode code point gets 0.25 seconds and the same speaker. Rows with whitespace or unequal character and label counts are skipped. We used 724 of 724 validation rows and 723 of 724 test rows. The script prints aggregate counts and does not copy the dataset. These results cannot measure speech recognition, the quality of a join, or the rate of accidental cuts in actual recordings.
 
 ## 中文
+
+v0.8.0 额外补查在同一批验证文本和测试文本上分别精确命中 212 和 169 处，比 v0.7.0 多 8 和 4 处。测试集 240 条建议全部需要人工确认。还有 384 处未精确匹配，其中一些是值得保留的自然重复。语料用每个字符 0.25 秒模拟时间，不能据此判断真实剪口的听感。
 
 执行 `npm run --silent eval:rough` 可以离线评估本地重复检测。表中按语言和来源分别列出提议数、精确命中、误报和漏检。每个标注只能命中一次，首尾都要一致。少剪、多剪、重复提议或波及保留内容都算误报。
 

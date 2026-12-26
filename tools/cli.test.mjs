@@ -304,6 +304,70 @@ for (const mode of ['vfr', 'aac-gap']) {
   })
 }
 
+test('VFR last picture lasts to the video boundary, leaving only the real audio tail black', async (t) => {
+  const path = await temporary(t)
+  const media = path('tail.mp4')
+  const script = path('tail.json')
+  const out = path('output.mp4')
+  const generated = spawnSync('ffmpeg', [
+    '-v',
+    'error',
+    '-nostdin',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=white:size=80x96:rate=30:d=2',
+    '-f',
+    'lavfi',
+    '-i',
+    'anullsrc=r=48000:cl=mono:d=2.2',
+    '-vf',
+    "select='if(lt(t,1.6),1,not(mod(n,2)))'",
+    '-fps_mode',
+    'vfr',
+    '-c:v',
+    'libx264',
+    '-bf',
+    '0',
+    '-c:a',
+    'aac',
+    media,
+  ])
+  assert.equal(generated.status, 0, generated.stderr.toString())
+  await writeFile(
+    script,
+    JSON.stringify([
+      { text: 'Start', start: 0, end: 0.3 },
+      { text: 'Keep', start: 0.3, end: 2.2 },
+    ]),
+  )
+  const job = JSON.parse(run(['init', script, '--media', media]))
+  job.edits = [{ op: 'cut', indices: [0] }]
+  run(['render', '-', '--media', media, '--out', out, '--fps', '60'], job)
+  const frames = spawnSync('ffmpeg', [
+    '-v',
+    'error',
+    '-i',
+    out,
+    '-vf',
+    'scale=1:1,format=gray',
+    '-fps_mode',
+    'passthrough',
+    '-f',
+    'rawvideo',
+    '-',
+  ])
+  assert.equal(frames.status, 0, frames.stderr.toString())
+  assert.equal(frames.stdout.length, Math.round(plan(job).duration * 60))
+  const boundary = Math.round((job.sources[0].picture.end - 0.3) * 60)
+  assert.ok(boundary > 90 && boundary < frames.stdout.length)
+  assert.equal(
+    frames.stdout.findIndex((x) => x < 5),
+    boundary,
+  )
+  assert.ok(frames.stdout.subarray(boundary).every((x) => x < 5))
+})
+
 test('HDR phone transfers become tagged SDR and exclude source metadata and chapters', async (t) => {
   const path = await temporary(t)
   const script = path('portrait.json')
@@ -768,4 +832,122 @@ test('batch finishes interrupted and extended runs, and never writes into the so
   await symlink(folder, path('link'))
   assert.match(run(['batch', folder, '--out', path('link')], undefined, false), /another folder/i)
   assert.deepEqual((await readdir(folder)).sort(), before)
+})
+
+test('a fractional seek keeps the last visible picture without borrowing a frame after the cut', async (t) => {
+  const path = await temporary(t)
+  const media = path('flash.mp4')
+  const script = path('flash.json')
+  const out = path('ending.mp4')
+  // At 30 fps, the final retained frame starts 5 ms before the flash.
+  // Its midpoint belongs to that flash. The white frame after it is cut.
+  const generated = spawnSync('ffmpeg', [
+    '-v',
+    'error',
+    '-nostdin',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=black:size=80x96:rate=30:d=1.2',
+    '-f',
+    'lavfi',
+    '-i',
+    'anullsrc=r=48000:cl=mono:d=1.2',
+    '-vf',
+    "drawbox=c=gray:t=fill:enable='eq(n,29)',drawbox=c=white:t=fill:enable='gte(n,30)'",
+    '-c:v',
+    'libx264',
+    '-bf',
+    '0',
+    '-c:a',
+    'aac',
+    media,
+  ])
+  assert.equal(generated.status, 0, generated.stderr.toString())
+  await writeFile(
+    script,
+    JSON.stringify([
+      { text: 'Skip', start: 0, end: 0.028333 },
+      { text: 'Keep', start: 0.028333, end: 1 },
+      { text: 'Gone', start: 1, end: 1.2 },
+    ]),
+  )
+  const job = JSON.parse(run(['init', script, '--media', media]))
+  job.edits = [{ op: 'cut', indices: [0, 2] }]
+  run(['render', '-', '--media', media, '--out', out, '--fps', '30'], job)
+  const frames = spawnSync('ffmpeg', [
+    '-v',
+    'error',
+    '-i',
+    out,
+    '-vf',
+    'scale=1:1,format=gray',
+    '-fps_mode',
+    'passthrough',
+    '-f',
+    'rawvideo',
+    '-',
+  ])
+  assert.equal(frames.status, 0, frames.stderr.toString())
+  assert.equal(frames.stdout.length, 29)
+  assert.ok(frames.stdout.subarray(0, -1).every((x) => x < 5))
+  const last = frames.stdout.at(-1)
+  assert.ok(last > 105 && last < 150, 'Expected a gray last frame. Luma was ' + last)
+})
+
+test('a retained sliver with no picture cannot reveal the first excluded frame during decoder preroll', async (t) => {
+  const path = await temporary(t)
+  const media = path('sparse.mp4')
+  const script = path('sparse.json')
+  const out = path('sliver.mp4')
+  const generated = spawnSync('ffmpeg', [
+    '-v',
+    'error',
+    '-nostdin',
+    '-f',
+    'lavfi',
+    '-i',
+    'color=black:size=80x96:rate=10:d=1',
+    '-f',
+    'lavfi',
+    '-i',
+    'anullsrc=r=48000:cl=mono:d=1',
+    '-vf',
+    "drawbox=c=white:t=fill:enable='gte(n,1)'",
+    '-c:v',
+    'libx264',
+    '-bf',
+    '0',
+    '-c:a',
+    'aac',
+    media,
+  ])
+  assert.equal(generated.status, 0, generated.stderr.toString())
+  await writeFile(
+    script,
+    JSON.stringify([
+      { text: 'Skip', start: 0, end: 0.04 },
+      { text: 'Keep', start: 0.04, end: 0.08 },
+      { text: 'Private', start: 0.08, end: 1 },
+    ]),
+  )
+  const job = JSON.parse(run(['init', script, '--media', media]))
+  job.edits = [{ op: 'cut', indices: [0, 2] }]
+  run(['render', '-', '--media', media, '--out', out, '--fps', '30'], job)
+  const frames = spawnSync('ffmpeg', [
+    '-v',
+    'error',
+    '-i',
+    out,
+    '-vf',
+    'scale=1:1,format=gray',
+    '-fps_mode',
+    'passthrough',
+    '-f',
+    'rawvideo',
+    '-',
+  ])
+  assert.equal(frames.status, 0, frames.stderr.toString())
+  assert.equal(frames.stdout.length, 1)
+  assert.ok(frames.stdout[0] < 5, 'A frame after the cut was visible')
 })

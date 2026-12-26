@@ -1,3 +1,4 @@
+import { modelFetch, releaseParts } from './modelParts'
 import { useEffect, useRef, useState } from 'react'
 import { modelPath, modelStatus, runtimeUrl, trackModel, type LocalModel } from './localModel'
 import manifest from './localModels.json' with { type: 'json' }
@@ -48,7 +49,7 @@ export async function downloadModel(
       progress(url, Number((await cache.match(url))?.headers.get('content-length')) || 0)
     for (const { url, bytes } of missing) {
       waiting(true)
-      const response = await fetch(url, { signal: request.signal })
+      const response = await modelFetch(url, request.signal, () => waiting(true))
       if (!response.ok || !response.body) return false
       const expected =
         bytes ??
@@ -80,6 +81,7 @@ export async function downloadModel(
       if (expected != null && Number(expected) !== size) return false
       // The recognizer allocates its memory from this header.
       await cache.put(url, new Response(new Blob(parts), { headers: { 'content-length': String(size) } }))
+      await releaseParts(url)
       signal.throwIfAborted()
     }
     return true

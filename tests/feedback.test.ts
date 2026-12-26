@@ -42,3 +42,9 @@ test('both languages cover successful, inconclusive and failed attempts on every
     assert.ok('ok' in choices && 'unsure' in choices && Object.keys(choices).length >= 4)
   }
 })
+test('desktop editor reports offer explicit sync and relink choices', () => {
+  for (const task of ['premiere', 'finalCut'])
+    for (const result of ['ok', 'sync', 'relink', 'open', 'unsure']) {
+      assert.ok(feedbackNote({ task, result, device: 'other', length: '' }, 'zh'))
+    }
+})

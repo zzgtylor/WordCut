@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { preview } from 'vite'
 import { chromium } from '@playwright/test'
 import { initialize, render } from '../tools/media.ts'
@@ -74,7 +75,13 @@ try {
           await writeFile(fcpx, modern)
           await writeFile(join(dir, 'clock.xml'), legacy)
           if (process.env.WORDCUT_FCP_DTD)
-            execFileSync('xmllint', ['--noout', '--nonet', '--dtdvalid', process.env.WORDCUT_FCP_DTD, fcpx])
+            execFileSync('xmllint', [
+              '--noout',
+              '--nonet',
+              '--dtdvalid',
+              pathToFileURL(process.env.WORDCUT_FCP_DTD).href,
+              fcpx,
+            ])
         }
         for (const kind of ['studio', 'cli']) {
           const output = join(dir, mode + '-' + kind + '.mp4')

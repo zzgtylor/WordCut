@@ -1,3 +1,4 @@
+import { partsCached } from './modelParts'
 import { language, tr } from './i18n'
 import manifest from './localModels.json' with { type: 'json' }
 import { runtimeDir } from './runtimePath'
@@ -36,10 +37,12 @@ export async function isModelCached(model: LocalModel, base = document.baseURI) 
     const cache = await caches.open('transformers-cache')
     const keys = new Set((await cache.keys()).map((r) => r.url))
     const prefix = modelPath(model, base) + models[model].name + '/'
-    return (
-      keys.has(runtimeUrl(base)) &&
-      Object.keys(models[model].files).every((name) => keys.has(prefix + name))
-    )
+    if (!keys.has(runtimeUrl(base))) return false
+    for (const name of Object.keys(models[model].files)) {
+      const url = prefix + name
+      if (!keys.has(url) && !(await partsCached(url))) return false
+    }
+    return true
   } catch {
     return false
   }

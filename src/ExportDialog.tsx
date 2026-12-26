@@ -23,6 +23,7 @@ import { cropAxis, framedVideo, wholePicture, type Framing, type Shape } from '.
 import { packProject, usedRecordings } from './projectPackage'
 import { splitPlan } from './sequence'
 import { audioSaveHint, canStageAudio, stageAudio, wavParts } from './audioDownload'
+import { encodeWav } from './wav'
 import { finishedAudio, qualityFor } from './exportAudio'
 import { noPause, SoundOptions } from './SoundOptions'
 import { timelineXml, cues, captions, timelineRates } from './exports'
@@ -47,6 +48,7 @@ export function ExportDialog({
   done,
   sample,
   openNotes,
+  openWord,
   backup = false,
 }: {
   track: Track
@@ -56,6 +58,7 @@ export function ExportDialog({
   done: (backup: boolean, note?: string) => void
   sample: boolean
   openNotes?: () => void
+  openWord?: () => void
   backup?: boolean
 }) {
   const [kind, setKind] = useState(!backup && plan.total ? (track.video ? 'mp4' : 'wav') : 'json')
@@ -259,8 +262,8 @@ export function ExportDialog({
             framing,
           )
         } else {
-          const encode =
-            kind === 'wav' ? (await import('./wav')).encodeWav : (await import('./mp3')).encodeMp3
+          // The first WAV export must work even if the connection drops after opening the project.
+          const encode = kind === 'wav' ? encodeWav : (await import('./mp3')).encodeMp3
           ac.signal.throwIfAborted()
           const render = (stream?: WritableStream<Uint8Array>) =>
             encode(buffer, plan.clips, setProgress, ac.signal, stream, part)
@@ -329,6 +332,12 @@ export function ExportDialog({
             `Only the first ${track.partial.seconds} seconds are transcribed. Media exports include the untranscribed section. Captions cover only transcribed speech.`,
           )}
         </p>
+      )}
+      {openWord && !backup && (
+        <button className="word-entry link" disabled={busy} onClick={openWord}>
+          <FileText size={16} />
+          Word (.docx)
+        </button>
       )}
       <div className="export-grid">
         {groups

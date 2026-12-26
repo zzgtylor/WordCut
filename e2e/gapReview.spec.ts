@@ -532,8 +532,15 @@ test('an interrupted word stays in manual Mandarin review while deliberate doubl
 test('batch transcription keeps the selected device and warns once on dictionary failure', async ({
   page,
 }) => {
-  await page.goto('./')
-  await page.evaluate(() => {
+  const requested: string[] = []
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname
+    if (/\/(ort|models)\//.test(path)) requested.push(path)
+  })
+  await page.addInitScript(() => {
+    // The recognizer is stubbed below. Use the real data-saver path to avoid
+    // downloading a full model before that worker even starts.
+    Object.defineProperty(navigator, 'connection', { configurable: true, value: { saveData: true } })
     const set = Storage.prototype.setItem
     Storage.prototype.setItem = function (key, value) {
       if (key === 'wordcut:engine') throw new DOMException('blocked', 'SecurityError')
@@ -541,7 +548,7 @@ test('batch transcription keeps the selected device and warns once on dictionary
     }
   })
   await page.route('**/t2cn-*.js', (route) => route.abort())
-  await page.route('**/localAsr.worker-*.js', (route) =>
+  await page.context().route('**/localAsr.worker-*.js', (route) =>
     route.fulfill({
       contentType: 'text/javascript',
       body: `let gpu = false
@@ -552,6 +559,7 @@ test('batch transcription keeps the selected device and warns once on dictionary
       }`,
     }),
   )
+  await page.goto('./')
   await button(page, 'Import').click()
   const dialog = page.getByRole('dialog')
   const media = [2, 3].map((s) => ({ name: s + '.wav', mimeType: 'audio/wav', buffer: silence(s) }))
@@ -570,6 +578,7 @@ test('batch transcription keeps the selected device and warns once on dictionary
   await button(page, 'Append clips').click()
   await expect(dialog).toHaveCount(0)
   await expect(page.locator('.toast')).toContainText(warning)
+  expect(requested).toEqual([])
 })
 
 test('protected tail explains why paragraph reordering is unavailable before a move', async ({ page }) => {
