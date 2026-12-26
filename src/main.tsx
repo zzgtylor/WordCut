@@ -1421,9 +1421,9 @@ function App() {
   const [error, setError] = useState(false)
   const [version, setVersion] = useState(0)
   const [notice, setNotice] = useState('')
-  const [relink, setRelink] = useState(false)
+  const [relink, setRelink] = useState<NeedsOriginal>()
   async function startDemo(warning = '') {
-    setRelink(false)
+    setRelink(undefined)
     try {
       load(await loadDemo(), warning)
     } catch {
@@ -1450,7 +1450,7 @@ function App() {
         }
       } catch (e) {
         if (e instanceof NeedsOriginal) {
-          setRelink(true)
+          setRelink(e)
           return
         }
         warning =
@@ -1463,7 +1463,7 @@ function App() {
     return (
       <div className="loading">
         <Logo />
-        <DraftDialog currentId="" close={() => void startDemo()} load={load} />
+        <DraftDialog currentId="" relink={relink} close={() => void startDemo()} load={load} />
       </div>
     )
   if (!project)

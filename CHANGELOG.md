@@ -14,6 +14,8 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 - Opening a project ZIP checks each recording in small blocks and looks for one WordCut project, even if renamed. Notes and subtitles stay out of the edit. Cancel verification to pick another file. For JSON over 128 MiB, use the separate project and originals.
 - Playback pauses at the last audible position if the audio device stops advancing or a read stalls for 30 seconds with no audio left to play. Retry or reopen the recording.
 - PCM WAV imports use the original samples when the browser resampler changes the frame count. This keeps Word previews and WAV exports aligned across browsers.
+- Once the project is open, you can import an edited Word document and export a WAV even if the network drops before your first export. Keep the tab open. Use the offline download to start a new session without internet.
+- Fixed a WebKit storage bug that could leave the first recording unreadable after restarting the browser. If an older draft asks for the original, choose that same file. WordCut verifies its contents before restoring the cuts and undo history.
 - Includes the v0.7.1 and v0.7.2 milestones below. Existing project and job formats remain supported. Keep the original media and a copy of the project before upgrading. Save separate backups for each site, since browser drafts are local to that site.
 
 ### 中文
@@ -22,8 +24,10 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 - 新增文档版本、重复词和受保护语音检查。修正部分手机视频提前黑屏、画面差一帧和极短片段越界的问题。
 - 中文额外补查在公开测试集上精确匹配 169 处，仍有 384 处未精确匹配。需要逐项试听确认。
 - 打开工程包时逐块校验每份原片，识别唯一工程，避免误读随附的笔记和字幕。JSON 超过 128 MiB 时请分开选择工程和原片。
+- 修复 WebKit 浏览器重启后首份草稿读不到原片的问题。旧草稿若提示重选原片，选回同一文件，WordCut 核对内容后会恢复剪口和撤销记录。
 - 音频输出时钟停滞，或前台播放耗尽缓存后连续 30 秒读不到下一段时，保留播放位置并提示重试。
 - 浏览器重采样改变 PCM WAV 帧数时，改用原始采样重新解码，保持 Word 预览和导出时长一致。
+- 工程打开后，即使断网也能在原标签页导入 Word 修改稿并首次导出 WAV。需要在离线时重新打开编辑器，请使用离线包。
 - 合并下方两个开发版本。主站支持分块续传、匿名反馈和盲听对比，备用站与离线包保留完整模型。跨站点前请先导出工程 ZIP。
 
 ## v0.7.2 · Development milestone included in v0.8.0

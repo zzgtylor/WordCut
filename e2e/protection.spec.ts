@@ -421,7 +421,9 @@ test('a running export guards navigation independently of an already saved draft
   const blocked = new Promise<void>((resolve) => {
     resume = resolve
   })
-  await page.route('**/wav-*.js', async (route) => {
+  let waitingForEncoder = false
+  await page.route('**/mp3-*.js', async (route) => {
+    waitingForEncoder = true
     await blocked
     await route.continue()
   })
@@ -429,7 +431,9 @@ test('a running export guards navigation independently of an already saved draft
   page.on('download', (item) => downloads.push(item.suggestedFilename()))
   try {
     await button(page, 'Export').click()
-    await button(page, 'Export WAV').click()
+    await dialog(page).getByRole('button', { name: /^MP3/ }).click()
+    await button(page, 'Export MP3').click()
+    await expect.poll(() => waitingForEncoder).toBe(true)
     await expect(dialog(page).getByRole('progressbar')).toBeVisible()
     expect(await leaving()).toBe(false)
     await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })))
@@ -475,6 +479,40 @@ test('a returning tab detects a newer saved edit and can reopen that revision af
   await expect(word(page, 1)).toHaveClass(/deleted/)
   await expect(word(page, 2)).not.toHaveClass(/deleted/)
   await expect(page.locator('.save-failed')).toHaveCount(0)
+})
+
+test('an open draft list can relink a newer edit saved by another tab', async ({ page, context }) => {
+  await open(page)
+  const other = await context.newPage()
+  await open(other)
+  await button(other, 'Drafts').click()
+  const entries = dialog(other).locator('.draft-entry')
+  await expect(entries).toHaveCount(2)
+  const row = entries.filter({ hasNot: other.locator('.draft-current') })
+  await expect(row).toHaveCount(1)
+  const choose = row.locator('input[type=file]')
+  await expect(choose).toHaveCount(0)
+  await page.bringToFront()
+  await cut(page, 1)
+  await saved(page)
+  await other.bringToFront()
+  // Simulate a cache entry which still advertises its full size, but returns
+  // one byte when the reader asks for its last 16 bytes.
+  await other.evaluate(() => {
+    const read = Blob.prototype.arrayBuffer
+    Blob.prototype.arrayBuffer = function () {
+      return this.size === 16 ? Promise.resolve(Uint8Array.of(46).buffer) : read.call(this)
+    }
+  })
+  await row.locator('.draft-open').click()
+  await expect(row.locator('.draft-relink')).toContainText('before.wav')
+  await expect(entries.locator('input[type=file]')).toHaveCount(1)
+  await choose.setInputFiles('public/voice/before.wav')
+  await expect(dialog(other)).toHaveCount(0)
+  await expect(word(other, 1)).toHaveClass(/deleted/)
+  await button(other, 'Undo').click()
+  await expect(word(other, 1)).not.toHaveClass(/deleted/)
+  await saved(other)
 })
 
 test('refocusing after a draft was deleted does not recreate it or claim the old tab is saved', async ({

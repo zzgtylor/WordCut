@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { recordUnexpectedRequests } from './browserRequests'
 import { button, jsonFile } from './studioHelpers'
 
@@ -51,6 +53,58 @@ test('edit, undo, recover after a reload and export the exact length', async ({ 
   expect(seconds(source) - seconds(wav)).toBeLessThan(0.5)
   expect(errors).toEqual([])
   expect(outside).toEqual([])
+})
+
+test('edit, undo and redo after a full browser restart with the first saved recording', async ({
+  playwright,
+  browserName,
+  channel,
+  baseURL,
+  viewport,
+  isMobile,
+  hasTouch,
+}) => {
+  // A reload may keep a working Blob in memory even when the disk copy
+  // contains only the WebKit storage probe. Use two separate processes.
+  const dir = await mkdtemp(join(tmpdir(), 'wordcut-reopen-'))
+  const session = async <T>(run: (page: Page) => Promise<T>) => {
+    const context = await playwright[browserName].launchPersistentContext(dir, {
+      baseURL,
+      channel,
+      viewport,
+      isMobile,
+      hasTouch,
+      locale: 'en-US',
+    })
+    try {
+      return await run(context.pages()[0] ?? (await context.newPage()))
+    } finally {
+      await context.close()
+    }
+  }
+  try {
+    const index = await session(async (page) => {
+      await open(page)
+      const target = page.locator('.words .token:not(.silence)').nth(2)
+      const i = Number(await target.getAttribute('data-idx'))
+      await target.click()
+      await page.locator('.selection button').filter({ hasText: 'Cut' }).click()
+      await expect(word(page, i)).toHaveClass(/deleted/)
+      await expect(page.locator('.draft-btn.saved')).toBeVisible()
+      return i
+    })
+    await session(async (page) => {
+      await page.goto('./')
+      await expect(word(page, index)).toHaveClass(/deleted/)
+      await expect(page.locator('.draft-btn.saved')).toBeVisible()
+      await button(page, 'Undo').click()
+      await expect(word(page, index)).not.toHaveClass(/deleted/)
+      await button(page, 'Redo').click()
+      await expect(word(page, index)).toHaveClass(/deleted/)
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
 })
 
 test('the page fits the screen and playback moves', async ({ page }) => {

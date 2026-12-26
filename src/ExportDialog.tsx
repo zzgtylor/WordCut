@@ -23,6 +23,7 @@ import { cropAxis, framedVideo, wholePicture, type Framing, type Shape } from '.
 import { packProject, usedRecordings } from './projectPackage'
 import { splitPlan } from './sequence'
 import { audioSaveHint, canStageAudio, stageAudio, wavParts } from './audioDownload'
+import { encodeWav } from './wav'
 import { finishedAudio, qualityFor } from './exportAudio'
 import { noPause, SoundOptions } from './SoundOptions'
 import { timelineXml, cues, captions, timelineRates } from './exports'
@@ -261,8 +262,8 @@ export function ExportDialog({
             framing,
           )
         } else {
-          const encode =
-            kind === 'wav' ? (await import('./wav')).encodeWav : (await import('./mp3')).encodeMp3
+          // The first WAV export must work even if the connection drops after opening the project.
+          const encode = kind === 'wav' ? encodeWav : (await import('./mp3')).encodeMp3
           ac.signal.throwIfAborted()
           const render = (stream?: WritableStream<Uint8Array>) =>
             encode(buffer, plan.clips, setProgress, ac.signal, stream, part)

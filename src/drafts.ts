@@ -61,6 +61,7 @@ export class NeedsOriginal extends DraftError {
   /** Every source index the user has to choose again. */
   constructor(
     readonly missing: number[],
+    readonly draft: Pick<DraftSummary, 'id' | 'revision'>,
     message = tr(
       '剪辑已保存。请在草稿箱里重新选择原片。',
       'Edits saved. Choose the original media again in Drafts.',
@@ -235,20 +236,23 @@ function supportsBlobs() {
   return pending
 }
 async function probeBlob() {
+  // WebKit can reuse a file left by put + delete in a single commit. The
+  // first recording then reads as the probe after a cold browser restart.
+  // transact aborts on callback errors and reports the cause after onabort.
+  const supported = new Error('Roll back the successful Blob probe')
   let attempted = false
   try {
-    await transact<void>('readwrite', ['media'], ({ read, store }, done) => {
+    await transact<void>('readwrite', ['media'], ({ read, store }) => {
       const media = store('media')
       const key = ['blob-support']
       attempted = true
       read(media.put(new Blob(['.']), key), () => {
-        attempted = false
-        media.delete(key)
-        done()
+        throw supported
       })
     })
-    return true
+    return false
   } catch (error) {
+    if (error === supported) return true
     if (
       !attempted ||
       !(error instanceof DOMException) ||
@@ -305,27 +309,47 @@ function storedBlob(value: Blob | ArrayBuffer | undefined) {
 
 // Browsers can evict a cached file, or lose the bytes behind its metadata,
 // while the transcript and edits remain. Those edits only need the original.
-async function cacheState(blob: Blob | undefined, bytes: number) {
-  if (!blob || blob.size !== bytes) return 'lost'
+async function canReadTail(blob: Blob) {
   try {
-    await blob.slice(-1).arrayBuffer()
-    return 'ready'
+    // A damaged WebKit entry can report the original size but return just
+    // one byte for every slice. Checking only the last byte misses this.
+    const length = Math.min(16, blob.size)
+    return (await blob.slice(-length).arrayBuffer()).byteLength === length
   } catch {
-    return 'unreadable'
+    return false
   }
 }
-async function findMissing(row: DraftSummary, blobs: (Blob | undefined)[]) {
+async function findMissing(row: DraftSummary, blobs: (Blob | undefined)[], signal?: AbortSignal) {
   const missing = new Set(row.external)
   const lost: number[] = []
   const unreadable = new Set<number>()
-  for (const [i, blob] of blobs.entries()) {
-    if (missing.has(i)) continue
-    const state = await cacheState(blob, row.sources?.[i]?.bytes ?? row.bytes)
-    if (state === 'ready') continue
-    missing.add(i)
-    if (state === 'lost') lost.push(i)
-    else unreadable.add(i)
+  // Bound the whole check, including a native read that never settles.
+  let expired = false
+  let expire!: () => void
+  const deadline = new Promise<false>((resolve) => {
+    expire = () => {
+      expired = true
+      resolve(false)
+    }
+  })
+  const timer = setTimeout(expire, 15000)
+  signal?.addEventListener('abort', expire, { once: true })
+  try {
+    for (const [i, blob] of blobs.entries()) {
+      if (missing.has(i)) continue
+      if (!blob || blob.size !== (row.sources?.[i]?.bytes ?? row.bytes)) {
+        lost.push(i)
+      } else {
+        if (!expired && (await Promise.race([canReadTail(blob), deadline]))) continue
+        unreadable.add(i)
+      }
+      missing.add(i)
+    }
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', expire)
   }
+  signal?.throwIfAborted()
   // Record only a definite loss. A read can fail temporarily, and marking
   // that copy external would lock the user out of media that still exists.
   if (lost.length) await markLost(row, lost).catch(() => {})
@@ -891,10 +915,11 @@ export async function loadDraft(
   })
   signal?.throwIfAborted()
   let blob = cached
-  const { missing: external, unreadable } = await findMissing(row, [cached, ...extraBlobs])
+  const { missing: external, unreadable } = await findMissing(row, [cached, ...extraBlobs], signal)
   signal?.throwIfAborted()
   if (external.length) {
-    if (!originals.length) throw new NeedsOriginal(external)
+    const draft = { id, revision: row.revision }
+    if (!originals.length) throw new NeedsOriginal(external, draft)
     // Match by verified bytes, never by a filename, selection order or size alone.
     const wanted = external.map((i) => row.sources?.[i] ?? (i === 0 ? row : undefined))
     if (wanted.some((s) => !s)) throw damaged()
@@ -914,6 +939,7 @@ export async function loadDraft(
     if (missing.size)
       throw new NeedsOriginal(
         external,
+        draft,
         tr(
           '文件与草稿不匹配。请选择列出的所有原片，未修改草稿。',
           'Selection does not match. Choose all listed originals. Your draft is unchanged.',

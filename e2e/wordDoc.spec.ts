@@ -151,13 +151,17 @@ test('Word document moves and cuts real audio, checks stale versions and survive
   expect(Math.abs(count(3) - 125)).toBeLessThan(3)
   expect(outside).toEqual([])
 })
-test('Word document tracks deletions, timed notes and highlight export without touching the main edit', async ({
+test('Word document tracks deletions, timed notes and offline highlight export without touching the main edit', async ({
   page,
+  context,
 }) => {
   await start(page)
   await button(page, 'Export').click()
   await button(page, 'Word (.docx)').click()
   const file = await download(page, 'Download .docx')
+  // The reviewer may return the document while the editor has no connection.
+  // This is the first WAV export in this browser context.
+  await context.setOffline(true)
   const edited = await change(
     file,
     (xml) =>
