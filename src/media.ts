@@ -5,7 +5,7 @@ import type { Input, InputAudioTrack, InputVideoTrack } from 'mediabunny'
 import { mp3Windows, type SampleReader } from './mp3Windows'
 import { tr } from './i18n'
 import { fingerprint, type Track } from './project'
-import { readOptions, type AudioSource } from './source'
+import { readOptions, waitForPage, type AudioSource } from './source'
 
 type Progress = (text: string) => void
 type Bunny = typeof import('mediabunny')
@@ -162,8 +162,12 @@ function pagedSource(
   const pageSize = sampleRate * PAGE_SECONDS
 
   const { peaks, decoded: covered } = overview
-  const pages = new Map<number, Promise<Float32Array[]>>()
+  const pages = new Map<number, ReturnType<typeof loadPage>>()
+  // Only completed pages compete for storage. Evicting an unresolved seek
+  // from the LRU would let another reader enqueue the same work twice.
+  const inFlight = new Map<number, ReturnType<typeof loadPage>>()
   const resample = rate === sampleRate ? null : converter(rate, sampleRate)
+  const lifetime = new AbortController()
   let closed = false
   let running = 0
   const waiting: Array<() => void> = []
@@ -172,10 +176,11 @@ function pagedSource(
   let scanFrom = 0
   let unreadable = false
 
-  async function decodePage(page: number) {
+  async function decodePage(page: number, started: () => void) {
     // Bound parallel seeks, including when scrubbing the waveform.
     if (running >= 2) await new Promise<void>((resume) => waiting.push(resume))
     running++
+    started()
     try {
       if (closed) throw new DOMException('Closed', 'AbortError')
       const start = page * pageSize,
@@ -233,17 +238,37 @@ function pagedSource(
     }
   }
 
+  function loadPage(index: number) {
+    let started = false
+    const pending = decodePage(index, () => {
+      started = true
+    })
+    return { pending: waitForPage(pending, lifetime.signal), started: () => started }
+  }
+
   function getPage(index: number) {
     const cached = pages.get(index)
-    if (cached) pages.delete(index)
-    const promise = cached ?? decodePage(index)
-    pages.set(index, promise)
-    if (!cached)
-      void promise.catch(() => {
-        if (pages.get(index) === promise) pages.delete(index)
-      })
-    if (pages.size > MAX_PAGES) pages.delete(pages.keys().next().value!)
-    return promise
+    if (cached) {
+      pages.delete(index)
+      pages.set(index, cached)
+      return cached
+    }
+    const existing = inFlight.get(index)
+    if (existing) return existing
+    const entry = loadPage(index)
+    inFlight.set(index, entry)
+    void entry.pending.then(
+      () => {
+        if (inFlight.get(index) !== entry) return
+        inFlight.delete(index)
+        pages.set(index, entry)
+        if (pages.size > MAX_PAGES) pages.delete(pages.keys().next().value!)
+      },
+      () => {
+        if (inFlight.get(index) === entry) inFlight.delete(index)
+      },
+    )
+    return entry
   }
 
   /** Scan missing waveform intervals without retaining or resampling PCM. */
@@ -325,14 +350,20 @@ function pagedSource(
     downmixed: numberOfChannels < channels,
     sampleRate,
     peaks,
-    async read(start, end) {
+    async read(start, end, signal) {
       checkRange(start, end, length)
       if (closed) throw new DOMException('Closed', 'AbortError')
       const out = Array.from({ length: numberOfChannels }, () => new Float32Array(end - start))
       for (let i = start; i < end;) {
         const page = Math.floor(i / pageSize),
           offset = i - page * pageSize
-        const pcm = await getPage(page)
+        signal?.throwIfAborted()
+        const entry = getPage(page)
+        const pcm = await waitForPage(entry.pending, signal, () => {
+          // Retire a stuck seek even if both decoders are occupied. The first
+          // retry waits for a slot, and later retries share that waiting entry.
+          if (entry.started() && inFlight.get(page) === entry) inFlight.delete(page)
+        })
         const n = Math.min(end - i, pcm[0].length - offset)
         if (n <= 0) throw errorDecode()
         for (let c = 0; c < numberOfChannels; c++)
@@ -350,8 +381,13 @@ function pagedSource(
     dispose() {
       if (closed) return
       closed = true
+      // A seek can remain stuck below the browser's decoder. Release all
+      // consumers now and wake queued jobs to see that the reader is closed.
+      lifetime.abort()
+      for (const resume of waiting.splice(0)) resume()
       listeners.clear()
       pages.clear()
+      inFlight.clear()
       if (ownsInput) input.dispose()
     },
   }
@@ -478,7 +514,14 @@ async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progre
               }
             : undefined,
         )
-        if (Math.abs(buffer.duration - duration) <= 0.05) return { buffer, audio, video, picture, mp3 }
+        // A PCM WAV has an exact sample count. Native resamplers may trim or
+        // add a few frames. In that case read the original samples below.
+        const pcm = format === m.WAVE && canDecode && (await audioTrack.getCodec())?.startsWith('pcm-')
+        const exact =
+          buffer.sampleRate === outputRate(sampleRate) &&
+          buffer.length === Math.round(duration * buffer.sampleRate)
+        if (pcm ? exact : Math.abs(buffer.duration - duration) <= 0.05)
+          return { buffer, audio, video, picture, mp3 }
       } catch (error) {
         signal?.throwIfAborted()
         if (error instanceof MediaError) throw error

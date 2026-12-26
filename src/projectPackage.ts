@@ -5,10 +5,44 @@ import type { Track } from './project'
 // smaller, and every computer can take them out again without WordCut.
 export const isPackage = (file: { name: string }) => /\.zip$/i.test(file.name)
 const PROJECT = 'project.wordcut.json'
-const isProject = (name: string) => /\.json$/i.test(name)
+const isJson = (name: string) => /\.json$/i.test(name)
 const LIMIT = 0xffffffff
 const CHUNK = 4 * 1024 ** 2
 const MOST = 10000
+
+// Only a project document needs to be parsed in memory. Recordings are streamed.
+function checkJsonSize(size: number) {
+  if (size > 128 * 1024 ** 2)
+    throw new Error(
+      tr(
+        '包内 JSON 超过 128 MiB。请分开保存或解压后单独选择工程和原片。',
+        'JSON in the package exceeds 128 MiB. Save separately or unpack and choose the project and originals directly.',
+      ),
+    )
+}
+
+const noProject = () =>
+  new Error(tr('这个压缩包里没有 WordCut 工程。', 'There is no WordCut project in this archive.'))
+
+// A ZIP may contain unrelated JSON (notes, transcripts, sidecars). Never
+// let those switch a project restore into the loose-file batch import path.
+// openDocument checks the timeline and media identity once originals are linked.
+async function projectFile(file: File, signal?: AbortSignal) {
+  const text = await file.text()
+  signal?.throwIfAborted()
+  try {
+    const data = JSON.parse(text)
+    return (
+      data?.format === 'wordcut-edl' &&
+      [1, 2, 3, 4, 5].includes(data.version) &&
+      typeof data.audio?.sha256 === 'string' &&
+      Array.isArray(data.tokens) &&
+      (data.version !== 5 || (Array.isArray(data.assets) && Array.isArray(data.sequence)))
+    )
+  } catch {
+    return false
+  }
+}
 
 /** The recordings that a project backup refers to, in the same order. */
 export function usedRecordings(track: Track): Track[] {
@@ -171,8 +205,10 @@ export async function packProject(
   signal?.throwIfAborted()
   if (recordings.length >= MOST)
     throw new Error(tr('录音太多，一个工程包放不下。', 'Too many recordings for one package.'))
+  const document = new Blob([project])
+  checkJsonSize(document.size)
   const files = [
-    { path: PROJECT, data: new Blob([project]) },
+    { path: PROJECT, data: document },
     ...recordings.map((data, i) => {
       // A folder for each recording keeps equal names apart.
       const name = data.name.replace(/[\\/:*?"<>|\p{Cc}]/gu, '-').replace(/^\.+/, '-') || 'recording'
@@ -360,14 +396,11 @@ export async function packageDirectory(file: File, signal?: AbortSignal) {
         throw incomplete()
     }
     const title = path.slice(path.lastIndexOf('/') + 1)
-    const type = isProject(title)
-      ? 'application/json'
-      : (types[/[^.]*$/.exec(title)![0].toLowerCase()] ?? '')
+    const type = isJson(title) ? 'application/json' : (types[/[^.]*$/.exec(title)![0].toLowerCase()] ?? '')
     entries.push({ title, type, from, length, crc })
   }
   if (p !== size) throw incomplete()
-  if (!entries.some((entry) => isProject(entry.title)))
-    throw new Error(tr('这个压缩包里没有 WordCut 工程。', 'There is no WordCut project in this archive.'))
+  if (!entries.some((entry) => isJson(entry.title))) throw noProject()
   // Bound the verification work to the archive size, even for repeated offsets.
   let end = 0
   for (const entry of [...entries].sort((a, b) => a.from - b.from)) {
@@ -385,6 +418,7 @@ export async function unpackProject(
   progress?: (fraction: number) => void,
 ): Promise<File[]> {
   const entries = await packageDirectory(file, signal)
+  for (const { title, length } of entries) if (isJson(title)) checkJsonSize(length)
   const total = entries.reduce((sum, e) => sum + e.length, 0)
   let done = 0
   const files: File[] = []
@@ -401,8 +435,25 @@ export async function unpackProject(
       throw incomplete()
     files.push(new File([data], title, { type }))
   }
+  let project: File | undefined
+  const recordings: File[] = []
+  for (const candidate of files) {
+    signal?.throwIfAborted()
+    if (isJson(candidate.name)) {
+      if (!(await projectFile(candidate, signal))) continue
+      if (project)
+        throw new Error(
+          tr(
+            '包内有多个 WordCut 工程。请解压后选择一个工程和对应原片。',
+            'This archive contains multiple WordCut projects. Unpack and select one project with its originals.',
+          ),
+        )
+      project = candidate
+    } else if (!/\.(srt|vtt)$/i.test(candidate.name)) recordings.push(candidate)
+  }
+  if (!project) throw noProject()
   signal?.throwIfAborted()
   progress?.(1)
   signal?.throwIfAborted()
-  return files
+  return [project, ...recordings]
 }

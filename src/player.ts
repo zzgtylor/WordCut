@@ -3,7 +3,7 @@ import { editedAt, sourceAt, type Plan } from './edl'
 import { createMixer } from './mix'
 import type { AudioSource } from './source'
 import { tr } from './i18n'
-import { watchPlaybackClock } from './playbackClock'
+import { watchPlaybackClock, watchPlaybackRead } from './playbackClock'
 
 let context: AudioContext | undefined
 function audio() {
@@ -118,13 +118,14 @@ export function usePlayer(buffer: AudioSource, plan: Plan, notify: (s: string) =
       setPlaying(false)
       ended?.()
     }
-    function failed() {
+    function failed(expired = false) {
       if (signal.aborted) return
+      if (expired) controller.abort(new DOMException('Audio read stalled', 'TimeoutError'))
       pause()
       notify(
         tr(
-          '音频播放中断，无法读取下一段。请重试。',
-          'Playback interrupted. Could not read the next audio block. Please retry.',
+          '音频播放中断，无法读取下一段。请重试，若仍不行请重新打开录音。',
+          'Playback interrupted. Could not read the next audio block. Retry or reopen the recording.',
         ),
       )
     }
@@ -189,10 +190,24 @@ export function usePlayer(buffer: AudioSource, plan: Plan, notify: (s: string) =
       )
     }
     const stalled = watchPlaybackClock()
+    const starved = watchPlaybackRead()
+    document.addEventListener(
+      'visibilitychange',
+      () => {
+        stalled(0, 0, false)
+        starved(0, 0, false)
+      },
+      { signal },
+    )
     timer = window.setInterval(() => {
       if (signal.aborted) return
-      if (stalled(ctx.currentTime, performance.now(), queue.length > 0 && !document.hidden)) {
+      const now = performance.now()
+      if (stalled(ctx.currentTime, now, queue.length > 0 && !document.hidden)) {
         unavailable()
+        return
+      }
+      if (starved(cursor, now, filling && cursor < mix.length && !queue.length && !document.hidden)) {
+        failed(true)
         return
       }
       void schedule()

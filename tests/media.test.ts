@@ -286,6 +286,226 @@ test('editing format stays unchanged on short or already full-quality material',
   }
 })
 
+test(
+  'retry opens a fresh page after a timed-out WAV seek and a late error cannot erase it',
+  { timeout: 20000 },
+  async (t) => {
+    const rate = 16000
+    const track = await makeTrack(new File([header(20, rate, 1), new Uint8Array(rate * 40)], 'timeout.wav'))
+    const { AudioSampleSink } = await import('mediabunny')
+    const samples = AudioSampleSink.prototype.samples
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let calls = 0
+    t.mock.method(
+      AudioSampleSink.prototype,
+      'samples',
+      function (this: InstanceType<typeof AudioSampleSink>, ...args: Parameters<typeof samples>) {
+        if (++calls === 1)
+          return (async function* () {
+            await gate
+            throw new Error('late page')
+          })()
+        return samples.apply(this, args)
+      },
+    )
+    try {
+      const request = new AbortController()
+      const start = track.buffer.sampleRate * 9
+      const pending = track.buffer.read(start, start + 10, request.signal)
+      assert.equal(calls, 1)
+      request.abort(new DOMException('Read expired', 'TimeoutError'))
+      await assert.rejects(pending, { name: 'TimeoutError' })
+      assert.equal((await track.buffer.read(start, start + 10))[0].length, 10)
+      assert.equal(calls, 2)
+      release()
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal((await track.buffer.read(start, start + 10))[0].length, 10)
+      assert.equal(calls, 2)
+    } finally {
+      release()
+      track.buffer.dispose?.()
+    }
+  },
+)
+
+test(
+  'retry of a timed-out page works on the first attempt even when both decoders were busy',
+  { timeout: 15000 },
+  async (t) => {
+    const rate = 16000
+    const track = await makeTrack(new File([header(40, rate, 1), new Uint8Array(rate * 80)], 'busy.wav'))
+    const { AudioSampleSink } = await import('mediabunny')
+    const samples = AudioSampleSink.prototype.samples
+    const unlock: (() => void)[] = []
+    const held = [0, 1].map(
+      (i) =>
+        new Promise<void>((resolve) => {
+          unlock[i] = resolve
+        }),
+    )
+    let calls = 0
+    t.mock.method(
+      AudioSampleSink.prototype,
+      'samples',
+      function (this: InstanceType<typeof AudioSampleSink>, ...args: Parameters<typeof samples>) {
+        const request = calls++
+        const delegate = samples.apply(this, args)
+        if (request >= 2) return delegate
+        return (async function* () {
+          await held[request]
+          yield* delegate
+        })()
+      },
+    )
+    try {
+      const controller = new AbortController()
+      const read = (sec: number, signal?: AbortSignal) => {
+        const start = track.buffer.sampleRate * sec
+        return track.buffer.read(start, start + 10, signal)
+      }
+      const stuck = read(9, controller.signal)
+      const busy = read(17)
+      assert.equal(calls, 2)
+      controller.abort(new DOMException('Read expired', 'TimeoutError'))
+      await assert.rejects(stuck, { name: 'TimeoutError' })
+      const retry = read(9)
+      assert.equal(calls, 2, 'two concurrent reads at most')
+      unlock[1]()
+      await busy
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(calls, 3, 'do not reuse the old stalled promise')
+      assert.equal((await retry)[0].length, 10)
+      unlock[0]()
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal((await read(9))[0].length, 10)
+      assert.equal(calls, 3)
+    } finally {
+      unlock.forEach((resolve) => resolve())
+      track.buffer.dispose?.()
+    }
+  },
+)
+
+test('pending seeks share their retry even as more than four different pages are requested', async (t) => {
+  const rate = 24000
+  const track = await makeTrack(new File([header(56, rate, 1), new Uint8Array(rate * 112)], 'pending.wav'))
+  const { AudioSampleSink } = await import('mediabunny')
+  const samples = AudioSampleSink.prototype.samples
+  let unlock!: () => void
+  const held = new Promise<void>((resolve) => {
+    unlock = resolve
+  })
+  let calls = 0
+  t.mock.method(
+    AudioSampleSink.prototype,
+    'samples',
+    function (this: InstanceType<typeof AudioSampleSink>, ...args: Parameters<typeof samples>) {
+      calls++
+      const delegate = samples.apply(this, args)
+      return (async function* () {
+        await held
+        yield* delegate
+      })()
+    },
+  )
+  try {
+    const read = (seconds: number, signal?: AbortSignal) =>
+      track.buffer.read(rate * seconds, rate * seconds + 10, signal)
+    const controller = new AbortController()
+    const first = read(9, controller.signal)
+    const other = read(17)
+    controller.abort(new DOMException('Read expired', 'TimeoutError'))
+    await assert.rejects(first, { name: 'TimeoutError' })
+    const queue = [9, 25, 33, 41, 49, 9].map((sec) => read(sec))
+    assert.equal(calls, 2)
+    unlock()
+    const results = await Promise.all([other, ...queue])
+    assert.ok(results.every(([plane]) => plane.length === 10))
+    assert.equal(calls, 7, 'two started reads plus five unique pending seeks')
+  } finally {
+    unlock()
+    track.buffer.dispose?.()
+  }
+})
+
+test('closing a reader releases active and queued consumers even if the decoder never replies', async (t) => {
+  const rate = 24000
+  const track = await makeTrack(new File([header(56, rate, 1), new Uint8Array(rate * 112)], 'close.wav'))
+  const { AudioSampleSink } = await import('mediabunny')
+  let release!: () => void
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let calls = 0
+  t.mock.method(AudioSampleSink.prototype, 'samples', async function* () {
+    calls++
+    await blocked
+    throw new DOMException('Closed', 'AbortError')
+  })
+  const errors: string[] = []
+  const reads = [9, 17, 25, 33, 41, 49].map((second) =>
+    track.buffer.read(second * rate, second * rate + 1).then(
+      () => errors.push('completed'),
+      (e) => errors.push(e.name),
+    ),
+  )
+  try {
+    assert.equal(calls, 2)
+    track.buffer.dispose?.()
+    track.buffer.dispose?.()
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual([...errors], Array(6).fill('AbortError'))
+    await assert.rejects(track.buffer.read(0, 1), { name: 'AbortError' })
+    assert.equal(calls, 2)
+  } finally {
+    release()
+    await Promise.all(reads)
+    track.buffer.dispose?.()
+  }
+})
+
+test('a resampled PCM WAV keeps its exact source duration and original sound near the end', async () => {
+  const initial = Object.getOwnPropertyDescriptor(globalThis, 'OfflineAudioContext')
+  try {
+    for (const drift of [-1, -5, 1, 0]) {
+      const size = 6 * 48000 + drift
+      Object.defineProperty(globalThis, 'OfflineAudioContext', {
+        configurable: true,
+        value: class {
+          async decodeAudioData() {
+            return {
+              numberOfChannels: 1,
+              sampleRate: 48000,
+              length: size,
+              duration: size / 48000,
+              getChannelData: () => new Float32Array(size).fill(drift ? 0 : 0.25),
+            }
+          }
+        },
+      })
+      const data = Buffer.alloc(8000 * 6 * 2)
+      for (let i = 0; i < data.length; i += 2) data.writeInt16LE(8192, i)
+      const track = await makeTrack(
+        new File([header(6, 8000, 1), data], 'three.wav', { type: 'audio/wav' }),
+      )
+      try {
+        assert.equal(track.buffer.length, 288000)
+        assert.equal(track.duration, 6)
+        const [tail] = await track.buffer.read(287000, 288000)
+        assert.ok(Math.abs(tail[500] - 0.25) < 0.001)
+      } finally {
+        track.buffer.dispose?.()
+      }
+    }
+  } finally {
+    if (initial) Object.defineProperty(globalThis, 'OfflineAudioContext', initial)
+    else Reflect.deleteProperty(globalThis, 'OfflineAudioContext')
+  }
+})
+
 test('a failed speculative read cannot crash the editor or conceal a failed requested read', async (t) => {
   const warnings = t.mock.method(console, 'warn', () => {})
   const failing = (rate: number) => {

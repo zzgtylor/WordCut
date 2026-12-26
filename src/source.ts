@@ -4,7 +4,7 @@ export interface AudioSource {
   numberOfChannels: number
   length: number
   duration: number
-  read(startFrame: number, endFrame: number): Promise<Float32Array[]>
+  read(startFrame: number, endFrame: number, signal?: AbortSignal): Promise<Float32Array[]>
   peaks: Float32Array
   /** The editing stream has fewer channels than the recording. */
   downmixed?: boolean
@@ -30,7 +30,31 @@ export interface Part {
   /** Frames that exist before `start` and after `stop`. */
   before: number
   after: number
-  read(from: number, to: number): Promise<Float32Array[]>
+  read(from: number, to: number, signal?: AbortSignal): Promise<Float32Array[]>
+}
+
+/** End one consumer's wait without closing a decoder shared by other readers.
+ * A timeout may invalidate a pending cache entry. A normal seek must not. */
+export function waitForPage<T>(pending: Promise<T>, signal: AbortSignal | undefined, expired?: () => void) {
+  if (!signal) return pending
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => {
+      if (signal.reason?.name === 'TimeoutError') expired?.()
+      reject(signal.reason)
+    }
+    if (signal.aborted) stop()
+    else signal.addEventListener('abort', stop, { once: true })
+    pending.then(
+      (value) => {
+        signal.removeEventListener('abort', stop)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener('abort', stop)
+        reject(error)
+      },
+    )
+  })
 }
 
 /** Wait until the volume of the whole recording is known, as far as it can be read. */

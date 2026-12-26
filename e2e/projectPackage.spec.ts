@@ -3,6 +3,14 @@ import { stat } from 'node:fs/promises'
 import { packProject } from '../src/projectPackage'
 import { button, openMovie } from './studioHelpers'
 
+const example = JSON.stringify({
+  format: 'wordcut-edl',
+  version: 2,
+  title: 'Example',
+  audio: { name: 'example.wav', sha256: 'b'.repeat(64), duration: 1 },
+  tokens: [{ kind: 'word', text: 'Hello', start: 0, end: 1 }],
+})
+
 test('one file moves the edit and its recording to another computer', async ({ page, browser }, info) => {
   await openMovie(page)
   await page.locator('.words .token').first().click()
@@ -68,7 +76,7 @@ test('a package that is still being read never replaces a later choice', async (
   await page.goto('./')
   await button(page, 'Import').click()
   const input = page.locator('.import-dialog input[type=file]').first()
-  const packed = await packProject('{}', [])
+  const packed = await packProject(example, [])
   const buffer = Buffer.from(await packed.arrayBuffer())
   await input.setInputFiles({ name: 'slow.wordcut.zip', mimeType: 'application/zip', buffer })
   await input.setInputFiles('public/voice/before.wav')
@@ -105,7 +113,7 @@ test('a damaged recording is refused before any archived media or project can be
   const input = page.locator('.import-dialog input[type=file]').first()
   const payload = 'original-content-for-verification'
   const buffer = Buffer.from(
-    await (await packProject('{}', [new File([payload], 'broken.wav')])).arrayBuffer(),
+    await (await packProject(example, [new File([payload], 'broken.wav')])).arrayBuffer(),
   )
   const at = buffer.indexOf(payload)
   expect(at).toBeGreaterThan(0)
@@ -152,7 +160,7 @@ test('stop verification discards the pending archive without replacing the curre
   const dialog = page.locator('.import-dialog')
   const input = dialog.locator('input[type=file]').first()
   const buffer = Buffer.from(
-    await (await packProject('{}', [new File(['recording'], 'pending.wav')])).arrayBuffer(),
+    await (await packProject(example, [new File(['recording'], 'pending.wav')])).arrayBuffer(),
   )
   await input.setInputFiles({ name: 'pending.zip', mimeType: 'application/zip', buffer })
   await expect(dialog.getByRole('status')).toContainText('Verifying project package')
@@ -163,4 +171,20 @@ test('stop verification discards the pending archive without replacing the curre
   await expect(dialog.getByRole('alert')).toHaveCount(0)
   await input.setInputFiles({ name: 'same.zip', mimeType: 'application/zip', buffer })
   await expect(dialog).toContainText('pending.wav')
+})
+
+test('a foreign ZIP containing JSON cannot replace the selected recording', async ({ page }) => {
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const dialog = page.locator('.import-dialog')
+  const input = dialog.locator('input[type=file]').first()
+  await input.setInputFiles('public/voice/before.wav')
+  const buffer = Buffer.from(
+    await (await packProject('{"notes":"other app"}', [new File(['bad'], 'other.wav')])).arrayBuffer(),
+  )
+  await input.setInputFiles({ name: 'notes.zip', mimeType: 'application/zip', buffer })
+  await expect(dialog.getByRole('alert')).toContainText('no WordCut project')
+  await expect(dialog).toContainText('before.wav')
+  await expect(dialog).not.toContainText('other.wav')
+  await expect(button(page, 'Transcribe locally')).toBeEnabled()
 })

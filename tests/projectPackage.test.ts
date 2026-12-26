@@ -15,9 +15,79 @@ import {
   zipHeaders,
 } from '../src/projectPackage'
 
-const json = JSON.stringify({ format: 'wordcut-edl', title: '访谈' })
+const document = {
+  format: 'wordcut-edl',
+  version: 2,
+  title: '访谈',
+  audio: { name: 'talk.wav', sha256: 'a'.repeat(64), duration: 1 },
+  tokens: [{ start: 0, end: 1, text: 'Hello', kind: 'word' }],
+}
+const json = JSON.stringify(document)
 const file = (name: string, text: string) => new File([text], name, { type: 'audio/wav' })
 const pack = async (...files: File[]) => new File([await packProject(json, files)], 'x.wordcut.zip')
+
+function archive(...sources: [string, string][]) {
+  const { local, central } = zipHeaders(
+    sources.map(([path, body]) => ({ path, size: Buffer.byteLength(body), crc: crc32(body) })),
+  )
+  return new File([...sources.flatMap(([, body], i) => [local[i], body]), central], 'edited.zip')
+}
+
+test('notes, loose transcripts, invalid JSON and several projects cannot select a package', async () => {
+  const media: [string, string] = ['clip.wav', 'recording']
+  for (const [name, content] of [
+    ['notes.json', '{"title":"notes"}'],
+    ['project.wordcut.json', '[]'],
+    ['talk.json', '[{"text":"loose"}]'],
+    ['notes.json', '{'],
+    ['x.json', '{"format":"wordcut-edl"}'],
+  ]) {
+    const progress: number[] = []
+    await assert.rejects(
+      unpackProject(archive([name, content], media), undefined, (p) => progress.push(p)),
+      /no WordCut project|没有 WordCut/,
+    )
+    assert.ok(!progress.includes(1))
+  }
+  await assert.rejects(
+    unpackProject(archive(['project.wordcut.json', json], media, ['copy/project.wordcut.json', json])),
+    /multiple WordCut|多个 WordCut/i,
+  )
+})
+
+test('renamed and legacy projects survive, unrelated notes and subtitles never enter batch import', async () => {
+  for (const version of [1, 2, 3, 4, 5]) {
+    const text = JSON.stringify({
+      ...document,
+      version,
+      ...(version === 5 ? { assets: [document.audio], sequence: [{ asset: 0, start: 0, end: 1 }] } : {}),
+    })
+    const input = archive(
+      ['notes.json', '{}'],
+      ['folder/renamed.JSON', text],
+      ['media/talk.wav', 'audio'],
+      ['words.json', '[]'],
+      ['talk.SRT', 'sidecar'],
+      ['talk.vtt', 'WEBVTT'],
+    )
+    const files = await unpackProject(input)
+    assert.deepEqual(
+      files.map((f) => f.name),
+      ['renamed.JSON', 'talk.wav'],
+    )
+    assert.equal(await files[0].text(), text)
+    const bytes = Buffer.from(await input.arrayBuffer())
+    bytes[bytes.indexOf('sidecar')] ^= 1
+    await assert.rejects(unpackProject(new File([bytes], 'bad.zip')), /damaged|损坏/)
+  }
+})
+
+test('large JSON is refused before reading the body, separately from recording sizes', async () => {
+  const mb = new Blob([new Uint8Array(1024 ** 2)])
+  const { local, central } = zipHeaders([{ path: 'notes.json', size: 129 * mb.size, crc: 0 }])
+  const tooLarge = new File([local[0], ...Array<Blob>(129).fill(mb), central], 'oversized.zip')
+  await assert.rejects(unpackProject(tooLarge), /128 MiB/)
+})
 
 test('a package holds the project and the unchanged recordings with their names', async () => {
   const one = file('采访 第1天.wav', 'first recording')

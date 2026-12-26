@@ -76,6 +76,7 @@ test('Word document moves and cuts real audio, checks stale versions and survive
   const edited = await moveAndCut(file)
   await importEdited(page, edited)
   await expect(button(page, 'Apply edits')).toBeEnabled()
+  await expect(dialog(page)).toContainText('00:06.0')
   await expect(dialog(page)).toContainText('00:04.0')
   await expect(words(page).first()).toHaveText('Hello from Taipei!')
   await expect(dialog(page)).toContainText('Tokyo')
@@ -101,7 +102,7 @@ test('Word document moves and cuts real audio, checks stale versions and survive
   const wav = await download(page, 'Export WAV')
   const rate = wav.readUInt32LE(24)
   const step = wav.readUInt16LE(32)
-  expect((wav.length - 44) / (rate * step)).toBeCloseTo(4, 2)
+  expect(wav.length - 44).toBe(4 * rate * step)
   const count = (time: number) => {
     let n = 0
     for (let i = time * rate; i < (time + 0.5) * rate; i++) {

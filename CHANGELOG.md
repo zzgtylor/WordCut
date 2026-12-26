@@ -11,7 +11,9 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 - Phone exports now sample at frame centers and respect the end of the picture track. This fixes a premature black frame, a one-frame offset on variable-rate footage and a frame leaking past a very short cut.
 - The optional Mandarin pass [found 169 exact suggestions](./docs/evaluate-retakes.md#public-mandarin-conversations) on the public test split, up from 165. It still misses many repeats. Every extra suggestion needs a choice.
 - The [main site](https://wordcut-studio-an7.pages.dev/) can resume verified model parts. The [offline download](./docs/hosting.md) includes complete local models. You can report a result or submit a [blind listening comparison](https://wordcut-studio-an7.pages.dev/listening) without signing into GitHub.
-- Opening a project ZIP checks each recording in small blocks before offering it to the editor. Cancel verification to pick another file. If the audio output stops advancing, playback pauses with a message and can be retried.
+- Opening a project ZIP checks each recording in small blocks and looks for one WordCut project, even if renamed. Notes and subtitles stay out of the edit. Cancel verification to pick another file. For JSON over 128 MiB, use the separate project and originals.
+- Playback pauses at the last audible position if the audio device stops advancing or a read stalls for 30 seconds with no audio left to play. Retry or reopen the recording.
+- PCM WAV imports use the original samples when the browser resampler changes the frame count. This keeps Word previews and WAV exports aligned across browsers.
 - Includes the v0.7.1 and v0.7.2 milestones below. Existing project and job formats remain supported. Keep the original media and a copy of the project before upgrading. Save separate backups for each site, since browser drafts are local to that site.
 
 ### 中文
@@ -19,7 +21,9 @@ See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versione
 - [直接用 Word 剪音视频](./docs/word.md#中文)。删整词剪掉原声和画面，带编号移动整段调整顺序，改字只改字幕。可以逐处对听、整次撤销、导出标黄摘录和带时间的批注。
 - 新增文档版本、重复词和受保护语音检查。修正部分手机视频提前黑屏、画面差一帧和极短片段越界的问题。
 - 中文额外补查在公开测试集上精确匹配 169 处，仍有 384 处未精确匹配。需要逐项试听确认。
-- 打开工程包时逐块校验每份原片，可随时停止。音频输出时钟停滞时提示检查输出与播放权限，并允许重试。
+- 打开工程包时逐块校验每份原片，识别唯一工程，避免误读随附的笔记和字幕。JSON 超过 128 MiB 时请分开选择工程和原片。
+- 音频输出时钟停滞，或前台播放耗尽缓存后连续 30 秒读不到下一段时，保留播放位置并提示重试。
+- 浏览器重采样改变 PCM WAV 帧数时，改用原始采样重新解码，保持 Word 预览和导出时长一致。
 - 合并下方两个开发版本。主站支持分块续传、匿名反馈和盲听对比，备用站与离线包保留完整模型。跨站点前请先导出工程 ZIP。
 
 ## v0.7.2 · Development milestone included in v0.8.0
