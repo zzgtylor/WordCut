@@ -630,6 +630,92 @@ test('unused seeks release slots, skip a cancelled queue entry and preserve a sh
   }
 })
 
+test('closing during iterator creation returns the iterator without requesting a sample', async (t) => {
+  const rate = 24000
+  const track = await makeTrack(new File([header(20, rate, 1), new Uint8Array(rate * 40)], 'race.wav'))
+  const { AudioSampleSink } = await import('mediabunny')
+  let started = 0,
+    stopped = 0
+  t.mock.method(AudioSampleSink.prototype, 'samples', () => ({
+    [Symbol.asyncIterator]() {
+      track.buffer.dispose?.()
+      return this
+    },
+    async next() {
+      started++
+      return { done: true }
+    },
+    async return() {
+      stopped++
+      return { done: true }
+    },
+  }))
+  try {
+    await assert.rejects(track.buffer.read(rate * 9, rate * 9 + 1), { name: 'AbortError' })
+    assert.equal(started, 0)
+    assert.equal(stopped, 1)
+  } finally {
+    track.buffer.dispose?.()
+  }
+})
+
+test('closing during a cached read cannot return audio or queue the next page after disposal', async () => {
+  const rate = 24000
+  const track = await makeTrack(new File([header(20, rate, 1), new Uint8Array(rate * 40)], 'cached.wav'))
+  const results: string[] = []
+  const reads = [0, rate * 8 - 1].map((from) =>
+    track.buffer.read(from, from + 2).then(
+      () => results.push('completed'),
+      (e) => results.push(e.name),
+    ),
+  )
+  track.buffer.dispose?.()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(results, ['AbortError', 'AbortError'])
+  await Promise.all(reads)
+})
+
+test('queue timeouts drop an orphan immediately but preserve a shared pending export', async (t) => {
+  const rate = 24000
+  const track = await makeTrack(new File([header(48, rate, 1), new Uint8Array(rate * 96)], 'queued.wav'))
+  const { AudioSampleSink } = await import('mediabunny')
+  const samples = AudioSampleSink.prototype.samples
+  const starts: number[] = []
+  let release!: () => void
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  t.mock.method(
+    AudioSampleSink.prototype,
+    'samples',
+    function (this: InstanceType<typeof AudioSampleSink>, ...args: Parameters<typeof samples>) {
+      starts.push(Math.round(args[0]!))
+      const reader = this
+      return (async function* () {
+        await held
+        yield* samples.apply(reader, args)
+      })()
+    },
+  )
+  try {
+    const read = (s: number, c?: AbortController) => track.buffer.read(s * rate, s * rate + 1, c?.signal)
+    const pending = [read(9), read(17)]
+    const c = new AbortController()
+    // Both waiters on 25 time out in the same turn. Only 33 has a live export.
+    const expired = [25, 25, 33].map((s) => assert.rejects(read(s, c), { name: 'TimeoutError' }))
+    pending.push(read(33), read(41))
+    c.abort(new DOMException('Read expired', 'TimeoutError'))
+    pending.push(read(25), read(33))
+    assert.deepEqual(starts, [8, 16])
+    release()
+    await Promise.all([...expired, ...pending])
+    assert.deepEqual(starts, [8, 16, 32, 40, 24])
+  } finally {
+    release()
+    track.buffer.dispose?.()
+  }
+})
+
 test('closing a reader releases active and queued consumers even if the decoder never replies', async (t) => {
   const rate = 24000
   const track = await makeTrack(new File([header(56, rate, 1), new Uint8Array(rate * 112)], 'close.wav'))

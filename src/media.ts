@@ -183,7 +183,7 @@ function pagedSource(
     if (unsettled >= PARALLEL_SEEKS * 2) throw errorDecode()
     unsettled++
     let stop: (() => void) | undefined
-    let complete = false
+    let ended = false
     try {
       signal.throwIfAborted()
       const start = page * pageSize,
@@ -204,6 +204,8 @@ function pagedSource(
       // Stop only this seek, never the Input used by exports and other pages.
       // A generator may queue return() behind a stuck next(). Do not await it.
       stop = async () => {
+        if (ended) return
+        ended = true
         try {
           await iter.return?.()
         } catch {
@@ -212,9 +214,11 @@ function pagedSource(
       }
       signal.addEventListener('abort', stop, { once: true })
       while (true) {
+        // The iterator factory itself can synchronously close the reader.
+        signal.throwIfAborted()
         const next = await iter.next()
         if (next.done) {
-          complete = true
+          ended = true
           break
         }
         const sample = next.value
@@ -258,7 +262,7 @@ function pagedSource(
       unsettled--
       if (stop) {
         signal.removeEventListener('abort', stop)
-        if (!complete && !signal.aborted) stop()
+        stop()
       }
     }
   }
@@ -285,7 +289,7 @@ function pagedSource(
       active.delete(controller)
       startWaiting()
     })
-    return { pending, controller, readers: 0, expired: false }
+    return { pending, controller, readers: 0 }
   }
 
   function getPage(index: number) {
@@ -402,23 +406,30 @@ function pagedSource(
         signal?.throwIfAborted()
         const entry = getPage(page)
         entry.readers++
+        let released = false
+        const release = (timedOut: boolean) => {
+          // Count timeouts synchronously, even if several readers leave and
+          // retry in the same turn. The finally block accounts for all others.
+          if (released) return
+          released = true
+          entry.readers--
+          if (!signal?.aborted) return
+          // Share queued work while it has consumers. A timeout during an
+          // active seek needs a fresh retry, but must not stop a shared export.
+          if (entry.readers && (!timedOut || waiting.has(entry.controller))) return
+          if (inFlight.get(page) === entry) inFlight.delete(page)
+          if (!entry.readers) entry.controller.abort()
+        }
         let pcm: Float32Array[]
         try {
-          pcm = await waitForPage(entry.pending, signal, () => {
-            // A retry needs a fresh seek. Other consumers (e.g. an export)
-            // may still need the old one, so let them finish independently.
-            if (inFlight.get(page) === entry && active.has(entry.controller)) {
-              inFlight.delete(page)
-              entry.expired = true
-            }
-          })
+          pcm = await waitForPage(entry.pending, signal, () => release(true))
         } finally {
-          entry.readers--
-          if (!entry.readers && (entry.expired || (signal?.aborted && inFlight.get(page) === entry))) {
-            if (inFlight.get(page) === entry) inFlight.delete(page)
-            entry.controller.abort()
-          }
+          release(false)
         }
+        // Even a cache hit resumes asynchronously. Closing the source in
+        // that turn must not allow a new page to join the closed queue.
+        if (closed) throw new DOMException('Closed', 'AbortError')
+        signal?.throwIfAborted()
         const n = Math.min(end - i, pcm[0].length - offset)
         if (n <= 0) throw errorDecode()
         for (let c = 0; c < numberOfChannels; c++)
