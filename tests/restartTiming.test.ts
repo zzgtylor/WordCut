@@ -96,3 +96,11 @@ test('abort a stalled probe even when the audio decoder never settles', async ()
   })
   assert.deepEqual(words, speech(0, 0.46))
 })
+test('a repeated opening still aligns the explicit spoken cue with the quiet boundary', async () => {
+  const words = speech(0, 0.25)
+  words[0].text = '今天我们介绍一下苹果，'
+  words[3].text = '今天我们介绍一下香蕉。'
+  await alignRestartCues(words, source(0, 16000, 100), 0, 4)
+  assert.ok(Math.abs(words[1].start - 1.13) < 1e-7)
+  assert.equal(words[0].end, words[1].start)
+})

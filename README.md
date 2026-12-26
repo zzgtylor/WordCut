@@ -4,9 +4,9 @@
 
 > **[First cut, rough cut & MCP walkthroughs](./docs/learn.md#english)** · [Studio guide](./docs/studio-preview.md#english) · Try the sample in your browser. Select a sentence and press **Backspace** to cut it, or drag selected words to move the recording. Use **Review cuts** to listen through every join. Undo restores the original sequence.
 
-**[Open WordCut ↗](https://zzgtylor.github.io/WordCut/)** · [Listen to a real voice](https://zzgtylor.github.io/WordCut/voice/) · [Watch before & after](https://zzgtylor.github.io/WordCut/examples/) · [Give feedback](https://zzgtylor.github.io/WordCut/feedback.html) · [中文说明](#中文说明)
+**[Open WordCut ↗](https://wordcut-studio-an7.pages.dev/)** · [Backup site](https://zzgtylor.github.io/WordCut/) · [Offline](./docs/hosting.md) · [Listen to a real voice](https://zzgtylor.github.io/WordCut/voice/) · [Watch before & after](https://zzgtylor.github.io/WordCut/examples/) · [Give feedback](https://wordcut-studio-an7.pages.dev/feedback) · [中文说明](#中文说明)
 
-[Developer toolkit](./docs/developers.md) · [v0.7.1 changes](./CHANGELOG.md) · [Downloads](https://github.com/zzgtylor/WordCut/releases/latest) · [MP3 recovery](./docs/v0.4.1.md) · [Run locally](#run-locally) · [Compare editors](./docs/comparison.md) · [Test results](./docs/benchmarks.md) · [Roadmap](./ROADMAP.md) · [Contribute](./CONTRIBUTING.md)
+[Developer toolkit](./docs/developers.md) · [v0.7.2 changes](./CHANGELOG.md) · [Downloads](https://github.com/zzgtylor/WordCut/releases/latest) · [MP3 recovery](./docs/v0.4.1.md) · [Run locally](#run-locally) · [Compare editors](./docs/comparison.md) · [Test results](./docs/benchmarks.md) · [Roadmap](./ROADMAP.md) · [Contribute](./CONTRIBUTING.md)
 
 [![In 15 seconds, watch a false start disappear, three pauses shrink and the edited captions export to SRT.](./docs/wordcut-15s.gif)](https://zzgtylor.github.io/WordCut/)
 
@@ -16,7 +16,7 @@
 
 ## Try your own file
 
-1. Drop a recording or video with sound into [WordCut](https://zzgtylor.github.io/WordCut/). Keep **On device** selected. Whisper Base is the default in English. For Chinese, Cantonese, Japanese or Korean choose SenseVoice, which is the default on computers when the interface is Chinese. Tiny is the smallest. The first local run needs about 65 MB for Tiny, 101 MB for Base or 261 MB for SenseVoice, including shared runtime files.
+1. Drop a recording or video with sound into [WordCut](https://wordcut-studio-an7.pages.dev/). Keep **On device** selected. Whisper Base is the default in English. For Chinese, Cantonese, Japanese or Korean choose SenseVoice, which is the default on computers when the interface is Chinese. Tiny is the smallest. The first local run needs about 65 MB for Tiny, 101 MB for Base or 261 MB for SenseVoice, including shared runtime files.
 2. Choose **Transcribe locally** for the whole recording or **Try 60 s** for the first minute. Leave **Preview rough cut after transcription** checked to review suggestions automatically. Listen to each suggestion and uncheck anything you want to keep.
 3. Apply the cuts and choose **Export**. Use **MP4** for a video, or **MP3** for a podcast. You can undo the entire rough cut in one step.
 
@@ -202,11 +202,11 @@ Can you test a short timeline in your video editor, or share a case where a fill
 
 > **[第一次剪辑、口播粗剪与 MCP 教程](./docs/learn.md#中文)** · [工作室指南](./docs/studio-preview.md#中文) · 打开浏览器里的示例，选中一句话按退格键，或用「重排段落」把结论移到开头。按 ⌘Z 或 Ctrl+Z 可以撤销。
 
-[使用反馈](https://zzgtylor.github.io/WordCut/feedback.html) · [查看 v0.7.1 更新](./CHANGELOG.md#中文) · [下载开发包和格式规范](https://github.com/zzgtylor/WordCut/releases/latest) · 选中几个词按回车即可改字，拖动选区可移动对应音视频。一整句只有一个时间戳时，先点「逐字对齐」试听分界，再删字。剪完点「复核剪口」连播检查。[查看操作步骤](./docs/studio-preview.md#精剪一句话)。锁图标表示重叠发言共用音轨，文稿与字幕会保留双方内容。
+[使用反馈](https://wordcut-studio-an7.pages.dev/feedback) · [查看 v0.7.2 更新](./CHANGELOG.md#中文) · [下载开发包和格式规范](https://github.com/zzgtylor/WordCut/releases/latest) · 选中几个词按回车即可改字，拖动选区可移动对应音视频。一整句只有一个时间戳时，先点「逐字对齐」试听分界，再删字。剪完点「复核剪口」连播检查。[查看操作步骤](./docs/studio-preview.md#精剪一句话)。锁图标表示重叠发言共用音轨，文稿与字幕会保留双方内容。
 
 **像改 Word 文档一样剪音频和视频。** 删掉一句口误，把结论移到开头，再粘贴一段补录，声音和画面会跟着文稿走。默认在浏览器本地转写，无需注册、填写密钥或上传素材。试听粗剪后，可以直接导出 MP4、音频或字幕。原文件保持完整。
 
-**[打开字剪](https://zzgtylor.github.io/WordCut/)** · [英文原音 30.0 秒](./public/demo-en.mp3) → [剪后 22.4 秒](./docs/after.mp3) · [配套字幕](./docs/after.srt)
+**[打开字剪](https://wordcut-studio-an7.pages.dev/)** · [备用站](https://zzgtylor.github.io/WordCut/) · [离线版](./docs/hosting.md#中文) · [英文原音 30.0 秒](./public/demo-en.mp3) → [剪后 22.4 秒](./docs/after.mp3) · [配套字幕](./docs/after.srt)
 
 想复现上面的动图，打开「导入 → 英文示例」，从 “Well” 拖选到 “start over.”，按退格键，再把三处长停顿缩到 0.3 秒。按空格试听，切换「原音」和「剪辑版」对比。全程无需注册或填写密钥。
 

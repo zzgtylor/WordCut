@@ -89,9 +89,9 @@ export async function alignRestartCues(
     deleted: false,
     protected: word.reviewBefore,
   }))
-  for (const { start, end, preserve } of reviewRetakes(tokens, quotationMask(tokens))) {
+  for (const { start, end, preserve, takeStart } of reviewRetakes(tokens, quotationMask(tokens))) {
     // Only explicit restart cues, never a choice between two repeated takes.
-    if (preserve) continue
+    if (preserve && takeStart === undefined) continue
     const before = words[start - 1],
       first = words[start],
       last = words[end],

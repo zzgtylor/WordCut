@@ -2,6 +2,13 @@
 
 See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versioned downloads. Changes on `main` can precede a release.
 
+## v0.7.2 · Development milestone included in v0.8.0
+
+- The dedicated site resumes large model downloads in verified 8 MiB parts when browser storage permits. GitHub Pages and offline installations still have whole model files.
+- WordCut recognizes more spoken Mandarin restart cues. When two takes have a matching opening, listen and explicitly choose whether to include the first take. Numbers, negation and protected speech limit that choice.
+- A voluntary feedback counter accepts fixed choices only. It never needs a GitHub account, transcript or recording.
+- 专用站点支持大模型分块校验、断点续传和自愿匿名反馈。中文重录识别新增口语提示，扩大剪辑范围需单独确认。
+
 ## v0.7.1 · Development milestone included in v0.8.0
 
 - English corrections stop at the next clear Chinese character. A glossary entry no longer adds a second accent to a letter with a combining mark.

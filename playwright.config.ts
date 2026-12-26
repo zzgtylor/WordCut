@@ -29,7 +29,9 @@ export default defineConfig({
         launchOptions: { executablePath, args: process.env.CI ? ['--disable-webgpu'] : [] },
       },
     },
-    // Run `npx playwright install webkit` once.
+    { name: 'edge', testMatch: safari, use: { channel: 'msedge', locale: 'en-US' } },
+    { name: 'firefox', testMatch: safari, use: { ...devices['Desktop Firefox'], locale: 'en-US' } },
+    // Run `npx playwright install webkit firefox` once.
     { name: 'webkit', testMatch: safari, use: { ...devices['Desktop Safari'], locale: 'en-US' } },
     { name: 'phone', testMatch: safari, use: { ...devices['iPhone 15'], locale: 'en-US' } },
   ],

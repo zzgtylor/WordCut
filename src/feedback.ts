@@ -18,7 +18,10 @@ export const lengths: Labels = {
   long: ['1–3 h', '1 至 3 小时'],
   longer: ['Over 3 h', '超过 3 小时'],
 }
+export type Feedback = { device: string; task: string; result: string; length: string }
 export const tasks: Labels = {
+  word: ['Word document editing', 'Word 文档剪辑'],
+  export: ['Time saved on export', '导出后是否节省了时间'],
   edit: ['Cut and undo', '删词再撤销'],
   retakes: ['Chinese retakes', '中文重录检测'],
   recording: ['Long recording', '长录音'],
@@ -27,6 +30,19 @@ export const tasks: Labels = {
 }
 const unsure = ['Not sure', '无法判断'] as const
 export const outcomes: Record<string, Labels> = {
+  word: {
+    ok: ['Word edits matched the cut', '文档和剪辑一致'],
+    conflict: ['Could not match the edited document', '无法匹配修订后的文档'],
+    timing: ['Wrong cut or timing', '剪错内容或时间'],
+    open: ['Could not open the document', '打不开文档'],
+    unsure,
+  },
+  export: {
+    ok: ['Saved time', '节省时间'],
+    no: ['Did not save time', '没有节省时间'],
+    failed: ['Could not finish exporting', '未能完成导出'],
+    unsure,
+  },
   edit: {
     ok: ['Cut and undo worked', '剪辑与撤销正常'],
     missing: ['Lost part of a word', '剪掉了部分发音'],
@@ -74,10 +90,7 @@ export function label(choices: Labels, key: string, lang: Language) {
 
 // Build from allowed choices only. No filenames, error strings, query
 // parameters, browser fingerprints or project data enter the note.
-export function feedbackNote(
-  input: { device: string; task: string; result: string; length: string },
-  lang: Language,
-) {
+export function feedbackNote(input: Feedback, lang: Language) {
   const device = label(devices, input.device, lang)
   const task = label(tasks, input.task, lang)
   const length = label(lengths, input.length, lang)

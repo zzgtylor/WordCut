@@ -72,6 +72,7 @@ import './onDevice.css'
 import './studio.css'
 import './document.css'
 import { tr, language, setLanguage, type Language } from './i18n'
+import { ExportFeedback } from './ExportFeedback'
 import { ExportDialog } from './ExportDialog'
 import { Modal } from './Modal'
 import { AiDialog } from './AiDialog'
@@ -213,10 +214,15 @@ function Editor({
   const [highlights, setHighlights] = useState<Set<number> | null>(null)
   const [hasKey, setHasKey] = useState(() => !!readKey())
   const timer = useRef<number | undefined>(undefined)
+  const [postExport, setPostExport] = useState(false)
   function notify(s: string) {
+    showNotice(s, false)
+  }
+  function showNotice(s: string, afterExport: boolean) {
+    setPostExport(afterExport)
     window.clearTimeout(timer.current)
     setToast(s)
-    timer.current = window.setTimeout(() => setToast(''), s.length > 30 ? 7500 : 2600)
+    timer.current = window.setTimeout(() => setToast(''), afterExport ? 15500 : s.length > 30 ? 7500 : 2600)
   }
   useEffect(() => {
     if (notice) notify(notice)
@@ -978,6 +984,7 @@ function Editor({
       {toast && (
         <div className="toast" role="status">
           <span>{toast}</span>
+          {postExport && <ExportFeedback />}
           <button aria-label={tr('关闭提示', 'Dismiss notification')} onClick={() => setToast('')}>
             <X size={15} />
           </button>
@@ -1356,7 +1363,7 @@ function Editor({
           close={close}
           done={(_backup, note) => {
             close()
-            notify([tr('已生成导出文件', 'Export ready'), note].filter(Boolean).join(' · '))
+            showNotice([tr('已生成导出文件', 'Export ready'), note].filter(Boolean).join(' · '), !_backup)
           }}
         />
       )}

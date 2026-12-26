@@ -1701,3 +1701,38 @@ dialog::backdrop,
 body {
   background: #fff;
 }
+
+.toast .export-feedback {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+}
+.toast .export-feedback button,
+.toast a {
+  width: auto;
+  height: auto;
+  padding: 4px 8px;
+  color: inherit;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  font-weight: 500;
+}
+@media (max-width: 660px) {
+  .toast:has(.export-feedback) {
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px 10px;
+  }
+  .toast .export-feedback {
+    order: 3;
+    width: 100%;
+    justify-content: center;
+  }
+}
+@media (max-height: 450px) {
+  .toast .export-feedback {
+    display: none;
+  }
+}

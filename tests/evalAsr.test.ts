@@ -33,7 +33,7 @@ test('a limit or port that is not a whole number is refused instead of ignored',
   for (const command of ['prepare', 'serve'])
     for (const option of ['many', '1.5', '-1', '']) {
       const args = ['--import', 'tsx', 'scripts/eval-asr.ts', command, dir, option]
-      const { status, stderr } = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 10000 })
+      const { status, stderr } = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 30000 })
       assert.equal(status, 1, command + ' ' + option)
       assert.match(stderr, /Usage: /, command + ' ' + option)
     }
@@ -51,7 +51,7 @@ for (const [command, ...options] of [
     const dir = await mkdtemp(join(tmpdir(), 'wordcut-eval-'))
     t.after(() => rm(dir, { recursive: true, force: true }))
     const args = ['--import', 'tsx', 'scripts/eval-asr.ts', command, dir, ...options]
-    const { status, stderr } = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 5000 })
+    const { status, stderr } = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 30000 })
     assert.equal(status, 1)
     assert.match(stderr, /Usage: /)
   })

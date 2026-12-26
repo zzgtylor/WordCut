@@ -14,9 +14,27 @@ jobs:
   toolkit:
     uses: ./.github/workflows/toolkit.yml
 
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      WORDCUT_MODELS: tiny
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Check real editing, draft recovery and WAV export on Windows
+        run: npx playwright test --project=edge --grep "edit, undo|the page fits|Word document"
+
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
@@ -29,7 +47,16 @@ jobs:
       - run: npm test
       - name: Validate community forms and CI file syntax
         run: ruby -ryaml -e 'Dir[".github/{ISSUE_TEMPLATE,workflows}/*.yml"].each { |file| YAML.parse_file(file) }'
-      - run: npm run build
+      - run: npm run package:offline
+      - run: unzip -t build/offline/*.zip
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: wordcut-offline
+          path: build/offline/*.zip
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
       - name: Verify decoded portrait, rotated and variable-rate exports
         run: |
           if ! command -v ffmpeg || ! command -v ffprobe; then
@@ -39,9 +66,10 @@ jobs:
           node --import tsx scripts/check-video.mjs
       - name: Check local transcription, protected drafts and MP4 export in Chrome
         run: npm run test:browser
-      - name: Check the core path in WebKit on desktop and phone screens
+      - name: Check the core path in Firefox and WebKit on desktop and phone screens
         run: |
-          npx playwright install --with-deps webkit
+          npx playwright install --with-deps webkit firefox
+          npm run test:firefox
           npm run test:safari
       - name: Save sample render and screenshots for inspection
         if: always() && github.event_name == 'push'
@@ -59,7 +87,7 @@ jobs:
           path: dist
 
   deploy:
-    needs: [build, toolkit]
+    needs: [build, toolkit, windows]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
