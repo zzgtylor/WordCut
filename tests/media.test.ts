@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { fingerprint, openDocument, projectData, type Track } from '../src/project'
 import { makeTrack, transcriptionAudio } from '../src/media'
@@ -749,6 +750,56 @@ test('closing a reader releases active and queued consumers even if the decoder 
     release()
     await Promise.all(reads)
     track.buffer.dispose?.()
+  }
+})
+
+test('demo alignment removes only verified codec padding and preserves both ends of speech', async () => {
+  const initial = Object.getOwnPropertyDescriptor(globalThis, 'OfflineAudioContext')
+  const file = new File([await readFile('public/demo-en.mp3')], 'demo-en.mp3')
+  try {
+    for (const [lead, tail, trusted, peak, trim] of [
+      [576, 576, true, 4298, true],
+      [1105, 47, true, 4298, true],
+      [0, 0, true, 4298, false],
+      [576, 576, false, 4298, false],
+      [576, 576, true, 8200, false],
+      [576, 576, true, 100, false],
+    ] as const) {
+      const data = new Float32Array(720000 + lead + tail)
+      data[lead] = 0.25
+      data[lead + peak] = 1
+      data[lead + 719999] = -0.25
+      Object.defineProperty(globalThis, 'OfflineAudioContext', {
+        configurable: true,
+        value: class {
+          async decodeAudioData() {
+            return {
+              length: data.length,
+              sampleRate: 24000,
+              numberOfChannels: 1,
+              getChannelData: () => data,
+            }
+          }
+        },
+      })
+      const other = new File([file.slice(0, -1), new Uint8Array([101])], file.name)
+      const track = await makeTrack(trusted ? file : other, true)
+      const pcm = track.buffer
+      try {
+        assert.equal(pcm.length, trim ? 720000 : data.length)
+        assert.equal(pcm.duration, pcm.length / 24000)
+        assert.equal((await pcm.read(0, 1))[0][0], data[trim ? lead : 0])
+        assert.equal(
+          (await pcm.read(pcm.length - 1, pcm.length))[0][0],
+          data[trim ? lead + 719999 : data.length - 1],
+        )
+      } finally {
+        pcm.dispose?.()
+      }
+    }
+  } finally {
+    if (initial) Object.defineProperty(globalThis, 'OfflineAudioContext', initial)
+    else Reflect.deleteProperty(globalThis, 'OfflineAudioContext')
   }
 })
 

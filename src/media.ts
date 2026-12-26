@@ -76,12 +76,32 @@ async function movieGap(m: Bunny, track: InputAudioTrack) {
   return firstAacGap(first, second, await track.getSampleRate())
 }
 
+// Gapless 24 kHz PCM frame count and strongest sample in the first half
+// second of each bundled recording. Different MP3 decoders retain different
+// amounts of encoder padding. Never infer a cut from a name or a quiet intro.
+const demoClocks = [
+  { hash: 'be567296c6d0df8437461a61d2fde6efce523c5c139ae4e9a8f82f0b7767a56d', frames: 1742966, peak: 2208 },
+  { hash: '6fe50c4e06d7400fc6915b0e22a197a1b3f610c0cfb8255c3afda8fe61b9789c', frames: 720000, peak: 4298 },
+]
+
+async function demoSamples(file: File, data: Float32Array, signal?: AbortSignal) {
+  const clock = demoClocks.find(({ frames }) => data.length > frames && data.length <= frames + 2304)
+  if (!clock || (await fingerprint(file, signal)) !== clock.hash) return data
+  signal?.throwIfAborted()
+  let peak = 0
+  for (let i = 1; i < 12000; i++) if (Math.abs(data[i]) > Math.abs(data[peak])) peak = i
+  const start = peak - clock.peak
+  if (start < 0 || start + clock.frames > data.length) return data
+  return data.subarray(start, start + clock.frames)
+}
+
 /** Only called on the bundled demo and small, duration-checked files. */
 async function decodeSmall(
   file: File,
   sampleRate: number,
   signal?: AbortSignal,
   movie?: { audioStart: number; audioEnd: number; packetEnd: number; duration: number; gap?: AacGap },
+  demo = false,
 ): Promise<AudioSource> {
   signal?.throwIfAborted()
   const ctx = new OfflineAudioContext(1, 1, sampleRate)
@@ -111,8 +131,10 @@ async function decodeSmall(
         'The browser cannot decode the complete audio track in sync. Use a recent Chrome or convert to MP4 (H.264 and AAC).',
       ),
     )
-  const length = movie ? Math.round(movie.duration * pcm.sampleRate) : pcm.length
-  const valid = movie ? Math.round(movie.audioEnd * pcm.sampleRate) - offset : pcm.length
+  if (demo && !movie && numberOfChannels === 1 && pcm.sampleRate === 24000)
+    channels[0] = await demoSamples(file, channels[0], signal)
+  const length = movie ? Math.round(movie.duration * pcm.sampleRate) : channels[0].length
+  const valid = movie ? Math.round(movie.audioEnd * pcm.sampleRate) - offset : length
   const duration = length / pcm.sampleRate
   const peaks = peaksFor(duration)
   const data = channels.map((c) => c.subarray(0, valid))
@@ -516,7 +538,7 @@ async function mp3End(
 
 async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progress?: Progress) {
   if (demo && file.size < 2 * MiB && typeof OfflineAudioContext !== 'undefined') {
-    const buffer = await decodeSmall(file, 24000, signal)
+    const buffer = await decodeSmall(file, 24000, signal, undefined, true)
     return { buffer, audio: { sampleRate: 24000, numberOfChannels: buffer.numberOfChannels } }
   }
   const m = await import('mediabunny')

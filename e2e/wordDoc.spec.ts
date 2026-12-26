@@ -1,9 +1,12 @@
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { test, expect, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { button, jsonFile, openMovie, pixels, timed, silence, exportMovie } from './studioHelpers'
 import { packWord, wordParts, docxType } from '../src/wordZip'
-import { mainNS } from '../src/wordFile'
+import { mainNS, makeSheet, writeWord } from '../src/wordFile'
+import { tokenize } from '../src/edl'
+import { fromTrack } from '../src/sequence'
 import { recordUnexpectedRequests } from './browserRequests'
 
 const words = (page: Page) => page.locator('.words .token:not(.silence):not(.deleted)')
@@ -59,6 +62,39 @@ async function start(page: Page) {
   await button(page, 'Open project').click()
   await expect(words(page)).toHaveCount(3)
 }
+for (const [lang, stem, frames] of [
+  ['en', 'demo-en', 720000],
+  ['zh', 'demo', 1742966],
+] as const) {
+  test(
+    'the ' + lang + ' demo accepts a Word document made with the original sample clock',
+    async ({ page }) => {
+      const duration = frames / 24000
+      const tokens = tokenize(JSON.parse(await readFile('src/' + stem + '.json', 'utf8')), duration)
+      const hash = createHash('sha256')
+        .update(await readFile('public/' + stem + '.mp3'))
+        .digest('hex')
+      const sheet = await makeSheet(fromTrack(tokens, duration), [hash])
+      const original = await writeWord(sheet, lang)
+      await page.addInitScript((lang) => localStorage.setItem('wordcut:language', lang), lang)
+      await page.goto('./')
+      await button(page, lang === 'zh' ? '用 Word 剪辑' : 'Edit in Word').click()
+      const file = await download(page, lang === 'zh' ? '下载 .docx' : 'Download .docx')
+      const exported = await wordParts(new Blob([new Uint8Array(file)]))
+      expect(exported.document.includes(sheet.key)).toBe(true)
+      const dialog = page.locator('.word-dialog')
+      await dialog.locator('input[type=file]').setInputFiles({
+        name: 'original.docx',
+        mimeType: docxType,
+        buffer: Buffer.from(await original.arrayBuffer()),
+      })
+      await expect(dialog).toContainText(
+        lang === 'zh' ? '音视频和字幕没有变化' : 'No media or caption changes',
+      )
+    },
+  )
+}
+
 test('Word document moves and cuts real audio, checks stale versions and survives undo, redo and draft recovery', async ({
   page,
 }, info) => {
