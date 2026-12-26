@@ -88,8 +88,18 @@ async function demoSamples(file: File, data: Float32Array, signal?: AbortSignal)
   const clock = demoClocks.find(({ frames }) => data.length > frames && data.length <= frames + 2304)
   if (!clock || (await fingerprint(file, signal)) !== clock.hash) return data
   signal?.throwIfAborted()
-  let peak = 0
-  for (let i = 1; i < 12000; i++) if (Math.abs(data[i]) > Math.abs(data[peak])) peak = i
+  // Only a unique, finite maximum is a reliable anchor. Keep all samples
+  // when the decoder produces silence, clipping ties or an invalid window.
+  let peak = -1
+  let maximum = 0
+  for (let i = 0; i < 12000; i++) {
+    const value = Math.abs(data[i])
+    if (!Number.isFinite(value)) return data
+    if (value > maximum) {
+      maximum = value
+      peak = i
+    } else if (value === maximum) peak = -1
+  }
   const start = peak - clock.peak
   if (start < 0 || start + clock.frames > data.length) return data
   return data.subarray(start, start + clock.frames)

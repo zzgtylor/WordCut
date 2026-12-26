@@ -757,18 +757,26 @@ test('demo alignment removes only verified codec padding and preserves both ends
   const initial = Object.getOwnPropertyDescriptor(globalThis, 'OfflineAudioContext')
   const file = new File([await readFile('public/demo-en.mp3')], 'demo-en.mp3')
   try {
-    for (const [lead, tail, trusted, peak, trim] of [
+    for (const [lead, tail, trusted, peak, trim, extra] of [
       [576, 576, true, 4298, true],
       [1105, 47, true, 4298, true],
       [0, 0, true, 4298, false],
       [576, 576, false, 4298, false],
       [576, 576, true, 8200, false],
       [576, 576, true, 100, false],
+      // Do not infer a cut from a decoder spike, equal peaks or a damaged window.
+      [576, 576, true, 4298, false, [0, -1.5]],
+      [576, 576, true, 4298, false, [0, -1]],
+      [576, 576, true, 4298, false, [4600, -1]],
+      [576, 576, true, 4298, false, [4900, -1]],
+      [576, 576, true, 4298, false, [5, NaN]],
+      [576, 576, true, 4298, true, [600, -0.25]],
     ] as const) {
       const data = new Float32Array(720000 + lead + tail)
       data[lead] = 0.25
       data[lead + peak] = 1
       data[lead + 719999] = -0.25
+      if (extra) data[extra[0]] = extra[1]
       Object.defineProperty(globalThis, 'OfflineAudioContext', {
         configurable: true,
         value: class {
