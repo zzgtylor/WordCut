@@ -1,3 +1,4 @@
+import { appShell } from './scripts/appShell'
 import { edgeModels } from './scripts/edgeModels'
 import { defineConfig } from 'vite'
 import { chosenModels, onlyChosenModels } from './scripts/chosenModels'
@@ -14,7 +15,7 @@ export default defineConfig({
     __WORDCUT_LOCAL_METRICS__: false,
     __WORDCUT_MODELS__: JSON.stringify(chosenModels()),
   },
-  plugins: [localMetrics(), onlyChosenModels(), edgeModels(), contentPolicy()],
+  plugins: [localMetrics(), onlyChosenModels(), edgeModels(), contentPolicy(), appShell()],
   optimizeDeps: { exclude: ['onnxruntime-web'] },
   worker: {
     format: 'es',
