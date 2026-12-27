@@ -110,3 +110,18 @@ test('the cloud API fails closed and cannot be called cross-site, even with a va
   const logout = await one('lock', { method: 'POST', headers: { ...origin, cookie } })
   assert.match(logout.headers.get('set-cookie')!, /Max-Age=0/)
 })
+
+test('a local launch form uses a one-way POST and redirects without a credential in the URL',async()=>{
+  const post=(code:string,origin='null',mode='navigate')=>cloudGateway(new Request(site+'/api/cloud/connect',{method:'POST',
+    headers:{origin,'Sec-Fetch-Mode':mode,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({code})}),{WORDCUT_ACCESS:secret})
+  assert.equal((await post(secret,'https://other.test')).status,403)
+  assert.equal((await post(secret,'null','cors')).status,403)
+  assert.equal((await post('a'.repeat(3000))).status,413)
+  assert.equal((await post('no')).status,401)
+  const result=await post(secret)
+  assert.equal(result.status,303)
+  assert.equal(result.headers.get('location'),'/')
+  const set=result.headers.get('set-cookie')!
+  assert.ok(set.includes('HttpOnly')&&set.includes('Secure')&&!set.includes(secret))
+  assert.match(result.headers.get('cache-control')!,/no-store/)
+})

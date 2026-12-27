@@ -109,3 +109,163 @@ test('the cloud speech window is mono 16k audio and the response applies real ti
     first: { text: 'He', start: 0.5, end: 0.68 },
   })
 })
+
+import type { Page } from '@playwright/test'
+import { openMovie } from './studioHelpers'
+
+async function capture(page:Page, path:string) {
+  await page.evaluate(()=>document.fonts.ready)
+  await page.screenshot({path,animations:'disabled'})
+}
+
+test('the command menu, chapters, saved cuts and delivery zip work in a real editing session', async ({page},info)=>{
+  await page.goto('./')
+  await button(page,'Export').waitFor()
+  await page.keyboard.press('Control+k')
+  const field=page.getByRole('searchbox')
+  await expect(field).toBeFocused()
+  await field.fill('00:07')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.keyboard.press('m')
+  const dialog=page.getByRole('dialog')
+  const name=dialog.getByLabel('Chapter name')
+  await name.fill('A new start')
+  await button(page,'Save chapter').click()
+  await expect(dialog).toHaveCount(0)
+  await button(page,'Saved versions').click()
+  await dialog.getByLabel('Version name').fill('Short intro')
+  await button(page,'Save version').click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('.draft-btn.saved')).toBeVisible()
+  await page.reload()
+  await button(page,'Chapters').click()
+  await expect(dialog).toContainText('A new start')
+  await capture(page,info.outputPath('chapters.png'))
+  await dialog.getByRole('button',{name:'Remove A new start'}).click()
+  await expect(dialog).toHaveCount(0)
+  await button(page,'Saved versions').click()
+  await dialog.getByRole('button',{name:'Restore Short intro'}).click()
+  await expect(dialog).toHaveCount(0)
+  await button(page,'Undo').click()
+  await button(page,'Chapters').click()
+  await expect(dialog).not.toContainText('A new start')
+  await page.keyboard.press('Escape')
+  await button(page,'Redo').click()
+  await button(page,'Export').click()
+  const pending=page.waitForEvent('download')
+  await button(page,'Transcript & captions ZIP').click()
+  const zip=await readFile(await (await pending).path())
+  expect(zip.readUInt32LE()).toBe(0x04034b50)
+  const text=zip.toString('utf8')
+  for(const part of ['chapters.txt','A new start','captions.srt','captions.vtt','transcript.txt'])expect(text).toContain(part)
+  expect(text).not.toContain('wordcut-edl')
+})
+
+test('the responsive workspace keeps the main actions visible and unclipped',async({page},info)=>{
+  const errors:string[]=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.goto('./')
+  await button(page,'Import').waitFor()
+  for(const locale of ['en','zh']){
+    if(locale==='zh'){
+      await button(page,'Switch to Chinese').click()
+      await expect(button(page,'切换至英语')).toBeEnabled()
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+    }
+    for(const [width,height] of [[1440,900],[1280,720],[1024,700],[768,960],[390,844],[320,620]]){
+      await page.setViewportSize({width,height})
+      await page.evaluate(()=>new Promise<void>(ok=>requestAnimationFrame(()=>requestAnimationFrame(()=>ok()))))
+      await capture(page,info.outputPath(locale+'-'+width+'.png'))
+      const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1)
+      expect.soft(overflow,locale+width).toBe(false)
+      const blocked=await page.locator('header button,header a,.studio-rail button,.mobile-studio, .edit-bar button').evaluateAll(nodes=>nodes.filter(node=>{
+        const {left,top,width,height}=node.getBoundingClientRect()
+        if(!width||!height)return false
+        return !node.contains(document.elementFromPoint(left+width/2,top+height/2))
+      }).map(node=>node.getAttribute('aria-label')||node.textContent))
+      expect.soft(blocked,locale+width).toEqual([])
+    }
+  }
+  expect(errors).toEqual([])
+})
+test('video preview, dialogs and commands fit the studio at desktop and phone widths',async({page},info)=>{
+  await openMovie(page)
+  await page.setViewportSize({width:1440,height:900})
+  await capture(page,info.outputPath('movie-desktop.png'))
+  await button(page,'Commands').click()
+  await capture(page,info.outputPath('commands.png'))
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({width:390,height:844})
+  await capture(page,info.outputPath('movie-mobile.png'))
+  await button(page,'Commands').click()
+  await page.getByRole('searchbox').fill('versions')
+  await page.keyboard.press('Enter')
+  await expect(page.getByLabel('Version name')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await button(page,'Export').click()
+  await expect(button(page,'Transcript & captions ZIP')).toBeVisible()
+  await capture(page,info.outputPath('export-mobile.png'))
+})
+test('an authorized user must explicitly initiate every cloud job, including after a reconnect',async({page},info)=>{
+  test.skip(process.env.WORDCUT_CLOUD!=='1','private cloud build')
+  const events:string[]=[]
+  let authorized=false
+  await page.route('**/api/cloud/**',async route=>{
+    const req=route.request()
+    const action=req.url().split('/').pop()!
+    events.push(action)
+    if(action==='unlock'){
+      expect(req.method()).toBe('POST')
+      expect(req.headers().authorization).toBe('Bearer '+'test-'.repeat(9))
+      authorized=true
+    }
+    if(action==='lock')authorized=false
+    if(action==='quota')return route.fulfill({json:{state:'available',remaining:498,reserve:125}})
+    if(action==='session'&&!authorized)return route.fulfill({status:401,json:{}})
+    return route.fulfill({json:{ok:true,ready:true}})
+  })
+  const sent:string[]=[]
+  await page.routeWebSocket('**/api/cloud/run',socket=>{
+    socket.onMessage(msg=>{
+      if(typeof msg==='string'&&msg.startsWith('{')){
+        sent.push(msg)
+        socket.send(JSON.stringify({kind:'waiting',seconds:4}))
+        socket.send(JSON.stringify({kind:'ready'}))
+      }else if(typeof msg!=='string'){
+        socket.send(JSON.stringify({kind:'ack'}))
+      }else if(msg==='finish'){
+        socket.send(JSON.stringify({kind:'processing'}))
+        socket.send(JSON.stringify({kind:'error',code:'busy'}))
+      }
+    })
+  })
+  await page.goto('./')
+  await button(page,'Cloud processing').click()
+  const dialog=page.getByRole('dialog')
+  await dialog.getByLabel('Access code').fill('test-'.repeat(9))
+  await button(page,'Connect').click()
+  await expect(dialog).toContainText('498')
+  await page.keyboard.press('Escape')
+  await button(page,'Import').click()
+  await dialog.locator('input[type=file]').first().setInputFiles('public/voice/before.wav')
+  await expect(dialog).toContainText('before.wav')
+  await capture(page,info.outputPath('cloud-import.png'))
+  expect(sent.length).toBe(0)
+  await button(page,'Upload & transcribe').click()
+  await expect(dialog.getByRole('alert')).toContainText('busy')
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).not.toContain('before.wav')
+  await page.keyboard.press('Escape')
+  await button(page,'Export').click()
+  await expect(button(page,'Upload & render')).toBeVisible()
+  await capture(page,info.outputPath('cloud-export.png'))
+  await page.keyboard.press('Escape')
+  await button(page,'Cloud processing').click()
+  await button(page,'Disconnect').click()
+  await expect(dialog.getByLabel('Access code')).toBeVisible()
+  expect(events.filter(x=>x==='lock')).toHaveLength(1)
+  expect(sent).toHaveLength(1)
+  const leaked=await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage,location.href]).includes('test-'.repeat(9)))
+  expect(leaked).toBe(false)
+})
