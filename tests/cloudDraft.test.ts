@@ -1,0 +1,99 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { cloudGateway, type Bindings } from '../cloud/worker'
+import { type DraftSpace } from '../cloud/store'
+import { readDraft, saveDraft, deleteDraft, type DraftFetch, details } from '../src/cloudDraft'
+import { DRAFT_PART, DRAFT_LIMIT } from '../src/draftProtocol'
+
+const origin='https://studio.test'
+const endpoint='/api/cloud/drafts'
+async function space(){
+ const files=new Map<string,{body:ArrayBuffer;expiration:number}>()
+ const db:DraftSpace={
+   async put(k,body,{expiration}){files.set(k,{body,expiration})},
+   async get(k){return files.get(k)?.body??null},
+   async delete(k){files.delete(k)}
+ }
+ const env:Bindings={WORDCUT_ACCESS:'example-'.repeat(5),DRAFTS:db}
+ const call=(path:string,init:RequestInit)=>cloudGateway(new Request(origin+path,init),env)
+ const cookie=(await call('/api/cloud/unlock',{method:'POST',headers:{origin,Authorization:'Bearer '+env.WORDCUT_ACCESS}})).headers.get('set-cookie')!.split(';')[0]
+ const log:string[]=[]
+ const request=(user=true):DraftFetch=>async(path,init)=>{
+   assert.equal(path,endpoint)
+   const headers=new Headers(init.headers)
+   log.push(path+JSON.stringify([...headers]))
+   headers.set('Origin',origin)
+   if(user)headers.set('cookie',cookie)
+   const response=await call(path,{...init,headers})
+   assert.match(response.headers.get('cache-control')!,/no-store/)
+   return response
+ }
+ return {files,log,request,call,cookie}
+}
+const noop=()=>{}
+test('one explicit save encrypts each piece independently, permits device transfer and expires at 24 hours',async()=>{
+ const {files,log,request}=await space()
+ const signal=new AbortController().signal
+ const original=new Blob(['UNIQUE private project',new Uint8Array(DRAFT_PART),'private word 2'])
+ const now=Math.floor(Date.now()/1000)
+ const receipt=await saveDraft(original,signal,noop,request())
+ const {expires,size}=details(receipt.code)
+ assert.ok(expires>=now+86400&&expires<=Math.floor(Date.now()/1000)+86400)
+ assert.equal(size,original.size)
+ assert.equal(files.size,2)
+ const rawKey=receipt.code.split('.').at(-1)!
+ assert.equal(log.some(s=>s.includes(rawKey)),false)
+ for(const [path,{body,expiration}] of files){
+   assert.equal(expiration,expires)
+   assert.ok(!path.includes(rawKey))
+   assert.ok(!Buffer.from(body).includes('private'))
+ }
+ const opened=await readDraft(' '+receipt.code+' ',signal,noop,request(false))
+ assert.equal(opened.size,original.size)
+ assert.ok(Buffer.from(await opened.arrayBuffer()).equals(Buffer.from(await original.arrayBuffer())))
+ const bad=receipt.code.slice(0,-43)+(rawKey[0]==='A'?'B':'A')+rawKey.slice(1)
+ await assert.rejects(readDraft(bad,signal,noop,request()),/damaged/)
+ const part=[...files.values()][0]
+ new Uint8Array(part.body)[13]^=1
+ await assert.rejects(readDraft(receipt.code,signal,noop,request()),/damaged/)
+ await assert.rejects(deleteDraft(receipt.code,signal,request(false)),/locked/)
+ assert.equal(files.size,2)
+ await deleteDraft(receipt.code,signal,request())
+ assert.equal(files.size,0)
+ await assert.rejects(readDraft(receipt.code,signal,noop,request(false)),/missing/)
+})
+test('tickets are explicit, bounded and cannot be extended, forged or used across origins',async(t)=>{
+ const {files,request,call,cookie}=await space()
+ for(const size of ['0','NaN',String(DRAFT_LIMIT+1)]){
+  assert.equal((await request()(endpoint,{method:'POST',headers:{'X-WordCut-Size':size}})).status,400)
+ }
+ const init={method:'POST',headers:{'X-WordCut-Size':'15'}}
+ assert.equal((await request(false)(endpoint,init)).status,401)
+ assert.equal((await call(endpoint,{...init,headers:{...init.headers,cookie,origin:'https://foreign.example'}})).status,403)
+ const {ticket}=await (await request()(endpoint,init)).json()
+ const part={'X-WordCut-Draft':ticket,'X-WordCut-Part':'0'}
+ assert.equal((await request()(endpoint,{method:'PUT',headers:part,body:'x'})).status,400)
+ assert.equal((await request()(endpoint,{method:'GET',headers:{...part,'X-WordCut-Part':'1'}})).status,400)
+ assert.equal((await request(false)(endpoint,{method:'GET',headers:{...part,'X-WordCut-Draft':ticket+'a'}})).status,403)
+ assert.equal(files.size,0)
+ const ac=new AbortController()
+ const receipt=await saveDraft(new Blob(['speech']),ac.signal,noop,request())
+ const time=details(receipt.code).expires
+ t.mock.method(Date,'now',()=>time*1000)
+ await assert.rejects(readDraft(receipt.code,ac.signal,noop,request(false)),/expired/)
+ assert.equal((await request(false)(endpoint,{method:'GET',headers:part})).status,410)
+})
+test('cancelled and interrupted uploads never produce a recovery code or leave completed chunks behind',async()=>{
+ const {files,request,log}=await space()
+ const c=new AbortController()
+ const original=new Blob([new Uint8Array(DRAFT_PART+5)])
+ await assert.rejects(saveDraft(original,c.signal,()=>c.abort(),request()),{name:'AbortError'})
+ assert.equal(files.size,0)
+ await assert.rejects(saveDraft(new Blob([]),new AbortController().signal,noop,request()),/limit/)
+ const before=log.length
+ for(const wrong of ['','https://other/site','WC1.','A'.repeat(300)])assert.throws(()=>details(wrong),/code/)
+ assert.equal(log.length,before)
+ const unreliable:DraftFetch=(path,init)=>init.method==='PUT'?Promise.resolve(new Response('',{status:503})):request()(path,init)
+ await assert.rejects(saveDraft(original,new AbortController().signal,noop,unreliable),/storage/)
+ assert.equal(files.size,0)
+})
