@@ -1,3 +1,4 @@
+import { draftEndpoint, type DraftSpace } from './store'
 import { currentQuota } from './browser'
 import { JOB_SECONDS } from '../src/cloudProtocol'
 import { startSession, type CloudBindings } from './session'
@@ -48,6 +49,7 @@ async function sessionValue(key: string, origin: string, until: number) {
 
 export type Bindings = Partial<CloudBindings> & {
   WORDCUT_ACCESS?: string
+  DRAFTS?: DraftSpace
   ASSETS?: { fetch: (r: Request) => Promise<Response> }
 }
 export async function cloudGateway(req: Request, env: Bindings) {
@@ -55,7 +57,7 @@ export async function cloudGateway(req: Request, env: Bindings) {
   const action = pathname.slice('/api/cloud/'.length)
   if (
     pathname !== '/api/cloud/' + action ||
-    !['health', 'unlock', 'lock', 'session', 'run', 'quota'].includes(action)
+    !['health', 'unlock', 'lock', 'session', 'run', 'quota', 'connect', 'drafts'].includes(action)
   )
     return response({}, 404)
   const key = env.WORDCUT_ACCESS
@@ -69,6 +71,45 @@ export async function cloudGateway(req: Request, env: Bindings) {
   }
   if (action === 'lock') return response({ ok: true }, 200, setCookie('', 0))
   const now = Math.floor(Date.now() / 1000)
+  if (action === 'connect') {
+    // A private local launcher posts to this exact URL. Never place a credential in
+    // a query, link, cookie readable by JS, browser history or the redirect target.
+    if (
+      req.method !== 'POST' ||
+      req.headers.get('origin') !== 'null' ||
+      req.headers.get('sec-fetch-mode') !== 'navigate' ||
+      req.headers.get('content-type')?.split(';')[0] !== 'application/x-www-form-urlencoded'
+    )
+      return response({}, 403)
+    if (!req.body || Number(req.headers.get('content-length')) > 1024) return response({}, 413)
+    const reader = req.body.getReader()
+    const bytes = new Uint8Array(1024)
+    let offset = 0
+    try {
+      while (true) {
+        const { value, done } = await reader.read()
+        if (done) break
+        if (offset + value.length > bytes.length) {
+          await reader.cancel()
+          return response({}, 413)
+        }
+        bytes.set(value, offset)
+        offset += value.length
+      }
+    } finally {
+      reader.releaseLock()
+    }
+    const code = new URLSearchParams(new TextDecoder().decode(bytes.subarray(0, offset))).get('code') ?? ''
+    if (!(await equal(code, key))) return response({}, 401)
+    return response({}, 303, {
+      Location: '/',
+      ...setCookie(await sessionValue(key, origin, now + lifetime), lifetime),
+    })
+  }
+  if (action === 'drafts') {
+    if (req.method === 'GET') return draftEndpoint(req, env.DRAFTS, key, origin)
+    if (req.headers.get('origin') !== origin) return response({}, 403)
+  }
   if (action === 'unlock') {
     if (!(await equal(req.headers.get('authorization') ?? '', 'Bearer ' + key))) return response({}, 401)
     return response({ ok: true }, 200, setCookie(await sessionValue(key, origin, now + lifetime), lifetime))
@@ -87,12 +128,13 @@ export async function cloudGateway(req: Request, env: Bindings) {
     !(await equal(ticket, await sessionValue(key, origin, until)))
   )
     return response({}, 401)
+  if (action === 'drafts') return draftEndpoint(req, env.DRAFTS, key, origin)
   if (action === 'quota') {
     if (req.method !== 'GET') return response({}, 405)
     if (!env.BROWSER) return response({}, 503)
     return response(await currentQuota(env.BROWSER, JOB_SECONDS + 5))
   }
-  if (action === 'session') return response({ ok: true, ready })
+  if (action === 'session') return response({ ok: true, ready, drafts: !!env.DRAFTS })
   if (req.method !== 'GET' || req.headers.get('upgrade')?.toLowerCase() !== 'websocket')
     return response({}, 426)
   if (!env.BROWSER || !env.AI) return response({}, 503)
