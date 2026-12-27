@@ -1,4 +1,5 @@
 import {
+  validLabel,
   paragraphs,
   buildPlan,
   TAIL_LIMIT,
@@ -77,6 +78,7 @@ export function validateArrangement(doc: Arrangement, durations: number[]) {
       !t.speaker.trim() ||
       typeof t.deleted !== 'boolean' ||
       (t.kind !== 'word' && t.kind !== 'pause') ||
+      (t.chapter!==undefined && (t.kind!=='word'||t.mediaOnly||!validLabel(t.chapter))) ||
       typeof t.text !== 'string' ||
       (t.kind === 'word' ? !t.text.trim() : t.text !== '') ||
       (t.keepSide !== undefined &&

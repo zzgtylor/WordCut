@@ -94,7 +94,7 @@ export function correctDuration(history: History, saved: number, actual: number,
         ? { ...patch, indices: [...patch.indices, lastIndex + 1] }
         : patch
     }
-    return { tokens: next, undo: undo.map(rename), redo: redo.map(rename) }
+    return { ...history, tokens: next, undo: undo.map(rename), redo: redo.map(rename) }
   }
 
   // Returning to the original decoder can remove a previously appended,
@@ -106,7 +106,7 @@ export function correctDuration(history: History, saved: number, actual: number,
         : patch
     }
     return correctDuration(
-      { tokens: tokens.slice(0, -1), undo: undo.map(trim), redo: redo.map(trim) },
+      { ...history, tokens: tokens.slice(0, -1), undo: undo.map(trim), redo: redo.map(trim) },
       last.start,
       actual,
       false,

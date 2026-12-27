@@ -1,5 +1,6 @@
 import { validateArrangement, sequenceLength, fromTrack } from './sequence'
-import { applySplice, TAIL_LIMIT, type History, type Patch, type Token } from './edl'
+import { MAX_VERSIONS, versionFor } from './studio'
+import { validLabel, applySplice, TAIL_LIMIT, type History, type Patch, type Token } from './edl'
 import { storageState } from './storage'
 import { tr, type Language } from './i18n'
 import { fingerprint, validCorrection, type Track } from './project'
@@ -415,7 +416,8 @@ async function keepOriginals(
 
 // Completing a preview or correcting an old duration can replace word geometry. Ordinary edits rewrite
 // just the mutable flags, speaker references, text corrections and the undo/redo log.
-function snapshot({ tokens, undo, redo, sequence }: History) {
+function snapshot({ tokens, undo, redo, sequence, versions }: History) {
+  const chapters:[number,string][]=[]
   const deleted = new Uint8Array(tokens.length),
     speakers = new Uint32Array(tokens.length)
   const names = new Map<string, number>(),
@@ -430,8 +432,9 @@ function snapshot({ tokens, undo, redo, sequence }: History) {
     if (t.keep !== undefined) gaps.push([i, t.keep])
     if (t.kind === 'word' && t.originalText !== undefined) corrections.push([i, t.text])
     if (t.unsure) unsure.push(i)
+    if (t.chapter) chapters.push([i,t.chapter])
   }
-  return { deleted, speakers, names: [...names.keys()], gaps, corrections, unsure, undo, redo, sequence }
+  return { deleted, speakers, names: [...names.keys()], gaps, corrections, unsure, undo, redo, sequence, chapters, versions }
 }
 type Snapshot = ReturnType<typeof snapshot>
 function unpack(tokens: Token[], state: Snapshot, meta: DraftSummary): History {
@@ -478,6 +481,17 @@ function unpack(tokens: Token[], state: Snapshot, meta: DraftSummary): History {
     if (!furthest || t.end > furthest.end) furthest = t
     t.speaker = speaker
     t.deleted = !t.protected && !!state.deleted[i]
+  }
+  if(state.chapters!==undefined){
+    if(!Array.isArray(state.chapters)||state.chapters.length>tokens.length)throw damaged()
+    for(const [i,title] of state.chapters){
+      if(!Number.isInteger(i)||tokens[i]?.kind!=='word'||tokens[i].mediaOnly||tokens[i].chapter||!validLabel(title)) throw damaged()
+      tokens[i].chapter=title
+    }
+  }
+  if(state.versions!==undefined){
+    if(!Array.isArray(state.versions)||state.versions.length>MAX_VERSIONS||partial)throw damaged()
+    for(const version of state.versions)versionFor(version,meta.sources??[meta])
   }
   if (partial) checkPartial(tokens, meta.duration, partial.seconds)
   for (const [i, text] of state.corrections ?? []) {
@@ -536,10 +550,12 @@ function unpack(tokens: Token[], state: Snapshot, meta: DraftSummary): History {
         (i) =>
           Number.isInteger(i) &&
           tokens[i] &&
-          (p.type === 'rename' || p.type === 'correct' || !tokens[i].protected),
+          (p.type === 'rename' || p.type === 'correct' || p.type === 'chapter' || !tokens[i].protected),
       ) &&
       (p.type === 'toggle' ||
         (p.type === 'rough' && validRough(p)) ||
+        (p.type==='chapter' && p.indices.length===1 && tokens[p.indices[0]].kind==='word' &&
+          (p.from===''||validLabel(p.from))&&(p.to===''||validLabel(p.to))) ||
         (p.type === 'correct' &&
           p.indices.length === 1 &&
           tokens[p.indices[0]].kind === 'word' &&
@@ -605,6 +621,7 @@ function unpack(tokens: Token[], state: Snapshot, meta: DraftSummary): History {
   verifyStack(redo, false)
   const history: History = {
     tokens: current,
+    ...(state.versions?{versions:state.versions}:{}),
     undo,
     redo,
     ...(state.sequence ? { sequence: state.sequence } : {}),

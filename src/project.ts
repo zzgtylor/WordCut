@@ -1,5 +1,5 @@
 import { validateArrangement } from './sequence'
-import { initial, tokenize, punctuationOnly, type Word, type Token, type Span } from './edl'
+import { validLabel, initial, tokenize, punctuationOnly, type Word, type Token, type Span } from './edl'
 import { tr } from './i18n'
 import { digestBlob } from './mediaHash'
 import type { AudioSource } from './source'
@@ -266,6 +266,10 @@ export function openDocument(
       if (typeof saved.originalText !== 'string' || !saved.originalText.trim() || !validCorrection(t.text))
         throw invalid()
       t.originalText = saved.originalText
+    }
+    if(saved.chapter!==undefined){
+      if(t.kind!=='word'||!validLabel(saved.chapter))throw invalid()
+      t.chapter=saved.chapter
     }
     if (t.protected) return
     t.deleted = saved.deleted

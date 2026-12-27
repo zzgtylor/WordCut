@@ -14,7 +14,13 @@ export interface Word {
   end: number
   speaker: string
 }
+export function validLabel(label:unknown):label is string {
+  return typeof label==='string' && !!label && label===label.trim() &&
+    label.length<=120 && !/[\p{Cc}\u2028\u2029]/u.test(label)
+}
 export interface Token extends Word {
+  /** A named chapter travels with the word, even through a structural edit. */
+  chapter?: string
   kind: 'word' | 'pause'
   deleted: boolean
   /** Keep recognition and spelling corrections separate from media edits. */
@@ -339,6 +345,7 @@ export type SplicePatch = {
   next: Span[]
 }
 export type Patch =
+  | { type: 'chapter'; indices: [number]; from: string; to: string }
   | SplicePatch
   | (RoughCut & { prior: (number | null)[] })
   | { type: 'toggle'; indices: number[] }
@@ -346,8 +353,10 @@ export type Patch =
   /** The same text on both sides confirms a word that recognition was unsure about. */
   | { type: 'correct'; indices: number[]; from: string; to: string }
   | { type: 'rename'; indices: number[]; from: string; to: string }
-export type History = { tokens: Token[]; undo: Patch[]; redo: Patch[]; sequence?: Span[] }
+export type SavedCut = { name:string; createdAt:number; hashes:string[]; document:Arrangement }
+export type History = { tokens: Token[]; undo: Patch[]; redo: Patch[]; sequence?: Span[]; versions?:SavedCut[] }
 export type Edit =
+  | { type: 'chapter'; index:number; label:string }
   | (RoughCut & { threshold?: number; confirmedGaps?: number[] })
   | { type: 'compose'; document: Arrangement; focus?: number; undoFocus?: number }
   | { type: 'reset'; tokens: Token[] }
@@ -367,6 +376,12 @@ function patchFor(
   tokens: Token[],
   action: Exclude<Edit, { type: 'reset' | 'complete' | 'undo' | 'redo' | 'compose' }>,
 ): Patch | null {
+  if(action.type==='chapter'){
+    const word=tokens[action.index]
+    const to=action.label.trim()
+    if(word?.kind!=='word'||word.deleted||word.mediaOnly||(to&&!validLabel(to))||to===(word.chapter??''))return null
+    return {type:'chapter', indices:[action.index],from:word.chapter??'',to}
+  }
   if (action.type === 'correct') {
     const token = tokens[action.index]
     const to = action.to.trim()
@@ -500,6 +515,7 @@ export function edit(h: History, action: Edit): History {
   if (patch.type === 'splice') {
     const sequence = backwards ? patch.previous : patch.next
     return {
+      ...(h.versions ? {versions:h.versions} : {}),
       tokens: applySplice(h.tokens, patch, backwards),
       undo,
       redo,
@@ -519,7 +535,11 @@ export function edit(h: History, action: Edit): History {
   patch.indices.forEach((i, j) => {
     const t = tokens[i]
     if (!t) return
-    if (patch.type === 'correct' && patch.from === patch.to) {
+    if(patch.type==='chapter'){
+      const chapter=backwards ? patch.from:patch.to
+      const {chapter:_,...rest}=t
+      tokens[i]=chapter?{...rest,chapter}:rest
+    } else if (patch.type === 'correct' && patch.from === patch.to) {
       const { unsure: _, ...rest } = t
       tokens[i] = backwards ? { ...rest, unsure: true } : rest
     } else if (patch.type === 'correct') {
@@ -535,7 +555,7 @@ export function edit(h: History, action: Edit): History {
       else setGap(i, backwards ? patch.prior[j] : patch.keep)
     }
   })
-  return { tokens, undo, redo, ...(h.sequence ? { sequence: h.sequence } : {}) }
+  return { tokens, undo, redo, ...(h.versions ? {versions:h.versions} : {}), ...(h.sequence ? { sequence: h.sequence } : {}) }
 }
 
 export const fmt = (seconds: number, tenth = false) => {

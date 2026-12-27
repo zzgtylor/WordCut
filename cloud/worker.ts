@@ -1,0 +1,65 @@
+import { startSession, type CloudBindings } from './session'
+
+const lifetime = 7*86400
+const cookieName='__Host-wc_session'
+const encoder=new TextEncoder()
+const response=(value:object,status=200,headers:Record<string,string>={})=>
+  Response.json(value,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',...headers}})
+function setCookie(value:string,seconds:number){
+ return {'Set-Cookie':cookieName+'='+value+'; Max-Age='+seconds+'; Path=/; Secure; HttpOnly; SameSite=Strict'}
+}
+async function mac(key:string,data:string) {
+ const material=await crypto.subtle.importKey('raw',encoder.encode(key),{name:'HMAC',hash:'SHA-256'},false,['sign'])
+ return new Uint8Array(await crypto.subtle.sign('HMAC',material,encoder.encode(data)))
+}
+async function equal(a:string,b:string){
+ if(a.length!==b.length)return false
+ const actual=await crypto.subtle.digest('SHA-256',encoder.encode(a))
+ const expected=await crypto.subtle.digest('SHA-256',encoder.encode(b))
+ let diff=0
+ const x=new Uint8Array(actual), y=new Uint8Array(expected)
+ for(let i=0;i<x.length;i++)diff|=x[i]^y[i]
+ return diff===0
+}
+async function sessionValue(key:string,origin:string,until:number){
+ const sig=await mac(key,'wordcut/v1 '+origin+' '+until)
+ return until+'.'+Array.from(sig,b=>b.toString(16).padStart(2,'0')).join('')
+}
+
+export type Bindings=Partial<CloudBindings> & {WORDCUT_ACCESS?:string; ASSETS?:{fetch:(r:Request)=>Promise<Response>}}
+export async function cloudGateway(req:Request,env:Bindings){
+ const {pathname,origin}=new URL(req.url)
+ const action=pathname.slice('/api/cloud/'.length)
+ if(pathname!=='/api/cloud/'+action||!['health','unlock','lock','session','run'].includes(action))return response({},404)
+ const key=env.WORDCUT_ACCESS
+ const configured=!!key && key.length>=32
+ const ready=configured&&!!env.BROWSER&&!!env.AI
+ if(action==='health')return response({studio:true,ready})
+ if(!key||!configured)return response({},503)
+ if(action==='unlock'||action==='lock'||action==='run'){
+   if(req.headers.get('origin')!==origin)return response({},403)
+   if(action!=='run'&&req.method!=='POST')return response({},405)
+ }
+ if(action==='lock')return response({ok:true},200,setCookie('',0))
+ const now=Math.floor(Date.now()/1000)
+ if(action==='unlock'){
+   if(!await equal(req.headers.get('authorization')??'','Bearer '+key))return response({},401)
+   return response({ok:true},200,setCookie(await sessionValue(key,origin,now+lifetime),lifetime))
+ }
+ const ticket=req.headers.get('cookie')?.split(/;\s*/).find(c=>c.startsWith(cookieName+'='))?.slice(cookieName.length+1)??''
+ const until=Number(ticket.split('.')[0])
+ if(!Number.isSafeInteger(until)||until<=now||until>now+lifetime||
+   !await equal(ticket,await sessionValue(key,origin,until)))return response({},401)
+ if(action==='session')return response({ok:true,ready})
+ if(req.method!=='GET'||req.headers.get('upgrade')?.toLowerCase()!=='websocket')return response({},426)
+ if(!env.BROWSER||!env.AI)return response({},503)
+ return startSession({BROWSER:env.BROWSER,AI:env.AI},origin)
+}
+
+export default {
+ async fetch(req:Request,env:Bindings){
+   const url=new URL(req.url)
+   if(url.pathname.startsWith('/api/cloud/'))return cloudGateway(req,env)
+   return env.ASSETS?.fetch(req) ?? response({},404)
+ }
+}
