@@ -597,7 +597,11 @@ async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progre
       file.size <= 24 * MiB &&
       duration < 300 &&
       duration * outputRate(sampleRate) * numberOfChannels * 4 <= 72 * MiB
-    if (small && (!v || !canDecode) && typeof OfflineAudioContext !== 'undefined') {
+    // Native Web Audio divides positive signed PCM by 32767 in some engines.
+    // Use the same exact PCM reader as the CLI for unresampled WAVE files.
+    const pcm = format === m.WAVE && canDecode && (await audioTrack.getCodec())?.startsWith('pcm-')
+    const directPcm = pcm && outputRate(sampleRate) === sampleRate
+    if (small && !directPcm && (!v || !canDecode) && typeof OfflineAudioContext !== 'undefined') {
       try {
         const buffer = await decodeSmall(
           file,
@@ -615,7 +619,6 @@ async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progre
         )
         // A PCM WAV has an exact sample count. Native resamplers may trim or
         // add a few frames. In that case read the original samples below.
-        const pcm = format === m.WAVE && canDecode && (await audioTrack.getCodec())?.startsWith('pcm-')
         const exact =
           buffer.sampleRate === outputRate(sampleRate) &&
           buffer.length === Math.round(duration * buffer.sampleRate)
