@@ -56,3 +56,15 @@ test('the container build includes each Studio HTML entry', async () => {
     assert.ok(inputs.includes(file), file + ' missing from Docker build')
   }
 })
+
+test('the local Studio image only uses shared cloud types and declares all offline build inputs', () => {
+  assert.doesNotMatch(read('src/CloudDialog.tsx'), /['"]\.\.\/cloud\//)
+  const allowed = read('.dockerignore').split(/\r?\n/)
+  const plugins = [...read('vite.config.ts').matchAll(/from ['"]\.\/(scripts\/[\w-]+)['"]/g)].map(
+    ([, path]) => path + '.ts',
+  )
+  for (const file of [...plugins, 'scripts/service-worker.js', 'scripts/python-engine.mjs']) {
+    assert.ok(allowed.includes('!' + file), file + ' not explicitly included in Docker context')
+    assert.ok(existsSync(file), file)
+  }
+})
