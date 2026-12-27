@@ -155,11 +155,11 @@ export function Tools({
           aria-label={tr('关闭工具', 'Close tools')}
         />
       )}
-      <aside className={opened ? 'opened' : ''} aria-label={tr('快捷剪辑', 'Quick edits')}>
+      <aside id="quick-edits" className={opened ? 'opened' : ''} aria-label={tr('快捷剪辑', 'Quick edits')}>
         <div className="tools-in">
           <div className="side-title">
             <button className="rough-start" onClick={() => rough({ threshold, keep, fillers: enabled })}>
-              <Sparkles size={17} /> {tr('AI Rough Cut · 一键智能粗剪', 'AI Rough Cut')}
+              <Sparkles size={17} /> {tr('一键智能粗剪', 'AI Rough Cut')}
               <ArrowUpRight size={17} />
             </button>
             <button className="icon mobile-tools" onClick={close} aria-label={tr('关闭', 'Close')}>

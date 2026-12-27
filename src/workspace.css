@@ -754,3 +754,160 @@
     transition: none;
   }
 }
+
+/* Let editors reclaim the inspector width without hiding the word tools or preview. */
+.panel-toggle {
+  display: none;
+}
+@media (min-width: 901px) {
+  .studio .workspace.focused {
+    --side: 0px;
+  }
+  .workspace.focused > aside {
+    display: none;
+  }
+  .workspace.focused:not(:has(> .video-preview)) .document {
+    --gutter: max(5vw, (100vw - var(--rail, 0px) - 940px) / 2);
+  }
+  .studio .panel-toggle {
+    display: inline-flex;
+    flex: none;
+    gap: 6px;
+    padding: 7px 10px;
+    margin-left: 9px;
+    font-size: 0.82rem;
+    font-weight: 580;
+    color: #5042a5;
+    background: #f1efff;
+    border: 1px solid #e5e0fb;
+    border-radius: 8px;
+  }
+  .studio .panel-toggle[aria-expanded='true'] {
+    color: #55596b;
+    border-color: var(--line);
+    background: white;
+  }
+  .studio .panel-toggle:hover {
+    color: var(--violet);
+    border-color: #c5bef0;
+  }
+  .studio .panel-toggle:focus-visible {
+    outline: 3px solid #a69af9;
+    outline-offset: 2px;
+  }
+  .studio aside .stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .studio .stats h3 {
+    grid-column: 1/-1;
+    margin: 0 0 2px;
+  }
+  .studio .stats > div {
+    flex-direction: column;
+    margin: 0;
+    gap: 3px;
+    font-size: 0.82rem;
+  }
+  .studio .stats > div:first-of-type {
+    align-items: flex-start;
+  }
+  .studio .stats > div:last-child {
+    align-items: flex-end;
+  }
+  .studio .stats :is(span, strong) {
+    font-size: 0.86rem;
+  }
+  @container quick-edits (max-height: 680px) {
+    .studio .stats h3 {
+      display: none;
+    }
+    .studio .stats {
+      padding-top: 11px;
+    }
+    .studio .tool-card {
+      padding-block: 10px;
+    }
+    .studio .studio-tools {
+      margin-bottom: 10px;
+    }
+    .studio .studio-tools button {
+      min-height: 34px;
+      flex-direction: row;
+      gap: 4px;
+    }
+    .studio .side-title {
+      height: 56px;
+    }
+    .studio .side-title .rough-start {
+      height: 35px;
+    }
+  }
+  @container quick-edits (max-height: 540px) {
+    .studio .tool-card {
+      padding-block: 8px;
+    }
+    .studio .stats {
+      padding-top: 8px;
+    }
+    .studio .side-title {
+      height: 49px;
+    }
+    .studio .studio-tools {
+      margin-bottom: 8px;
+    }
+    .studio .studio-tools button {
+      min-height: 31px;
+    }
+  }
+  @container quick-edits (max-width: 336px) and (max-height: 680px) {
+    .studio .studio-tools button svg {
+      display: none;
+    }
+  }
+  @container transcript (max-width: 710px) {
+    .studio .panel-toggle {
+      margin-left: 5px;
+      padding: 7px;
+    }
+    .studio .panel-toggle span {
+      display: none;
+    }
+    .studio .doc-actions {
+      gap: 1px;
+    }
+    .studio .doc-actions .sep {
+      margin-inline: 4px;
+    }
+    .studio .doc-title > span {
+      display: none;
+    }
+  }
+  @container transcript (max-width: 520px) {
+    .studio .doc-actions .sep {
+      display: none;
+    }
+    .studio .doc-actions .icon {
+      width: 30px;
+    }
+  }
+}
+
+@media (max-width: 740px) {
+  .studio .identity .logo {
+    font-size: 0;
+  }
+}
+@media (min-width: 1150px) and (max-width: 1280px) and (min-height: 560px) {
+  .studio .transport-left,
+  .studio .transport-right {
+    gap: 12px;
+  }
+  .studio .transport .zoom input[type='range'] {
+    width: 64px;
+  }
+  .studio .transport .range-open span {
+    display: none;
+  }
+}

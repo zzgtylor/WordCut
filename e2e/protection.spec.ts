@@ -113,6 +113,21 @@ for (const zh of [false, true])
       await expect(dialog(page).getByRole('heading')).toHaveText(
         zh ? '当前修改尚未保存' : 'Unsaved changes',
       )
+      await expect(page.locator('dialog[open]')).toHaveCount(1)
+      const blocked = await page.locator('.guard-actions button').evaluateAll((controls) =>
+        controls
+          .filter((el) => {
+            const rect = el.getBoundingClientRect()
+            const bounds = el.closest('dialog')!.getBoundingClientRect()
+            return (
+              rect.left < bounds.left ||
+              rect.right > bounds.right ||
+              !el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+            )
+          })
+          .map((el) => el.textContent),
+      )
+      expect(blocked).toEqual([])
       await page.screenshot({ path: info.outputPath(zh ? 'saving-zh.png' : 'saving-en.png') })
       await button(page, zh ? '取消切换' : 'Cancel switch').click()
       await expect(word(page, 1)).toHaveClass(/deleted/)

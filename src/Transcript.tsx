@@ -260,6 +260,8 @@ interface Props {
   pause: () => void
   apply: () => void
   travel: (t: 'undo' | 'redo') => void
+  showPanel: boolean
+  togglePanel: () => void
   openTools: () => void
   openHelp: () => void
   show: boolean
@@ -290,6 +292,8 @@ export function Transcript({
   pause,
   apply,
   travel,
+  showPanel,
+  togglePanel,
   openTools,
   openHelp,
   show,
@@ -713,6 +717,19 @@ export function Transcript({
           >
             <span className="toggle" />
             {tr('显示已删', 'Show cuts')}
+          </button>
+          <button
+            className="panel-toggle"
+            aria-label={tr('快捷剪辑', 'Quick edits')}
+            aria-controls="quick-edits"
+            aria-expanded={showPanel}
+            title={
+              showPanel ? tr('收起快捷剪辑', 'Hide quick edits') : tr('展开快捷剪辑', 'Show quick edits')
+            }
+            onClick={togglePanel}
+          >
+            <SlidersHorizontal size={16} aria-hidden="true" />
+            <span>{tr('快捷剪辑', 'Quick edits')}</span>
           </button>
           <button
             className="icon mobile-tools"

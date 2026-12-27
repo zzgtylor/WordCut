@@ -60,6 +60,8 @@ import './rough.css'
 import './onDevice.css'
 import './studio.css'
 import './document.css'
+// SaveGuard and the warning bar can appear before the drafts dialog is loaded.
+import './drafts.css'
 import './workspace.css'
 import { StudioRail } from './StudioRail'
 import { DialogHost } from './DialogHost'
@@ -175,6 +177,26 @@ function Editor({
   const [dirty, setDirty] = useState(!!project.unsaved)
   const cloud = useCloud()
   const [remote, setRemote] = useState(false)
+  // Only remember an explicit layout choice. Opening a cloud project should
+  // leave room for text and video even on a small laptop.
+  const [panel, setPanel] = useState<boolean | null>(() => {
+    try {
+      const setting = localStorage.getItem('wordcut:quick-edits')
+      return setting === 'open' ? true : setting === 'closed' ? false : null
+    } catch {
+      return null
+    }
+  })
+  const showPanel = panel ?? cloud.state !== 'connected'
+  function togglePanel() {
+    setPanel(!showPanel)
+    setHighlights(null)
+    try {
+      localStorage.setItem('wordcut:quick-edits', showPanel ? 'closed' : 'open')
+    } catch {
+      // Layout controls must still work in private sessions.
+    }
+  }
   const [hashError, setHashError] = useState('')
   const [switchTo, setSwitchTo] = useState<'import' | 'drafts' | null>(null)
   const [backup, setBackup] = useState(false)
@@ -962,7 +984,7 @@ function Editor({
           </div>
         )
       )}
-      <div className="workspace">
+      <div className={showPanel ? 'workspace' : 'workspace focused'}>
         {track.video && <VideoPreview track={track} p={p} plan={original ? uncut : edited} />}
         <Transcript
           locale={locale}
@@ -1042,6 +1064,8 @@ function Editor({
           seek={p.seek}
           pause={p.pause}
           openTools={() => setMobileTools(true)}
+          showPanel={showPanel}
+          togglePanel={togglePanel}
           openHelp={() => open('commands')}
         />
         <Tools
