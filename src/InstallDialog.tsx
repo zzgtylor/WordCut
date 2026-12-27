@@ -1,11 +1,20 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { MonitorDown, WifiOff } from 'lucide-react'
 import { Modal } from './Modal'
 import { tr } from './i18n'
 import { canPrompt, installed, installApp, offlineReady, prepare } from './installation'
 
 export function InstallDialog({ close }: { close: () => void }) {
-  const [ready, mark] = useState(offlineReady)
+  const [ready, mark] = useState(false)
+  useEffect(() => {
+    let closed = false
+    void offlineReady().then((cached) => {
+      if (cached && !closed) mark(true)
+    })
+    return () => {
+      closed = true
+    }
+  }, [])
   const [working, start] = useState(false)
   const [done, finish] = useState(installed)
   const [prompt, show] = useState(canPrompt)

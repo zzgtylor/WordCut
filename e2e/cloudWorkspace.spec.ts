@@ -1,3 +1,5 @@
+import { createServer } from 'node:https'
+import { execFileSync } from 'node:child_process'
 import { test, expect } from '@playwright/test'
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
@@ -10,52 +12,108 @@ import { cloudGateway, type Bindings } from '../cloud/worker'
 test.skip(process.env.WORDCUT_CLOUD !== '1', 'Isolated cloud build only')
 
 test('a local launcher submits a private form once with no access code in navigation URLs', async ({
-  page,
+  browser,
 }) => {
   const dir = await mkdtemp(join(tmpdir(), 'wordcut-test-'))
   const launcher = join(dir, 'launcher.html')
-  const origin = 'https://workspace.invalid'
   const code = 'example-only-'.repeat(3)
-  let submissions = 0
+  const key = join(dir, 'test.key'),
+    cert = join(dir, 'test.crt')
+  const page = await browser.newPage({ ignoreHTTPSErrors: true })
+  let server: ReturnType<typeof createServer> | undefined
+  const received: { mode?: string; origin?: string; status: number }[] = []
+  const navigations: string[] = []
   try {
+    // Playwright request interception happens before the browser attaches
+    // Fetch Metadata. Inspect only an actual loopback HTTPS request.
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'ec',
+        '-pkeyopt',
+        'ec_paramgen_curve:prime256v1',
+        '-nodes',
+        '-subj',
+        '/CN=localhost',
+        '-keyout',
+        key,
+        '-out',
+        cert,
+        '-days',
+        '1',
+      ],
+      { stdio: 'ignore' },
+    )
+    let origin = ''
+    server = createServer({ key: await readFile(key), cert: await readFile(cert) }, async (req, res) => {
+      try {
+        navigations.push(req.url!)
+        if (req.url === '/') {
+          res.writeHead(200, { 'Content-Type': 'text/html' })
+          res.end('<main>Connected</main>')
+          return
+        }
+        if (!['/api/cloud/connect', '/api/cloud/session'].includes(req.url!)) {
+          res.writeHead(404).end()
+          return
+        }
+        const chunks: Buffer[] = []
+        for await (const bytes of req) chunks.push(bytes)
+        const headers = new Headers()
+        for (let i = 0; i < req.rawHeaders.length; i += 2)
+          headers.append(req.rawHeaders[i], req.rawHeaders[i + 1])
+        const response = await cloudGateway(
+          new Request(origin + req.url!, {
+            method: req.method,
+            headers,
+            body: chunks.length ? Buffer.concat(chunks) : undefined,
+          }),
+          { WORDCUT_ACCESS: code },
+        )
+        received.push({
+          mode: headers.get('sec-fetch-mode') ?? undefined,
+          origin: headers.get('origin') ?? undefined,
+          status: response.status,
+        })
+        res.writeHead(response.status, Object.fromEntries(response.headers))
+        res.end(await response.text())
+      } catch {
+        res.writeHead(500).end()
+      }
+    })
+    await new Promise<void>((ok, fail) => server!.once('error', fail).listen(0, '127.0.0.1', ok))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw Error('no test port')
+    origin = 'https://127.0.0.1:' + address.port
     await writeFile(
       launcher,
-      '<!doctype html><meta name="referrer" content="no-referrer"><form method="post" action="' +
+      '<!doctype html><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; form-action ' +
+        origin +
+        '"><form method="post" action="' +
         origin +
         '/api/cloud/connect"><input type="hidden" name="code" value="' +
         code +
         '"><button>Connect</button></form>',
     )
-    await page.route(origin + '/**', async (route) => {
-      const q = route.request()
-      const headers = await q.allHeaders()
-      expect(q.url()).not.toContain(code)
-      if (q.url() === origin + '/') {
-        await route.fulfill({ body: '<main>Connected</main>', contentType: 'text/html' })
-        return
-      }
-      if (q.url() !== origin + '/api/cloud/connect') return route.abort()
-      submissions++
-      const response = await cloudGateway(
-        new Request(q.url(), { method: q.method(), headers, body: q.postData() }),
-        { WORDCUT_ACCESS: code },
-      )
-      expect(response.status).toBe(303)
-      await route.fulfill({
-        status: response.status,
-        headers: Object.fromEntries(response.headers),
-        body: '',
-      })
-    })
     await page.goto(pathToFileURL(launcher).href)
     await button(page, 'Connect').click()
+    await expect.poll(() => received.length).toBe(1)
+    expect(received[0]).toEqual({ origin: 'null', mode: 'navigate', status: 303 })
     await expect(page.locator('main')).toHaveText('Connected')
     expect(page.url()).toBe(origin + '/')
     const cookie = (await page.context().cookies(origin)).find((x) => x.name === '__Host-wc_session')
     expect(cookie).toMatchObject({ secure: true, httpOnly: true, sameSite: 'Strict' })
     expect(cookie?.value).not.toContain(code)
-    expect(submissions).toBe(1)
+    expect(await page.evaluate(async () => (await fetch('/api/cloud/session')).status)).toBe(200)
+    expect(navigations.join(' ')).not.toContain(code)
+    expect(navigations.filter((x) => x === '/api/cloud/connect')).toHaveLength(1)
   } finally {
+    await page.close()
+    server?.closeAllConnections()
+    server?.close()
     await rm(dir, { recursive: true, force: true })
   }
 })

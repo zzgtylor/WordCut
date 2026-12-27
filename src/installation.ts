@@ -13,11 +13,41 @@ export async function installApp() {
   return (await event.userChoice).outcome === 'accepted'
 }
 const script = () => new URL('./service-worker.js', location.href).href
-export function offlineReady() {
-  return navigator.serviceWorker?.controller?.scriptURL === script()
+function contact(worker: ServiceWorker, type: 'status' | 'prepare') {
+  return new Promise<boolean>((resolve) => {
+    const { port1, port2 } = new MessageChannel()
+    const finish = (result: boolean) => {
+      clearTimeout(timer)
+      port1.close()
+      resolve(result)
+    }
+    const timer = setTimeout(() => finish(false), type === 'status' ? 3500 : 45000)
+    port1.onmessage = (e) => finish(e.data === true)
+    port1.onmessageerror = () => finish(false)
+    try {
+      worker.postMessage({ type }, [port2])
+    } catch {
+      finish(false)
+    }
+  })
+}
+export async function offlineReady() {
+  try {
+    const worker = navigator.serviceWorker?.controller
+    return !!worker && worker.scriptURL === script() && (await contact(worker, 'status'))
+  } catch {
+    return false
+  }
 }
 export async function prepare() {
   if (!window.isSecureContext || !navigator.serviceWorker) throw Error('unsupported')
+  const deadline = AbortSignal.timeout(60000)
+  const timedOut = new Promise<never>((_, reject) =>
+    deadline.addEventListener('abort', () => reject(Error('timeout')), { once: true }),
+  )
+  await Promise.race([register(), timedOut])
+}
+async function register() {
   const registration = await navigator.serviceWorker.register(script(), {
     scope: './',
     updateViaCache: 'none',
@@ -47,6 +77,7 @@ export async function prepare() {
   }
   const active = await navigator.serviceWorker.ready
   if (active.scope !== expected || active.active?.scriptURL !== script()) throw Error('invalid worker')
+  if (!(await contact(active.active, 'prepare'))) throw Error('cache')
 }
 export function watchInstall() {
   window.addEventListener('beforeinstallprompt', (event) => {

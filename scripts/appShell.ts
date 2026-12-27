@@ -77,14 +77,22 @@ export function appShell(): Plugin {
       ]
       const code = await readFile('scripts/service-worker.js', 'utf8')
       const version = createHash('sha256').update(code)
-      for (const name of files) version.update(name).update(await readFile(join(dir, name)))
+      const resources = []
+      for (const name of files) {
+        const data = await readFile(join(dir, name))
+        version.update(name).update(data)
+        resources.push([
+          name === 'index.html' ? './' : name,
+          'sha256-' + createHash('sha256').update(data).digest('base64'),
+        ])
+      }
       await writeFile(
         join(dir, 'service-worker.js'),
         'const version = ' +
           JSON.stringify(version.digest('hex').slice(0, 16)) +
           '\n' +
           'const resources = ' +
-          JSON.stringify(files.map((name) => (name === 'index.html' ? './' : name))) +
+          JSON.stringify(resources) +
           '\n' +
           code,
       )

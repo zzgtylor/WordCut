@@ -4,23 +4,42 @@
 const scope = self.registration.scope
 const prefix = 'wordcut-shell:' + scope + ':'
 const key = prefix + version
-const publicFiles = new Set(resources.map((path) => new URL(path, scope).href))
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    (async () => {
-      const cache = await caches.open(key)
-      try {
-        const requests = Array.from(
-          publicFiles,
-          (url) => new Request(url, { credentials: 'omit', cache: 'reload' }),
-        )
-        await cache.addAll(requests)
-      } catch (error) {
-        await caches.delete(key)
-        throw error
-      }
-    })(),
+const publicFiles = new Map(resources.map(([path, hash]) => [new URL(path, scope).href, hash]))
+
+async function ready() {
+  if (!(await caches.has(key))) return false
+  const entries = new Set((await (await caches.open(key)).keys()).map((request) => request.url))
+  return [...publicFiles.keys()].every((url) => entries.has(url))
+}
+let pending
+async function fill() {
+  if (await ready()) return
+  const cache = await caches.open(key)
+  // addAll is atomic. Pin each public asset to the exact build so a fallback
+  // HTML page, redirect or rolling deployment cannot replace an editor chunk.
+  const requests = Array.from(
+    publicFiles,
+    ([url, integrity]) =>
+      new Request(url, {
+        credentials: 'omit',
+        mode: 'same-origin',
+        cache: 'reload',
+        redirect: 'error',
+        integrity,
+      }),
   )
+  await cache.addAll(requests)
+  if (!(await ready())) throw Error('cache')
+}
+function prepare() {
+  if (!pending)
+    pending = fill().finally(() => {
+      pending = undefined
+    })
+  return pending
+}
+self.addEventListener('install', (event) => {
+  event.waitUntil(prepare())
 })
 self.addEventListener('activate', (event) => {
   event.waitUntil(
@@ -28,6 +47,21 @@ self.addEventListener('activate', (event) => {
       const old = (await caches.keys()).filter((name) => name.startsWith(prefix) && name !== key)
       await Promise.all(old.map((name) => caches.delete(name)))
       await self.clients.claim()
+    })(),
+  )
+})
+self.addEventListener('message', (event) => {
+  const reply = event.ports[0]
+  const action = event.data?.type
+  if (!reply || !['prepare', 'status'].includes(action) || !event.source?.url?.startsWith(scope)) return
+  event.waitUntil(
+    (async () => {
+      try {
+        if (action === 'prepare') await prepare()
+        reply.postMessage(await ready())
+      } catch {
+        reply.postMessage(false)
+      }
     })(),
   )
 })
@@ -44,9 +78,13 @@ self.addEventListener('fetch', (event) => {
   if (!page && !publicFiles.has(url.href)) return
   event.respondWith(
     (async () => {
-      const cache = await caches.open(key)
-      const hit = await cache.match(page ? scope : url.href)
-      if (hit) return hit
+      try {
+        const cache = await caches.open(key)
+        const hit = await cache.match(page ? scope : url.href, { ignoreVary: true })
+        if (hit) return hit
+      } catch {
+        // CacheStorage can become inaccessible after eviction or privacy changes.
+      }
       return fetch(request)
     })(),
   )
