@@ -10,7 +10,7 @@ await build({
   define: { __WORDCUT_CLOUD__: 'true' },
   build: {
     outDir: 'dist',
-    rollupOptions: { input: ['index.html', 'feedback.html', 'listening.html', 'render.html'] },
+    rolldownOptions: { input: ['index.html', 'feedback.html', 'listening.html', 'render.html'] },
   },
 })
 const root = 'build/cloud'

@@ -44,7 +44,7 @@ test('package versions, release notes and install examples agree', () => {
 
 test('the container build includes each Studio HTML entry', async () => {
   const config = (await import('../vite.config')).default
-  const entries = config.build?.rollupOptions?.input
+  const entries = config.build?.rolldownOptions?.input
   assert.ok(Array.isArray(entries) && entries.length)
   const allowed = read('.dockerignore').split(/\r?\n/)
   const inputs = read('Dockerfile')

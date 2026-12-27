@@ -21,7 +21,7 @@ export default defineConfig({
     format: 'es',
     // ORT uses a stable relative URL in dev and production. Emit Vite's copy
     // at that same location so a self-hosted build contains only one runtime.
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         assetFileNames: (asset) =>
           asset.names.includes(manifest.runtime.name)
@@ -33,6 +33,6 @@ export default defineConfig({
   build: {
     target: 'es2022',
     assetsInlineLimit: (file) => (file.endsWith('.wasm') ? false : undefined),
-    rollupOptions: { input: ['index.html', 'listening.html', 'feedback.html'] },
+    rolldownOptions: { input: ['index.html', 'listening.html', 'feedback.html'] },
   },
 })
