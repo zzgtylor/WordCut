@@ -241,3 +241,39 @@ test('a cloud backup is reopenable before encryption and excludes abandoned asse
   assert.throws(() => checkedDraft(track, [...tokens, tokens[0]]), /invalid/)
   assert.throws(() => checkedDraft(track, tokens.slice(0, -2)), /invalid/)
 })
+
+test('cloud transfers accept exact waveforms, dropping malformed overviews without losing transcripts', async () => {
+  const { encodeOverview } = await import('../src/cloudProtocol')
+  const peaks = Float32Array.from({ length: 400 }, (_, i) => i / 400)
+  const encoded = encodeOverview(peaks)
+  for (const data of [
+    encoded,
+    undefined,
+    'invalid',
+    encoded.slice(1),
+    encodeOverview(peaks.slice(0, 100)),
+    encodeOverview(new Float32Array(400).fill(NaN)),
+    encodeOverview(new Float32Array(400).fill(-1)),
+  ]) {
+    const peer = new Peer((ws, v) => {
+      if (ws.sent.length === 1) ws.next({ kind: 'ready' })
+      else if (v instanceof ArrayBuffer) ws.next({ kind: 'ack' })
+      else if (v === 'finish') {
+        ws.next({ kind: 'processing' })
+        ws.next({
+          kind: 'transcript',
+          transcript: {
+            words: [{ start: 0, end: 1, text: 'Go', speaker: 'A' }],
+            hash: 'a'.repeat(64),
+            duration: 2,
+            overview: data,
+          },
+        })
+      }
+    })
+    const result = await runCloud(cloudInput(voice, 'auto'), new AbortController().signal, noop, fake(peer))
+    assert.ok('transcript' in result)
+    assert.deepEqual(result.transcript.peaks, data === encoded ? peaks : undefined)
+    assert.equal(result.transcript.words[0].text, 'Go')
+  }
+})

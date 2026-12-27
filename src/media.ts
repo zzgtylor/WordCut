@@ -5,7 +5,7 @@ import type { Input, InputAudioTrack, InputVideoTrack } from 'mediabunny'
 import { mp3Windows, type SampleReader } from './mp3Windows'
 import { tr } from './i18n'
 import { fingerprint, type Track } from './project'
-import { readOptions, waitForPage, type AudioSource } from './source'
+import { peakCount, readOptions, waitForPage, type AudioSource, type Overview } from './source'
 
 type Progress = (text: string) => void
 type Bunny = typeof import('mediabunny')
@@ -49,7 +49,7 @@ const incompleteAudio = () =>
 const errorLength = () => new MediaError(tr('媒体时长无效。', 'Invalid media duration.'))
 
 function peaksFor(duration: number) {
-  return new Float32Array(Math.max(1, Math.min(240000, Math.ceil(duration * 200))))
+  return new Float32Array(peakCount(duration))
 }
 function addPeaks(peaks: Float32Array, channel: Float32Array, first: number, total: number) {
   const width = total / peaks.length
@@ -184,6 +184,7 @@ function pagedSource(
   overview: {
     peaks: Float32Array
     decoded: Set<number>
+    complete?: boolean
     continuousMp3: boolean
     clock?: () => ReturnType<typeof aacClock>
   },
@@ -206,7 +207,7 @@ function pagedSource(
   let unsettled = 0
   const listeners = new Set<() => void>()
   let scanning = false
-  let scanFrom = 0
+  let scanFrom = overview.complete ? duration : 0
   let unreadable = false
 
   async function decodePage(page: number, signal: AbortSignal) {
@@ -287,7 +288,7 @@ function pagedSource(
       signal.throwIfAborted()
       if (overview.continuousMp3 && through < requiredEnd) throw incompleteAudio()
       const decoded = resample ? data.map((d) => resample(d, srcStart, start, end)) : data
-      for (const channel of decoded) addPeaks(peaks, channel, start, length)
+      if(!overview.complete) for (const channel of decoded) addPeaks(peaks, channel, start, length)
       covered.add(page)
       return decoded
     } finally {
@@ -546,7 +547,7 @@ async function mp3End(
   }
 }
 
-async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progress?: Progress) {
+async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progress?: Progress, remote?: Overview) {
   if (demo && file.size < 2 * MiB && typeof OfflineAudioContext !== 'undefined') {
     const buffer = await decodeSmall(file, 24000, signal, undefined, true)
     return { buffer, audio: { sampleRate: 24000, numberOfChannels: buffer.numberOfChannels } }
@@ -601,7 +602,11 @@ async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progre
     // Use the same exact PCM reader as the CLI for unresampled WAVE files.
     const pcm = format === m.WAVE && canDecode && (await audioTrack.getCodec())?.startsWith('pcm-')
     const directPcm = pcm && outputRate(sampleRate) === sampleRate
-    if (small && !directPcm && (!v || !canDecode) && typeof OfflineAudioContext !== 'undefined') {
+    // Cloud recognition has already read every page. Only reuse a complete, matching
+    // overview when the local decoder can still seek in the original recording.
+    const reuse=canDecode && remote && Math.abs(remote.duration-duration)<=1/outputRate(sampleRate)
+      && remote.peaks.length===peakCount(duration) ? remote.peaks : undefined
+    if (!reuse && small && !directPcm && (!v || !canDecode) && typeof OfflineAudioContext !== 'undefined') {
       try {
         const buffer = await decodeSmall(
           file,
@@ -653,7 +658,7 @@ async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progre
         : sink
     }
     const clock = gap ? () => aacClock(sampleRate, new m.EncodedPacketSink(audioTrack)) : undefined
-    const overview = { peaks: peaksFor(duration), decoded: new Set<number>(), continuousMp3: mp3, clock }
+    const overview = { peaks: reuse??peaksFor(duration), complete:!!reuse, decoded: new Set<number>(), continuousMp3: mp3, clock }
     const buffer = pagedSource(
       input,
       reader(),
@@ -708,6 +713,7 @@ export async function makeTrack(
   onStatus?: Progress,
   cachedHash?: string,
   deferHash = false,
+  overview?: Overview,
 ): Promise<Track> {
   signal?.throwIfAborted()
   file = localMediaFile(file)
@@ -715,7 +721,7 @@ export async function makeTrack(
   onStatus?.(tr('读取媒体信息…', 'Reading media information…'))
   let media: Awaited<ReturnType<typeof readMedia>>
   try {
-    media = await readMedia(file, demo, signal, onStatus)
+    media = await readMedia(file, demo, signal, onStatus,overview)
   } catch (e) {
     signal?.throwIfAborted()
     if (e instanceof MediaError) throw e

@@ -97,6 +97,7 @@ test('the cloud speech window is mono 16k audio and the response applies real ti
       n,
       channels: v.getUint16(22, true),
       rate: v.getUint32(24, true),
+      overviewLength: new Float32Array((Uint8Array as any).fromBase64(response.overview).buffer).length,
       first: response.words[0],
       duration: response.duration,
     }
@@ -106,6 +107,7 @@ test('the cloud speech window is mono 16k audio and the response applies real ti
     channels: 1,
     rate: 16000,
     duration: 9.9,
+    overviewLength: 1980,
     first: { text: 'He', start: 0.5, end: 0.68 },
   })
 })

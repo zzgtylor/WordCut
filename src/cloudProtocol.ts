@@ -1,3 +1,4 @@
+import { peakCount } from './source'
 import type { Chunk } from './localAsrAudio'
 
 export const MAX_SOURCES = 8
@@ -114,4 +115,23 @@ export function fromBase64(data: string) {
   const out = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i)
   return out
+}
+
+/** Compact Float32 bins. The waveform is optional across versions and never used as media. */
+export function encodeOverview(peaks: Float32Array) {
+  return toBase64(new Uint8Array(peaks.buffer, peaks.byteOffset, peaks.byteLength))
+}
+export function readOverview(raw: unknown, duration: number) {
+  if (typeof raw !== 'string' || !Number.isFinite(duration) || duration <= 0 || duration > MEDIA_SECONDS)
+    return
+  const size = peakCount(duration) * Float32Array.BYTES_PER_ELEMENT
+  if (raw.length !== Math.ceil(size / 3) * 4) return
+  try {
+    const bytes = fromBase64(raw)
+    if (bytes.byteLength !== size) return
+    const peaks = new Float32Array(bytes.buffer, bytes.byteOffset, peakCount(duration))
+    if (peaks.every((n) => Number.isFinite(n) && n >= 0 && n <= 64)) return peaks
+  } catch {
+    /* A local scan is still available even if an optional preview is malformed. */
+  }
 }

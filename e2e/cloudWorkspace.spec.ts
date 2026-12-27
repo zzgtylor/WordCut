@@ -199,6 +199,7 @@ test('explicit cloud transcription, encrypted handoff and deletion preserve the 
             kind: 'transcript',
             transcript: {
               hash: createHash('sha256').update(bytes).digest('hex'),
+              overview: Buffer.from(new Float32Array(1980).fill(0.25).buffer).toString('base64'),
               duration: 9.9,
               words: [
                 { text: 'Opening', speaker: 'Reader', start: 0.5, end: 1.2 },

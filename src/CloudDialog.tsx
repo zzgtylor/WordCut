@@ -364,8 +364,16 @@ export function CloudJob({
       if ('transcript' in result && file) {
         setChecking(true)
         const { makeTrack } = await import('./media')
-        media = await makeTrack(file, false, signal)
-        const { hash, duration, words } = result.transcript
+        const { hash, duration, words, peaks } = result.transcript
+        media = await makeTrack(
+          file,
+          false,
+          signal,
+          undefined,
+          undefined,
+          false,
+          peaks ? { duration, peaks } : undefined,
+        )
         if (hash !== media.hash || Math.abs(duration - media.duration) > DECODER_DRIFT)
           throw Error('source')
         const { tokens } = openDocument(words, media)

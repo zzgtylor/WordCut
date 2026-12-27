@@ -14,6 +14,7 @@ import {
   type Chunk,
 } from './localAsrAudio'
 import {
+  encodeOverview,
   toBase64 as tag,
   fromBase64 as untag,
   BLOCK,
@@ -154,8 +155,13 @@ const engine = {
   finish: protect(async () => {
     if (job.task === 'render') return output?.size
     if (!words.length) throw Error('empty')
-    const { hash, duration } = tracks[0]
-    return { hash, duration, words: await recognitionText(words, job.lang) }
+    const { hash, duration, buffer } = tracks[0]
+    return {
+      hash,
+      duration,
+      overview: encodeOverview(buffer.peaks),
+      words: await recognitionText(words, job.lang),
+    }
   }),
   read: protect(async () => {
     if (!output || offset >= output.size) throw Error('source')

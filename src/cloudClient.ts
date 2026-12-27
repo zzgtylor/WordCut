@@ -9,6 +9,7 @@ import {
   fileSpec,
   jobRequest,
   sendBlocks,
+  readOverview,
   type JobRequest,
   type RenderType,
 } from './cloudProtocol'
@@ -22,7 +23,8 @@ export type CloudProgress = {
   fraction?: number
   seconds?: number
 }
-export type CloudResult = { file: Blob } | { transcript: { hash: string; words: Word[]; duration: number } }
+export type CloudResult =
+  { file: Blob } | { transcript: { hash: string; words: Word[]; duration: number; peaks?: Float32Array } }
 type Input = { request: JobRequest; files: Blob[] }
 export function cloudInput(file: File, lang: VoiceLanguage): Input {
   if (file.size > LIMIT) throw Error('limit')
@@ -225,7 +227,8 @@ export async function runCloud(
             duration > MEDIA_SECONDS
           )
             throw Error()
-          stop(undefined, { transcript: { hash, duration, words } })
+          const peaks = readOverview(message.transcript.overview, duration)
+          stop(undefined, { transcript: { hash, duration, words, ...(peaks ? { peaks } : {}) } })
         } else throw Error()
       } catch {
         stop(Error('protocol'))
