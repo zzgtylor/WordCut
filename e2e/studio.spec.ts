@@ -269,3 +269,40 @@ test('an authorized user must explicitly initiate every cloud job, including aft
   const leaked=await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage,location.href]).includes('test-'.repeat(9)))
   expect(leaked).toBe(false)
 })
+
+test('the installed shell works offline under a project path without caching private jobs or transcription models',async({page,context},info)=>{
+  await page.goto('./')
+  await button(page,'Install WordCut').click()
+  await capture(page,info.outputPath('install.png'))
+  await button(page,'Enable offline editing').click()
+  await expect(page.getByRole('dialog')).toContainText('Offline editing is ready',{timeout:60000})
+  await page.keyboard.press('Escape')
+  const state=await page.evaluate(async()=>{
+    const link=document.querySelector<HTMLLinkElement>('link[rel=manifest]')!
+    const m=await (await fetch(link.href)).json()
+    const icons=await Promise.all(m.icons.map(async(icon:{src:string})=>{
+      const img=new Image()
+      img.src=new URL(icon.src,link.href).href
+      await img.decode()
+      return img.naturalWidth
+    }))
+    await fetch('/api/cloud/health').catch(()=>{})
+    const registration=await navigator.serviceWorker.ready
+    const keys=await caches.keys()
+    const urls=(await Promise.all(keys.map(async name=>(await (await caches.open(name)).keys()).map(k=>k.url)))).flat()
+    return {icons,start:new URL(m.start_url,link.href).href,scope:registration.scope,urls}
+  })
+  expect(state.icons).toEqual(expect.arrayContaining([192,512]))
+  expect(state.scope).toBe(state.start)
+  expect(state.scope).toMatch(/\/WordCut\/$/)
+  expect(state.urls).toContain(state.start)
+  expect(state.urls.filter(s=>/\/api\/|\/models\/|\/ort\/|\.wasm|render\.html|\.wav$|\.zip$/.test(s))).toEqual([])
+  await context.setOffline(true)
+  try{
+    await page.reload()
+    await button(page,'Export').click()
+    const pending=page.waitForEvent('download')
+    await button(page,'Transcript & captions ZIP').click()
+    expect((await readFile(await (await pending).path())).length).toBeGreaterThan(500)
+  } finally {await context.setOffline(false)}
+})
