@@ -6,7 +6,9 @@ import { edgeBuild } from './modelParts'
 // dedicated feedback form explicitly, without a referrer or a query string.
 export const feedbackSite = 'https://wordcut-studio-an7.pages.dev/feedback'
 declare const __WORDCUT_CLOUD__: boolean
-export const canSubmit = edgeBuild && !(typeof __WORDCUT_CLOUD__!=='undefined'&&__WORDCUT_CLOUD__)
+const privateWorkspace = typeof __WORDCUT_CLOUD__ !== 'undefined' && __WORDCUT_CLOUD__
+export const canSubmit = edgeBuild && !privateWorkspace
+export const usesFeedbackSite = () => privateWorkspace || location.hostname === 'zzgtylor.github.io'
 export async function sendFeedback({ device, task, result, length }: Feedback) {
   const values = { device, task, result, length }
   if (!canSubmit || !feedbackNote(values, 'en')) return false

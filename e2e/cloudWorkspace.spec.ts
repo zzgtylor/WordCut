@@ -257,6 +257,10 @@ test('explicit cloud transcription, encrypted handoff and deletion preserve the 
   await expect(codeField).toHaveValue(code)
   await button(page, 'Keep open').click()
   await expect(button(page, 'I have saved the code')).toHaveCount(0)
+  const codeDownload = page.waitForEvent('download')
+  await button(page, 'Save code').click()
+  const savedCode = await readFile(await (await codeDownload).path())
+  expect(savedCode.toString('utf8').trim()).toBe(code)
   expect(requests).toEqual(['POST', 'PUT'])
   expect(store.size).toBe(1)
   for (const body of store.values()) {
@@ -269,7 +273,14 @@ test('explicit cloud transcription, encrypted handoff and deletion preserve the 
     await connect(other, false)
     await other.goto('./')
     await button(other, 'Encrypted drafts').click()
-    await other.getByLabel('Recovery code', { exact: true }).fill(code)
+    const recoveredCode = other.getByLabel('Recovery code', { exact: true })
+    const input = other.locator('input[type=file][accept*=".txt"]')
+    await input.setInputFiles({ name: 'wrong.txt', mimeType: 'text/plain', buffer: Buffer.from('oops') })
+    await expect(other.getByRole('alert')).toContainText('recovery file')
+    await expect(recoveredCode).toHaveValue('')
+    await input.setInputFiles({ name: 'WordCut-recovery.txt', mimeType: 'text/plain', buffer: savedCode })
+    await expect(recoveredCode).toHaveValue(code)
+    expect(requests).toEqual(['POST', 'PUT'])
     await button(other, 'Decrypt project').click()
     await button(other, 'Open project').click()
     await expect(other.locator('.words').first()).toContainText('Opening')
@@ -383,4 +394,22 @@ test('a delayed anonymous session cannot replace a new connection or grant missi
   await expect(button(page, 'Encrypt & save to cloud')).toHaveCount(0)
   await expect(button(page, 'Decrypt project')).toBeVisible()
   await expect(page.locator('.rail-cloud.active')).toBeVisible()
+})
+
+test('the workspace offers an explicit anonymous feedback link without sending a report or a referral', async ({
+  page,
+}) => {
+  const external: string[] = []
+  page.on('request', (req) => {
+    const url = new URL(req.url())
+    if (url.hostname === 'wordcut-studio-an7.pages.dev' || url.pathname.startsWith('/api/'))
+      external.push(url.hostname + url.pathname)
+  })
+  await page.goto('feedback.html?demo=filename.wav#chapter')
+  const link = page.locator('#alternate')
+  await expect(link).toBeVisible()
+  await expect(link).toHaveAttribute('href', 'https://wordcut-studio-an7.pages.dev/feedback')
+  await expect(link).toHaveAttribute('rel', /noreferrer/)
+  await expect(page.locator('#submit')).toBeHidden()
+  expect(external).toEqual([])
 })

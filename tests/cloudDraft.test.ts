@@ -234,3 +234,23 @@ test('the shorter upload window is distinct from the 24-hour recovery deadline',
     /upload-timeout/,
   )
 })
+
+test('a downloaded recovery file can be imported locally without reading arbitrary files or starting a transfer', async () => {
+  const { readRecoveryFile } = await import('../src/cloudDraft')
+  const { request, log } = await space()
+  const signal = new AbortController().signal
+  const { code } = await saveDraft(new Blob(['test']), signal, noop, request())
+  const count = log.length
+  for (const text of [code, code + '\n', '\ufeff' + code + '\r\n']) {
+    assert.equal(await readRecoveryFile(new File([text], 'WordCut-recovery.txt')), code)
+  }
+  for (const text of ['', code + '\n' + code, 'https://example.test/' + code, 'garbled']) {
+    await assert.rejects(readRecoveryFile(new File([text], 'test.txt')), /code-file/)
+  }
+  const huge = new File(['x'.repeat(1024)], 'recording.wav')
+  huge.text = () => {
+    throw Error('should not read')
+  }
+  await assert.rejects(readRecoveryFile(huge), /code-file/)
+  assert.equal(log.length, count)
+})

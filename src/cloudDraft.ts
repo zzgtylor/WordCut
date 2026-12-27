@@ -21,6 +21,18 @@ export function details(code: string) {
   return { size, expires, parts: n, ticket, bytes }
 }
 
+/** Reading this small, private file is local. The user chooses when to fetch its ciphertext. */
+export async function readRecoveryFile(file: File) {
+  if (!file.size || file.size > 320) throw Error('code-file')
+  try {
+    const code = (await file.text()).trim()
+    details(code)
+    return code
+  } catch {
+    throw Error('code-file')
+  }
+}
+
 // Only retry an interrupted read. Writes use a read-back to resolve a lost
 // acknowledgement without consuming another KV write or replacing the part.
 async function call(

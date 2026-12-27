@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { ShieldCheck, LockKeyhole, CloudUpload, Copy, Download, RotateCcw, Trash2 } from 'lucide-react'
+import {
+  ShieldCheck,
+  LockKeyhole,
+  CloudUpload,
+  Copy,
+  Download,
+  FileKey2,
+  RotateCcw,
+  Trash2,
+} from 'lucide-react'
 import { Modal } from './Modal'
 import { tr } from './i18n'
 import { type Track } from './project'
@@ -8,7 +17,7 @@ import { type Token } from './edl'
 import { packProject } from './projectPackage'
 import { saveAs } from './Dialogs'
 import { DRAFT_LIMIT } from './draftProtocol'
-import { saveDraft, readDraft, deleteDraft, details } from './cloudDraft'
+import { readRecoveryFile, saveDraft, readDraft, deleteDraft, details } from './cloudDraft'
 
 type Props = {
   track: Track
@@ -49,6 +58,11 @@ function errorLabel(error: unknown) {
         '未找到完整草稿。刚保存的草稿可能需要约一分钟才能在其他地区读取。',
         'Draft unavailable. New drafts can take a minute or longer to appear in other regions.',
       )
+    case 'code-file':
+      return tr(
+        '请选择下载的恢复码文件 WordCut-recovery.txt。',
+        'Choose the recovery file downloaded from WordCut (WordCut-recovery.txt).',
+      )
     case 'code':
     case 'damaged':
       return tr(
@@ -68,6 +82,7 @@ export function VaultDialog({ track, tokens, connected, unavailable, close, open
   const [leaving, setLeaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const copying = useRef(0)
+  const picker = useRef<HTMLInputElement>(null)
   const [code, setCode] = useState('')
   const [receipt, setReceipt] = useState<Awaited<ReturnType<typeof saveDraft>>>()
   const [notice, note] = useState('')
@@ -152,6 +167,25 @@ export function VaultDialog({ track, tokens, connected, unavailable, close, open
     } finally {
       if (!signal.aborted) show(undefined)
       op.current = null
+    }
+  }
+  async function importCode(file: File) {
+    if (op.current) return
+    const ac = (op.current = new AbortController())
+    ask(false)
+    note('')
+    warn('')
+    setCode('')
+    update(tr('正在读取恢复码', 'Reading recovery file'))
+    show(0)
+    try {
+      const value = await readRecoveryFile(file)
+      if (!ac.signal.aborted) setCode(value)
+    } catch (error) {
+      if (!ac.signal.aborted) warn(errorLabel(error))
+    } finally {
+      op.current = null
+      if (!ac.signal.aborted) show(undefined)
     }
   }
   async function copy() {
@@ -325,10 +359,28 @@ export function VaultDialog({ track, tokens, connected, unavailable, close, open
             </div>
           )}
           {!receipt && !busy && (
-            <button className="btn primary" disabled={!value} onClick={() => start('read')}>
-              <RotateCcw size={16} />
-              {tr('解密工程', 'Decrypt project')}
-            </button>
+            <div className="wc-bottom">
+              <input
+                hidden
+                type="file"
+                ref={picker}
+                accept=".txt,text/plain"
+                aria-label={tr('恢复码文件', 'Recovery file')}
+                onChange={(e) => {
+                  const file = e.currentTarget.files?.[0]
+                  e.currentTarget.value = ''
+                  if (file) void importCode(file)
+                }}
+              />
+              <button className="btn" onClick={() => picker.current?.click()}>
+                <FileKey2 size={16} />
+                {tr('读取恢复码文件', 'Load code file')}
+              </button>
+              <button className="btn primary" disabled={!value} onClick={() => start('read')}>
+                <RotateCcw size={16} />
+                {tr('解密工程', 'Decrypt project')}
+              </button>
+            </div>
           )}
           {connected && valid && !busy && !leaving && (
             <div className="wc-bottom">

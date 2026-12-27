@@ -1,16 +1,12 @@
 import { useState } from 'react'
 import { tr } from './i18n'
-import { canSubmit, feedbackSite, sendFeedback } from './submitFeedback'
+import { canSubmit, feedbackSite, sendFeedback, usesFeedbackSite } from './submitFeedback'
 
 export function ExportFeedback() {
   const [state, setState] = useState<'ready' | 'sending' | 'done' | 'error'>('ready')
   if (!canSubmit)
     return (
-      <a
-        href={location.hostname === 'zzgtylor.github.io' ? feedbackSite : './feedback.html'}
-        target="_blank"
-        rel="noreferrer"
-      >
+      <a href={usesFeedbackSite() ? feedbackSite : './feedback.html'} target="_blank" rel="noreferrer">
         {tr('反馈', 'Feedback')}
       </a>
     )
