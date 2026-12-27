@@ -6,6 +6,7 @@ const url = 'http://127.0.0.1:4198' + base
 
 // Safari's engine runs the core path and the rules for background tasks.
 const safari = ['compat.spec.ts', 'backgroundRules.spec.ts', 'wordDoc.spec.ts']
+if (process.env.WORDCUT_CLOUD === '1') safari.push('cloudWorkspace.spec.ts')
 
 export default defineConfig({
   testDir: './e2e',

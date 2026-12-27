@@ -1110,3 +1110,51 @@ test('a saved edit is on the disk, not only in a cache that a power cut would cl
     String(kinds),
   )
 })
+
+test('sub-sample rounding never creates a protected suffix, but an extra sample still does', async () => {
+  const end = 1376.1,
+    actual = 9.9 * 139
+  assert.ok(actual > end)
+  const src = { ...movie, duration: end }
+  const h = initial(tokenize([{ start: 0, end: end - 1, text: 'Done.', speaker: 'S' }], end))
+  const cut = edit(h, { type: 'toggle', indices: [1] })
+  const named = edit(cut, { type: 'rename', from: 'S', to: 'Narrator' })
+  const raw = JSON.parse(projectData(src, named.tokens))
+  const aligned = openDocument(raw, { ...src, duration: actual })
+  assert.equal(aligned.tokens.length, named.tokens.length)
+  const last = aligned.tokens.at(-1)!
+  assert.equal(last.deleted, true)
+  assert.equal(last.end, actual)
+  assert.ok(!last.protected)
+  const resaved = JSON.parse(projectData({ ...src, duration: actual }, aligned.tokens))
+  assert.equal(resaved.version, 2)
+  assert.deepEqual(openDocument(resaved, src).tokens, named.tokens)
+  await saveDraft('subsample', 0, src, named)
+  const reopened = await decodeAt('subsample', actual)
+  assert.deepEqual(reopened.tokens, aligned.tokens)
+  assert.deepEqual(reopened.history.undo, named.undo)
+  const undone = edit(reopened.history, { type: 'undo' })
+  assert.equal(undone.tokens.at(-1)?.speaker, 'S')
+  assert.deepEqual(edit(undone, { type: 'redo' }).tokens, aligned.tokens)
+  const real = openDocument(raw, { ...src, duration: end + 1 / 384000 })
+  assert.equal(real.tokens.length, named.tokens.length + 1)
+  assert.equal(real.tokens.at(-1)?.protected, true)
+  assert.equal(real.tokens.at(-1)?.deleted, false)
+})
+
+test('rounding at a classification threshold cannot change a saved edit on the next reopen', () => {
+  for (const gap of [0.4, 120]) {
+    const end = 1 + gap + 0.000000075
+    const actual = end + 0.00000005
+    const first = { ...movie, duration: end },
+      second = { ...movie, duration: actual }
+    let h = initial(tokenize([{ start: 0, end: 1, text: 'Done.', speaker: 'S' }], end))
+    if (h.tokens.length === 2) h = edit(h, { type: 'toggle', indices: [1] })
+    const old = JSON.parse(projectData(first, h.tokens))
+    const once = openDocument(old, second)
+    const twice = openDocument(JSON.parse(projectData(second, once.tokens)), second)
+    assert.deepEqual(twice.tokens, once.tokens)
+    assert.deepEqual(twice.tokens.slice(0, h.tokens.length), h.tokens)
+    assert.equal(twice.tokens.at(-1)?.protected, true)
+  }
+})
