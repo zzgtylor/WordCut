@@ -39,6 +39,7 @@ import {
   AUDIO_BITRATE,
   DOWNLOAD_LIMIT_MB,
   videoSettings,
+  videoBudget,
   videoClock,
   pictureTimestamp,
   type Resolution,
@@ -56,12 +57,13 @@ const unsupported = () =>
 
 /** A regular (non-fragmented) MP4 appends the media then patches its size
  * near the beginning. Preserve random writes without a second full byte buffer. */
-export function movieDownload() {
+export function movieDownload(maximum = Infinity) {
   const parts: Blob[] = []
   let size = 0
   return {
     write({ data, position }: StreamTargetChunk) {
       const end = position + data.byteLength
+      if (end > maximum) throw new MovieError('limit')
       if (end > DOWNLOAD_LIMIT_MB * 1e6)
         throw new MovieError(
           tr(
@@ -255,9 +257,10 @@ export async function encodeMp4(
   keepHdr?: HdrFormat,
   /** HDR frames never touch a canvas, so they cannot be cropped. */
   framing: Framing = wholePicture,
+  maximum?: number,
 ): Promise<Blob> {
   const writer = stream?.getWriter()
-  const download = movieDownload()
+  const download = movieDownload(maximum)
   let input: Input | undefined
   let output: Output | undefined
   let writeError: unknown
@@ -314,6 +317,7 @@ export async function encodeMp4(
       height = await video.getCodedHeight()
       bitrate = videoSettings({ ...track.video, width, height }, 'source').bitrate
     }
+    if (maximum !== undefined) bitrate = videoBudget({ bitrate }, plan.total, maximum).bitrate
     const quality = new Quality({ bitrate })
     const codec = keepHdr
       ? ({ codec: keepHdr, fullCodecString: hdrCodec(keepHdr, width, height, fps, bitrate) } as const)

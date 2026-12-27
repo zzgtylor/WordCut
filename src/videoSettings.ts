@@ -24,6 +24,22 @@ export function videoSettings(video: Metadata, resolution: Resolution = 1080) {
   return { width, height, fps, bitrate, rate }
 }
 
+/** Reserve 20% for the container and variable-rate video spikes on bounded exports.
+ * This is a target only. The accumulator also enforces a hard byte limit. */
+export function videoBudget(
+  settings: Pick<ReturnType<typeof videoSettings>, 'bitrate'>,
+  seconds: number,
+  maximum = Infinity,
+) {
+  const available = seconds > 0 ? Math.floor((maximum * 0.8 * 8) / seconds - AUDIO_BITRATE) : Infinity
+  const bitrate = Math.min(settings.bitrate, Math.max(350000, available))
+  return {
+    bitrate,
+    reduced: bitrate < settings.bitrate,
+    estimatedBytes: Math.ceil(((bitrate + AUDIO_BITRATE) * seconds) / 8),
+  }
+}
+
 export type PictureRange = { start: number; end: number; lastStart?: number }
 
 /** Sample the center of each retained frame. The offsets and frame indices

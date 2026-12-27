@@ -20,7 +20,10 @@ import { safeName, saveAs, type Project } from './Dialogs'
 import { type Track, openDocument } from './project'
 import { type useCloud } from './useCloud'
 import { cloudInput, remoteEdit, runCloud, type CloudProgress, type VoiceLanguage } from './cloudClient'
-import { MEDIA_SECONDS, type Allowance, type RenderType } from './cloudProtocol'
+import { qualityFor } from './exportAudio'
+import { wavBytes } from './wav'
+import { videoBudget, videoSettings } from './videoSettings'
+import { MAX_OUTPUT, MEDIA_SECONDS, type Allowance, type RenderType } from './cloudProtocol'
 import { DECODER_DRIFT } from './mp3Recovery'
 import { DeliveryButton } from './DeliveryButton'
 
@@ -229,6 +232,11 @@ function explanation(code: string) {
         '时间线超过 8 MiB，请分段导出或使用本机导出。',
         'The timeline exceeds 8 MiB. Split the cut or export on your device.',
       )
+    case 'wav-limit':
+      return tr(
+        '多声道 WAV 成片超过 96 MiB。请用 MP3，或选择本机导出。',
+        'The WAV exceeds 96 MiB. Choose MP3 or export on your device.',
+      )
     case 'duration':
       return tr(
         '每个原片和最终成片最长 5 分钟。',
@@ -316,11 +324,20 @@ export function CloudJob({
   const [checking, setChecking] = useState(false)
   const running = useRef<AbortController | null>(null)
   const busy = !!progress
-  const { input, problem } = useMemo(() => {
+  const { input, problem, estimate } = useMemo(() => {
     if (importing && !file) return {}
     try {
       if (!importing && plan.total > MEDIA_SECONDS) throw Error('duration')
       const input = importing ? cloudInput(file!, lang) : remoteEdit(track, tokens, format, resolution)
+      if (!importing && format === 'wav') {
+        const quality = qualityFor(track) ?? track.buffer
+        const bytes = wavBytes(Math.round(plan.total * quality.sampleRate), quality.numberOfChannels)
+        if (bytes > MAX_OUTPUT) throw Error('wav-limit')
+      }
+      if (!importing && format === 'mp4' && track.video && plan.total > 0) {
+        const settings = videoSettings(track.video, resolution)
+        return { input, estimate: { ...settings, ...videoBudget(settings, plan.total, MAX_OUTPUT) } }
+      }
       return { input }
     } catch (e) {
       return { problem: explanation(e instanceof Error ? e.message : '') }
@@ -375,7 +392,14 @@ export function CloudJob({
     }
   }
   const choice = (label: string, icon: ReactNode, value: RenderType) => (
-    <button aria-pressed={format === value} disabled={busy} onClick={() => setFormat(value)}>
+    <button
+      aria-pressed={format === value}
+      disabled={busy}
+      onClick={() => {
+        setError('')
+        setFormat(value)
+      }}
+    >
       {icon}
       {label}
     </button>
@@ -432,7 +456,10 @@ export function CloudJob({
               <select
                 disabled={busy}
                 value={resolution}
-                onChange={(e) => setResolution(Number(e.target.value) as 480 | 720 | 1080)}
+                onChange={(e) => {
+                  setError('')
+                  setResolution(Number(e.target.value) as 480 | 720 | 1080)
+                }}
               >
                 {[480, 720, 1080].map((h) => (
                   <option key={h} value={h}>
@@ -441,6 +468,21 @@ export function CloudJob({
                 ))}
               </select>
             </label>
+          )}
+          {estimate && (
+            <p className="wc-note" aria-live="polite">
+              {estimate.width} × {estimate.height} · {tr('预计约 ', 'Approx. ')}
+              {size(estimate.estimatedBytes)}
+              {estimate.reduced &&
+                tr(
+                  ' · 已适当降低码率，建议选较低分辨率。',
+                  ' · Bitrate reduced for the size limit. A lower resolution may look better.',
+                )}{' '}
+              {tr(
+                '成片上限 96 MiB，上传到下载共限 120 秒。',
+                '96 MiB maximum. The 120-second window includes transfers.',
+              )}
+            </p>
           )}
           <DeliveryButton track={track} tokens={tokens} plan={plan} disabled={busy} onError={setError} />
         </>

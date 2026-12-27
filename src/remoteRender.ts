@@ -115,11 +115,14 @@ const engine = {
           undefined,
           undefined,
           job.resolution,
+          undefined,
+          undefined,
+          undefined,
+          MAX_OUTPUT,
         )
-      } else {
-        const encode = job.format === 'wav' ? encodeWav : (await import('./mp3')).encodeMp3
-        output = await encode(buffer, plan.clips)
-      }
+      } else if (job.format === 'wav') {
+        output = await encodeWav(buffer, plan.clips, undefined, undefined, undefined, undefined, MAX_OUTPUT)
+      } else output = await (await import('./mp3')).encodeMp3(buffer, plan.clips)
       if (!output.size || output.size > MAX_OUTPUT) throw Error('limit')
     } finally {
       close()

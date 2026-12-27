@@ -707,3 +707,36 @@ test('a short soundtrack overhang keeps only a covered final frame even with acc
     source.dispose()
   }
 })
+
+test('a bounded render scales only the bitrate, accounts for sound and leaves room for muxing', async () => {
+  const { videoBudget, AUDIO_BITRATE } = await import('../src/videoSettings')
+  const { MAX_OUTPUT } = await import('../src/cloudProtocol')
+  for (const [width, height, fps] of [
+    [1920, 1080, 60],
+    [1080, 1920, 30],
+    [3840, 2160, 30],
+  ]) {
+    for (const value of [480, 720, 1080] as const) {
+      const format = videoSettings({ width, height, fps }, value)
+      const local = videoBudget(format, 300)
+      assert.equal(local.bitrate, format.bitrate)
+      const short = videoBudget(format, 8, MAX_OUTPUT)
+      assert.equal(short.bitrate, format.bitrate)
+      assert.equal(short.reduced, false)
+      const cloud = videoBudget(format, 300, MAX_OUTPUT)
+      assert.ok(cloud.bitrate <= format.bitrate)
+      assert.equal(cloud.estimatedBytes, Math.ceil(((cloud.bitrate + AUDIO_BITRATE) * 300) / 8))
+      assert.ok(cloud.estimatedBytes <= Math.ceil(MAX_OUTPUT * 0.8))
+      if (value >= 720) assert.equal(cloud.reduced, true)
+    }
+  }
+})
+test('a bounded MP4 refuses excess output during encoding, without corrupting earlier patches', () => {
+  const movie = movieDownload(4)
+  const write = (position: number, bytes: number[]) =>
+    movie.write({ type: 'write', position, data: Uint8Array.from(bytes) })
+  write(0, [0, 1, 2, 3])
+  write(1, [4])
+  assert.throws(() => write(4, [2]), /limit/)
+  assert.equal(movie.blob().size, 4)
+})
