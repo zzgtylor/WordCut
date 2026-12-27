@@ -33,12 +33,13 @@ jobs:
       - run: npx --no-install tsc --noEmit
       - run: npm test
       - name: Measure editing coverage
-        run: node --import tsx --experimental-test-coverage --test-coverage-include='src/*.ts' --test tests/*.test.ts
+        if: inputs.suite == 'checks'
+        run: node --import tsx --experimental-test-coverage --test-coverage-include='src/*.ts' --test-coverage-include='cloud/*.ts' --test tests/*.test.ts
       - name: Build and exercise the workspace
         if: inputs.suite == 'preview'
         run: |
           npm run build
-          npx --no-install playwright test --project=chrome e2e/studio.spec.ts
+          WORDCUT_CLOUD=1 npx --no-install playwright test --project=chrome e2e/studio.spec.ts
       - uses: actions/upload-artifact@v7
         if: always() && inputs.suite == 'preview'
         with:

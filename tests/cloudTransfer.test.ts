@@ -1,0 +1,82 @@
+import { test } from 'node:test'
+import { strict as assert } from 'node:assert'
+import { Transfer } from '../cloud/session'
+import { checkQuota, type Socket } from '../cloud/browser'
+import { BLOCK, jobRequest } from '../src/cloudProtocol'
+
+const descriptor={ext:'wav',bytes:3}
+const speech=JSON.stringify({task:'transcribe',files:[descriptor],lang:'auto'})
+const render=JSON.stringify({task:'render',files:[{ext:'json',bytes:2},descriptor],format:'wav'})
+function wire(fail?:string) {
+ const events:any[]=[]
+ const ops:string[]=[]
+ let closed=false
+ let handler: (v:{data:unknown})=>void=()=>{}
+ const ws={
+   send(value:string|Uint8Array){events.push(typeof value==='string'?JSON.parse(value):Array.from(value))},
+   close(){closed=true},
+   addEventListener(event:string,fn:typeof handler){if(event==='message')handler=fn},
+ } as unknown as Socket
+ let task=''
+ const transfer=new Transfer(ws,{
+  async open(){if(fail==='open')throw Error('busy')},
+  async invoke<T>(name:string,data?:unknown):Promise<T>{
+   ops.push(name)
+   if(name===fail)throw Error('sensitive internal failure')
+   if(name==='init')task=jobRequest(data).task
+   const replies:Record<string,unknown>={
+    prepare:1, samples:'AQID', finish:task==='render'?3:{words:[{text:'hello'}]},read:'AQID'
+   }
+   return replies[name] as T
+  },
+  close(){ops.push('close')},
+ },{run:async (_m,body)=>{ops.push('ai');assert.equal('language' in body,false);return {segments:[{words:[{word:'hello',start:0,end:1}]}]}}},'https://studio.test')
+ return {run:(item:unknown)=>transfer.receive(item),events,ops,closed:()=>closed,handler}
+}
+test('a cloud job checks the shared free allowance before opening the browser',()=>{
+ const ok={usedBrowserTimeSeconds:30,activeSessions:[],allowedBrowserAcquisitions:1}
+ checkQuota(ok,125)
+ for(const invalid of [{}, {...ok,activeSessions:[1]}, {...ok,allowedBrowserAcquisitions:0},{...ok,usedBrowserTimeSeconds:480},{...ok,usedBrowserTimeSeconds:-1}])
+  assert.throws(()=>checkQuota(invalid,125))
+})
+test('cloud rendering streams a verified byte count with backpressure, closing the browser before disconnect',async()=>{
+ const w=wire()
+ await w.run(render)
+ await w.run(new Uint8Array([123,125]).buffer)
+ await w.run(new Uint8Array([1,2,3]).buffer)
+ await w.run('finish')
+ await w.run('read')
+ assert.deepEqual(w.events,[{kind:'ready'},{kind:'ack'},{kind:'ack'},{kind:'processing'},{kind:'output',size:3},[1,2,3],{kind:'done'}])
+ assert.equal(w.closed(),true)
+ assert.deepEqual(w.ops,['init','write','write','prepare','finish','read','close'])
+})
+test('cloud speech uses the selected model once and returns timed words, never the input file',async()=>{
+ const w=wire()
+ await w.run(speech)
+ await w.run(new Uint8Array([1,2,3]).buffer)
+ await w.run('finish')
+ assert.deepEqual(w.ops,['init','write','prepare','samples','ai','align','finish','close'])
+ assert.deepEqual(w.events.at(-1),{kind:'transcript',transcript:{words:[{text:'hello'}]}})
+ assert.equal(w.closed(),true)
+})
+test('abort, malicious sizes, job overlaps, and cloud failures shut down without disclosing internals',async()=>{
+ for(const msg of ['cancel','read','finish','upload',new ArrayBuffer(4),new ArrayBuffer(BLOCK+1),new ArrayBuffer(0)]){
+   const w=wire()
+   await w.run(speech)
+   await w.run(msg)
+   assert.equal(w.closed(),true)
+   assert.equal(w.ops.at(-1),'close')
+   assert.ok(!w.ops.includes('ai'))
+ }
+ const w=wire('open')
+ await w.run(speech)
+ assert.deepEqual(w.events,[{kind:'error',code:'busy'}])
+ const crash=wire('init')
+ await crash.run(speech)
+ assert.deepEqual(crash.events,[{kind:'error',code:'render'}])
+ const overlap=wire()
+ overlap.handler({data:speech})
+ await overlap.run('read')
+ assert.equal(overlap.closed(),true)
+ assert.deepEqual(overlap.events,[{kind:'error',code:'protocol'}])
+})
