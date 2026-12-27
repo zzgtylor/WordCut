@@ -56,10 +56,23 @@ export async function cloudGateway(req:Request,env:Bindings){
  return startSession({BROWSER:env.BROWSER,AI:env.AI},origin)
 }
 
+declare const __WORDCUT_REMOTE_FILES__:Record<string,number>
 export default {
  async fetch(req:Request,env:Bindings){
    const url=new URL(req.url)
    if(url.pathname.startsWith('/api/cloud/'))return cloudGateway(req,env)
+   if(url.pathname.startsWith('/api/'))return response({},404)
+   if(url.pathname.startsWith('/models/')||url.pathname.startsWith('/ort/')){
+     const path=url.pathname
+     const files=typeof __WORDCUT_REMOTE_FILES__!=='undefined'?__WORDCUT_REMOTE_FILES__:{}
+     if(!Object.hasOwn(files,path)||!['GET','HEAD'].includes(req.method))return response({},404)
+     // Never forward credentials, query strings or request headers, including the session cookie.
+     const asset=await fetch('https://wordcut-studio-an7.pages.dev'+path,{method:req.method,redirect:'error'})
+     if(!asset.ok||asset.headers.get('content-type')?.includes('text/html'))return response({},502)
+     const headers=new Headers({'Cache-Control':'public,max-age=31536000,immutable','X-Content-Type-Options':'nosniff'})
+     headers.set('content-type',asset.headers.get('content-type')??'application/octet-stream')
+     return new Response(asset.body,{headers})
+   }
    return env.ASSETS?.fetch(req) ?? response({},404)
  }
 }

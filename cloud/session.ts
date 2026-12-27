@@ -71,7 +71,7 @@ export class Transfer {
       if(this.stopped)return
       const bytes=fromBase64(block)
       this.output-=bytes.byteLength
-      if(this.output<0||!bytes.byteLength)throw Error('render')
+      if(this.output<0||!bytes.byteLength||bytes.byteLength>BLOCK)throw Error('render')
       this.ws.send(bytes)
       if(!this.output){this.send({kind:'done'});this.stop()}
     }else throw Error('protocol')

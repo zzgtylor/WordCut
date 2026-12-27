@@ -1,7 +1,7 @@
 /** The client never speaks CDP. Only the fixed engine page and its named operations are reachable. */
 export type BrowserBinding={fetch:(input:string,init?:RequestInit)=>Promise<Response & {webSocket?:Socket}>}
 export type Socket=WebSocket & {accept:()=>void}
-type Reply={id?:number; result?:Record<string,unknown>; error?:unknown; method?:string;sessionId?:string}
+type Reply={id?:number; result?:Record<string,unknown>; error?:unknown; method?:string;sessionId?:string;params?:{name?:string;loaderId?:string}}
 type Operation='init'|'write'|'prepare'|'samples'|'align'|'finish'|'read'
 const api='https://browser-run.invalid/v1'
 export function checkQuota(limit:{usedBrowserTimeSeconds?:number;activeSessions?:unknown[];allowedBrowserAcquisitions?:number},reserve:number){
@@ -17,6 +17,8 @@ export class RenderSession {
  private object?:string
  private replies = new Map<number,{ok:(value:Record<string,unknown>)=>void;fail:(error:Error)=>void}>()
  private ready?:()=>void
+ private loaded=new Set<string>()
+ private wanted?:string
 
  constructor(private binding:BrowserBinding){}
  private send(method:string,params:object={},sessionId?:string){
@@ -49,7 +51,11 @@ export class RenderSession {
      let value:Reply
      try {value=JSON.parse(e.data)} catch{return this.close()}
      if(!value || typeof value!=='object')return this.close()
-     if(value.method==='Page.loadEventFired'&&value.sessionId===this.sid)this.ready?.()
+     if(value.method==='Page.lifecycleEvent' && value.sessionId===this.sid&&
+       value.params?.name==='load'&&value.params.loaderId) {
+       this.loaded.add(value.params.loaderId)
+       if(value.params.loaderId===this.wanted)this.ready?.()
+     }
      if(!value.id)return
      const pending=this.replies.get(value.id)
      this.replies.delete(value.id)
@@ -60,9 +66,14 @@ export class RenderSession {
    const session=await this.send('Target.attachToTarget',{targetId:target.targetId,flatten:true})
    this.sid=session.sessionId as string
    await this.send('Page.enable',{},this.sid)
-   const loaded=new Promise<void>(ok=>{this.ready=ok})
-   await this.send('Page.navigate',{url:origin+'/render'},this.sid)
-   await loaded
+   await this.send('Page.setLifecycleEventsEnabled',{enabled:true},this.sid)
+   const nav=await this.send('Page.navigate',{url:origin+'/render'},this.sid)
+   if(nav.errorText||typeof nav.loaderId!=='string'||this.stopped)throw Error('browser')
+   this.wanted=nav.loaderId
+   if(!this.loaded.has(this.wanted))await new Promise<void>((ok,fail)=>{
+     const timeout=setTimeout(()=>fail(Error('browser')),15000)
+     this.ready=()=>{clearTimeout(timeout);ok()}
+   })
    this.ready=undefined
    const ref=await this.send('Runtime.evaluate',{expression:'globalThis.wordcutRender'},this.sid)
    this.object=(ref.result as {objectId?:string})?.objectId

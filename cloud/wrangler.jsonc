@@ -1,0 +1,9 @@
+{
+  "name": "wordcut-workspace",
+  "pages_build_output_dir": "../build/cloud",
+  "compatibility_date": "2026-11-01",
+  "no_bundle": true,
+  "send_metrics": false,
+  "browser": { "binding": "BROWSER" },
+  "ai": { "binding": "AI" }
+}

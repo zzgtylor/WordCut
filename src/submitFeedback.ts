@@ -5,7 +5,8 @@ import { edgeBuild } from './modelParts'
 // The static backup never posts across origins. A visitor can open the
 // dedicated feedback form explicitly, without a referrer or a query string.
 export const feedbackSite = 'https://wordcut-studio-an7.pages.dev/feedback'
-export const canSubmit = edgeBuild
+declare const __WORDCUT_CLOUD__: boolean
+export const canSubmit = edgeBuild && !(typeof __WORDCUT_CLOUD__!=='undefined'&&__WORDCUT_CLOUD__)
 export async function sendFeedback({ device, task, result, length }: Feedback) {
   const values = { device, task, result, length }
   if (!canSubmit || !feedbackNote(values, 'en')) return false
