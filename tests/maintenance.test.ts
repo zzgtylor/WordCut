@@ -15,6 +15,7 @@ test('maintenance and starter docs link to files present in a clean checkout', (
     'CHANGELOG.md',
     'CODE_OF_CONDUCT.md',
     'docs/developers.md',
+    'docs/cloud-workspace.md',
     'docs/edit-safety.md',
     'docs/releasing.md',
   ]) {

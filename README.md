@@ -14,6 +14,12 @@
 
 [Original MP3 · 30.0 s](./public/demo-en.mp3) → [Edited MP3 · 22.4 s](./docs/after.mp3) · [Read the matching subtitles](./docs/after.srt)
 
+## Installable workspace
+
+Use **⌘K** or **Ctrl+K** to find a command or jump to a time. Press **M** for chapters, keep up to ten local versions and export the retained transcript, captions and chapters together. Open **Install** to set up offline editing.
+
+The [private cloud build](./docs/cloud-workspace.md#english) adds opt-in Cloudflare transcription, media export and encrypted 24-hour transfers between devices. It requires its own deployment. The public links above still open the local editor.
+
 ## Edit in Microsoft Word
 
 1. Open the English demo. Choose **Edit in Word → Download .docx**.
@@ -128,7 +134,7 @@ Keep the originals and a private JSON backup before closing a temporary session,
 
 Local transcription can leave partial or complete text and timing information in IndexedDB until the editor accepts an import. At that point WordCut requests cleanup. Storage errors can delay it. Up to eight jobs are retained, so a larger batch may need to run again. Opening a resumable job discards checkpoints older than seven days. Clearing site data deletes checkpoints along with drafts and model caches.
 
-Only enable cloud functions for content you can send to Google. New keys use this tab’s sessionStorage by default. **Remember on this device** opts into localStorage. Older remembered keys remain available until you remove them or uncheck the option and save. Scripts running on the same origin can access browser storage. For real recordings, use localhost or a dedicated domain you trust. Other projects under the same GitHub Pages origin can read the same browser storage. Remove your key on shared computers. Keys stay out of projects and drafts. The app requests removal of the uploaded file after transcription and sets `store: false` on interactions. A failed or interrupted request may leave a remote copy. Retake and chapter requests send only retained text and indices. Optional highlight reranking sends candidate text and IDs. The glossary is saved locally only when requested. Google’s terms, quotas and charges apply. Long texts may require multiple requests.
+Only enable Gemini for content you can send to Google. New keys use this tab’s sessionStorage by default. **Remember on this device** opts into localStorage. Older remembered keys remain available until you remove them or uncheck the option and save. Scripts running on the same origin can access browser storage. For real recordings, use localhost or a dedicated domain you trust. Other projects under the same GitHub Pages origin can read the same browser storage. Remove your key on shared computers. Keys stay out of projects and drafts. The app requests removal of the uploaded file after transcription and sets `store: false` on interactions. A failed or interrupted request may leave a remote copy. Retake and chapter requests send only retained text and indices. Optional highlight reranking sends candidate text and IDs. The glossary is saved locally only when requested. Google’s terms, quotas and charges apply. Long texts may require multiple requests.
 
 ## Run locally
 
@@ -218,6 +224,12 @@ Can you test a short timeline in your video editor, or share a case where a fill
 **[打开字剪](https://wordcut-studio-an7.pages.dev/)** · [备用站](https://zzgtylor.github.io/WordCut/) · [离线版](./docs/hosting.md#中文) · [英文原音 30.0 秒](./public/demo-en.mp3) → [剪后 22.4 秒](./docs/after.mp3) · [配套字幕](./docs/after.srt)
 
 想复现上面的动图，打开「导入 → 英文示例」，从 “Well” 拖选到 “start over.”，按退格键，再把三处长停顿缩到 0.3 秒。按空格试听，切换「原音」和「剪辑版」对比。全程无需注册或填写密钥。
+
+### 可安装的工作台
+
+按 **⌘K** 或 **Ctrl+K** 搜索命令、跳到指定时间，按 **M** 管理章节。每份本机草稿可保留 10 个命名版本，剪完可把保留的文字、字幕和章节一起打包。点「安装」可配置离线编辑。
+
+[私人云端版](./docs/cloud-workspace.md#中文)需单独部署，可主动上传素材到 Cloudflare 转写、导出成片，或保存 24 小时加密云草稿，换一台设备继续剪。上方公开链接仍提供本地编辑。
 
 ### 直接用 Microsoft Word 剪辑
 
