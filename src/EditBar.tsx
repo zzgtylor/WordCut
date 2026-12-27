@@ -1,6 +1,6 @@
 import {
   Headphones,
-  SlidersHorizontal,
+  AudioWaveform,
   ListOrdered,
   FileText,
   FilePlus2,
@@ -10,9 +10,14 @@ import {
   ClipboardPlus,
 } from 'lucide-react'
 import { tr } from './i18n'
+import type { PauseSettings } from './autoPause'
+import { PauseSwitch } from './PauseSwitch'
 import type { DialogName } from './Dialogs'
 export type ClipOperation = 'cut' | 'copy' | 'paste' | 'after'
 export function EditBar({
+  autoPause,
+  setAutoPause,
+  pauses,
   open,
   selected,
   hasCuts,
@@ -20,6 +25,9 @@ export function EditBar({
   operate,
   locked,
 }: {
+  autoPause: boolean
+  setAutoPause: (value: boolean) => void
+  pauses: PauseSettings
   open: (name: DialogName) => void
   selected: boolean
   hasCuts: boolean
@@ -33,6 +41,7 @@ export function EditBar({
     ['paste', ClipboardPaste, tr('粘贴到前面', 'Paste before'), 'V'],
     ['after', ClipboardPlus, tr('粘贴到后面', 'Paste after'), '⇧ V'],
   ] as const
+  const actions = tools.filter(([op]) => (op === 'cut' || op === 'copy' ? selected : clipboard))
   return (
     <div className="edit-host">
       <div className="edit-bar">
@@ -44,7 +53,8 @@ export function EditBar({
           aria-label={tr('用 Word 剪辑', 'Edit in Word')}
         >
           <FileText size={16} />
-          Word
+          <span>{tr('用 Word 剪辑', 'Edit in Word')}</span>
+          <span className="word-short">Word</span>
         </button>
         <button
           onClick={() => open('arrange')}
@@ -52,52 +62,51 @@ export function EditBar({
           aria-label={tr('重排段落', 'Arrange paragraphs')}
         >
           <ListOrdered size={16} />
-          {tr('重排段落', 'Arrange')}
+          <span>{tr('重排段落', 'Arrange')}</span>
         </button>
         <button onClick={() => open('append')} disabled={locked} aria-label={tr('添加素材', 'Add media')}>
           <FilePlus2 size={16} />
-          {tr('添加素材', 'Add media')}
-        </button>
-        <button
-          className="trim-launch"
-          onClick={() => open('trim')}
-          disabled={!hasCuts || locked}
-          aria-label={tr('剪口微调', 'Fine trim')}
-          title={
-            hasCuts
-              ? tr('剪口微调与循环试听', 'Fine trim and loop preview')
-              : tr('先删除一句或缩短一处停顿', 'Remove a passage or shorten a pause first')
-          }
-        >
-          <SlidersHorizontal size={15} />
-          <span>{tr('剪口微调', 'Fine trim')}</span>
+          <span>{tr('添加素材', 'Add media')}</span>
         </button>
         {hasCuts && (
-          <button
-            className="review-launch"
-            disabled={locked}
-            onClick={() => open('reviewCuts')}
-            title={tr('依次试听并复核剪口', 'Play and review transitions')}
-            aria-label={tr('复核剪口', 'Review cuts')}
-          >
-            <Headphones size={16} />
-            <span>{tr('复核剪口', 'Review cuts')}</span>
-          </button>
+          <>
+            <button
+              className="trim-launch"
+              onClick={() => open('trim')}
+              disabled={locked}
+              aria-label={tr('剪口微调', 'Fine trim')}
+              title={tr('剪口微调与循环试听', 'Fine trim and loop preview')}
+            >
+              <AudioWaveform size={15} />
+              <span>{tr('剪口微调', 'Fine trim')}</span>
+            </button>
+            <button
+              className="review-launch"
+              disabled={locked}
+              onClick={() => open('reviewCuts')}
+              title={tr('依次试听并复核剪口', 'Play and review transitions')}
+              aria-label={tr('复核剪口', 'Review cuts')}
+            >
+              <Headphones size={16} />
+              <span>{tr('复核剪口', 'Review cuts')}</span>
+            </button>
+          </>
         )}
-        <i />
-        {tools.map(([op, Icon, label, key]) => (
+        {actions.length > 0 && <i />}
+        {actions.map(([op, Icon, label, key]) => (
           <button
             key={op}
             className="clip-action"
             aria-label={label}
             title={label + ' · ⌘ / Ctrl + ' + key}
-            disabled={locked || (op === 'cut' || op === 'copy' ? !selected : !clipboard)}
+            disabled={locked}
             onClick={() => operate(op)}
           >
             <Icon size={15} />
             <span>{label}</span>
           </button>
         ))}
+        {!locked && <PauseSwitch enabled={autoPause} change={setAutoPause} pauses={pauses} />}
       </div>
       {locked && (
         <p className="locked-hint">

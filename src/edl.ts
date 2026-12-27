@@ -47,6 +47,8 @@ export type Clip = Range & {
   /** Nobody speaks around the cut before this clip, so the sound may change
    * slowly: from this many seconds before the cut until as many after it. */
   soft?: number
+  /** Fade inside the kept samples without borrowing the discarded word. */
+  noBorrow?: true
 }
 export const MIN_PAUSE = 0.4
 export { PRE_ROLL } from './cutRanges'
@@ -230,7 +232,7 @@ export function transcript(tokens: readonly Token[]) {
  * Source time and edit time share one set of nominal, non-overlapping clips.
  * Audio crossfades borrow handles across each cut without shifting these times.
  */
-const LONG_FADE = 0.08
+export const LONG_FADE = 0.08
 const BESIDE_SPEECH = 0.04
 /** How far the nearest voice is from a time, before or after it. */
 function silenceAround(tokens: readonly Token[]) {
@@ -245,22 +247,41 @@ function silenceAround(tokens: readonly Token[]) {
   }
 }
 
+function keptPause(t: Token | undefined) {
+  return t?.kind === 'pause' && !t.deleted && !!t.keepSide && t.keep != null && t.keep > 0
+}
+
 export function buildPlan(tokens: readonly Token[], duration: number, original = false) {
-  const cuts: Range[] = original
-      ? []
-      : cutDetails(tokens, duration).map(({ start, end }) => ({ start, end })),
+  const details = original ? [] : cutDetails(tokens, duration)
+  const cuts: Range[] = details.map(({ start, end }) => ({ start, end })),
     clips: Clip[] = []
   let total = 0,
     cursor = 0,
-    soft = 0
+    soft = 0,
+    noBorrow = false
   const silence = silenceAround(cuts.length ? tokens : [])
   function keepUntil(end: number) {
     if (end <= cursor) return
-    clips.push({ start: cursor, end, offset: total, ...(soft > 0.015 ? { soft } : {}) })
+    clips.push({
+      start: cursor,
+      end,
+      offset: total,
+      ...(noBorrow ? { noBorrow: true as const } : soft > 0.015 ? { soft } : {}),
+    })
     total += end - cursor
   }
-  for (const gap of cuts) {
+  for (const gap of details) {
     keepUntil(gap.start)
+    // Do not crossfade back into a word removed with a shortened pause.
+    // A pause between two dropped fillers keeps both edges, so the word
+    // cuts can also sit immediately outside the pause's own cut.
+    const first = tokens[gap.first],
+      last = tokens[gap.last]
+    noBorrow =
+      (gap.first !== gap.last &&
+        ((!first.deleted && first.keepSide === 'start') || (!last.deleted && last.keepSide === 'end'))) ||
+      (first.deleted && keptPause(tokens[gap.first - 1])) ||
+      (last.deleted && keptPause(tokens[gap.last + 1]))
     cursor = gap.end
     soft = Math.min(LONG_FADE, silence(gap.start) - BESIDE_SPEECH, silence(gap.end) - BESIDE_SPEECH)
   }
@@ -298,7 +319,11 @@ export function editedAt(plan: Plan, source: number) {
 // A rough cut stores just the newly removed tokens and shortened gaps. Keeping
 // both in one patch also makes one undo step survive a draft round trip.
 type RoughCut = { type: 'rough'; indices: number[]; gaps: number[]; keep: number }
-export type Span = Range & { asset: number }
+export type Span = Range & {
+  asset: number
+  /** An extracted cut must not borrow audio before this source in-point. */
+  noBorrow?: true
+}
 export type Arrangement = { tokens: Token[]; sequence: Span[] }
 export type SplicePatch = {
   type: 'splice'

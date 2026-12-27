@@ -96,9 +96,9 @@ export function mediaNote(check?: SourceCapabilities) {
  * sub-frame clips do not require a decoder. Audio-only runs render black. */
 export function exportVideoFiles(track: Track, plan: Plan): File[] | undefined {
   if (!track.video || !plan.total) return
-  if (!track.sequence || !track.assets) return [track.file]
   const settings = videoSettings(track.video)
-  if (!frameAt(plan.total, settings.rate)) return []
+  if (!frameAt(plan.total, settings.rate, plan.cuts.length > 0)) return []
+  if (!track.sequence || !track.assets) return [track.file]
   const { runs } = sourceFrames(track, plan, settings)
   const files = new Set<File>()
   for (const { asset } of runs) {

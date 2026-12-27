@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { defaultFillers, fillerWords, fillerKey, gapStatus, type Token, type Plan, fmt } from './edl'
 import { tr } from './i18n'
+import type { PauseSettings } from './autoPause'
 import { nextDoubt } from './doubt'
 import { editSummary } from './editSummary'
 import { selectedFiller, quickEditGuards } from './rough'
@@ -27,6 +28,8 @@ import { slider } from './Timeline'
 import type { Suggestion } from './ai'
 interface Props {
   toolsLocked: boolean
+  pauses: PauseSettings
+  setPauses: (settings: PauseSettings) => void
   studio: (v: 'terms' | 'voices' | 'highlights' | 'background') => void
   rough: (options: RoughOptions) => void
   preview: (v: Set<number> | null) => void
@@ -48,6 +51,8 @@ interface Props {
   review: (s: Suggestion, action: 'jump' | 'apply' | 'dismiss') => void
 }
 export function Tools({
+  pauses: settings,
+  setPauses,
   studio,
   toolsLocked,
   rough,
@@ -69,8 +74,7 @@ export function Tools({
 }: Props) {
   const doubts = useMemo(() => nextDoubt(tokens, -1)?.count ?? 0, [tokens])
   const summary = editSummary(duration, edited.total)
-  const [threshold, setThreshold] = useState(0.8)
-  const [keep, setKeep] = useState(0.3)
+  const { threshold, keep } = settings
   const [enabled, setEnabled] = useState<string[]>([...defaultFillers])
   const guards = useMemo(() => quickEditGuards(tokens), [tokens])
   const gaps = useMemo(
@@ -216,7 +220,7 @@ export function Tools({
               <span>
                 <Pause size={15} fill="currentColor" />
               </span>
-              <h3>{tr('缩短停顿', 'Shorten gaps')}</h3>
+              <h3>{tr('全篇停顿', 'All pauses')}</h3>
               {shortened.length > 0 && (
                 <button
                   className="reset-gaps"
@@ -231,30 +235,48 @@ export function Tools({
                 </button>
               )}
             </div>
-            <div className="threshold">
-              <label htmlFor="threshold">{tr('停顿超过', 'Longer than')}</label>
-              <output>{threshold.toFixed(1)} s</output>
-            </div>
-            <input
-              type="range"
-              id="threshold"
-              min=".4"
-              max="2"
-              step=".1"
-              style={slider(threshold, 0.4, 2)}
-              value={threshold}
-              onChange={(e) => setThreshold(+e.target.value)}
-            />
-            <div className="keep-picker">
-              <span>{tr('保留', 'Keep')}</span>
-              <div>
-                {[0.2, 0.25, 0.3].map((v) => (
-                  <button key={v} aria-pressed={keep === v} onClick={() => setKeep(v)}>
-                    {v} s
-                  </button>
-                ))}
+            <details className="pause-settings">
+              <summary>
+                <span>{tr('停顿设置', 'Pause settings')}</span>
+                <span>
+                  &gt;{threshold.toFixed(1)}s → {keep}s
+                </span>
+              </summary>
+              <p>
+                {tr(
+                  '同时用于删词和全篇缩短。删词时只检查剪口旁的静音。',
+                  'Applies to cuts and full cleanup. Deleting words only checks nearby silence.',
+                )}
+              </p>
+              <div className="threshold">
+                <label htmlFor="threshold">{tr('停顿超过', 'Longer than')}</label>
+                <output>{threshold.toFixed(1)} s</output>
               </div>
-            </div>
+              <input
+                type="range"
+                id="threshold"
+                min=".4"
+                max="2"
+                step=".1"
+                style={slider(threshold, 0.4, 2)}
+                value={threshold}
+                onChange={(e) => setPauses({ threshold: +e.target.value, keep })}
+              />
+              <div className="keep-picker">
+                <span>{tr('保留', 'Keep')}</span>
+                <div>
+                  {[0.2, 0.25, 0.3].map((v) => (
+                    <button
+                      key={v}
+                      aria-pressed={keep === v}
+                      onClick={() => setPauses({ threshold, keep: v })}
+                    >
+                      {v} s
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </details>
             <div className={reviewGaps.length ? 'gap-actions split-gaps' : 'gap-actions'}>
               <button
                 className="batch"

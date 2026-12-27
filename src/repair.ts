@@ -116,7 +116,7 @@ export function previewPlan(plan: Plan, start: number, end: number): Plan {
     if (right - left <= 1e-7) continue
     const prev = clips.at(-1)
     if (prev && prev.end < left) cuts.push({ start: prev.end, end: left })
-    clips.push({ start: left, end: right, offset: total })
+    clips.push({ ...clip, start: left, end: right, offset: total })
     total += right - left
   }
   return { clips, cuts, total }

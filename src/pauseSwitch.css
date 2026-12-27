@@ -1,0 +1,153 @@
+.pause-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 0;
+  font-size: 0.8rem;
+  line-height: 1.3;
+  color: #555576;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pause-switch input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  cursor: pointer;
+  accent-color: var(--violet);
+}
+.pause-switch:has(:checked) {
+  color: #5241c5;
+}
+.pause-switch .pause-tiny,
+.pause-switch .pause-brief,
+.edit-bar .word-short {
+  display: none;
+}
+.edit-bar .pause-switch {
+  margin-inline-start: auto;
+}
+.word-pauses {
+  display: flex;
+  gap: 3px 10px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: 0.79rem;
+  margin-top: 8px;
+  color: #526078;
+}
+.pause-settings {
+  margin: 4px 0 9px;
+  font-size: 0.8rem;
+  color: #555576;
+}
+.pause-settings summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  cursor: pointer;
+  border-radius: 6px;
+  list-style: none;
+}
+.pause-settings summary::-webkit-details-marker {
+  display: none;
+}
+.pause-settings summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  margin: 0 3px 0 1px;
+}
+.pause-settings[open] summary::before {
+  transform: rotate(45deg);
+}
+.pause-settings summary:hover {
+  color: var(--violet);
+}
+.pause-settings summary span:last-child {
+  color: #5747cc;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pause-settings p {
+  font-size: 0.76rem;
+  color: #636780;
+  margin: 0 0 8px;
+  line-height: 1.48;
+}
+.pause-check[open],
+.pause-check[open]::backdrop {
+  animation: show-check 180ms steps(1, end);
+}
+@keyframes show-check {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@container (width < 1060px) {
+  .edit-bar:has(.review-launch) .clip-action span {
+    display: none;
+  }
+}
+@container (width < 900px) {
+  .edit-bar .clip-action span {
+    display: none;
+  }
+  .edit-bar:has(.clip-action) .trim-launch span,
+  .edit-bar:has(.clip-action) .review-launch span {
+    display: none;
+  }
+}
+@container (width < 700px) {
+  .edit-bar .pause-switch span:first-of-type,
+  .edit-bar .word-launch span:first-of-type {
+    display: none;
+  }
+  .edit-bar .word-launch .word-short,
+  .edit-bar .pause-switch .pause-brief {
+    display: inline;
+  }
+  .edit-bar:has(.review-launch) .trim-launch span,
+  .edit-bar:has(.review-launch) .review-launch span {
+    display: none;
+  }
+}
+@container (width < 540px) {
+  .edit-bar:has(.clip-action, .review-launch) button:not(.word-launch) span {
+    display: none;
+  }
+  .edit-bar .pause-switch {
+    font-size: 0.74rem;
+    gap: 4px;
+  }
+}
+@container (width < 350px) {
+  .edit-bar button:not(.word-launch) span {
+    display: none;
+  }
+  .edit-bar:has(.clip-action) .pause-switch .pause-brief {
+    display: none;
+  }
+  .edit-bar:has(.clip-action) .pause-switch .pause-tiny {
+    display: inline;
+  }
+  .edit-host .edit-bar:has(.clip-action) button:not(.word-launch) {
+    min-width: 24px;
+    padding-inline: 3px;
+  }
+  .edit-bar:has(.clip-action) i {
+    display: none;
+  }
+}

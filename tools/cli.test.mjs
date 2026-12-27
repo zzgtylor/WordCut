@@ -951,3 +951,214 @@ test('a retained sliver with no picture cannot reveal the first excluded frame d
   assert.equal(frames.stdout.length, 1)
   assert.ok(frames.stdout[0] < 5, 'A frame after the cut was visible')
 })
+
+test('MP4 and XML exclude source frames centered on a deleted word, also between two cuts', async (t) => {
+  const path = await temporary(t)
+  for (const [id, times, remove, painted, frames] of [
+    ['half', [0, 1.86, 3.28, 11.28], [1], 'between(n,46,81)', 246],
+    ['two', [0, 1, 1.424, 2.02, 3, 4], [1, 3], 'between(n,25,35)+between(n,50,74)', 65],
+  ]) {
+    const media = path(id + '.mp4'),
+      words = path(id + '.json'),
+      cut = path(id + '-edit.mp4')
+    const generated = spawnSync('ffmpeg', [
+      '-nostdin',
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=black:size=96x64:rate=25:d=' + times.at(-1),
+      '-f',
+      'lavfi',
+      '-i',
+      'anullsrc=r=48000:cl=mono:d=' + times.at(-1),
+      '-vf',
+      "drawbox=color=white:t=fill:enable='" + painted + "'",
+      '-c:v',
+      'libx264',
+      '-bf',
+      '0',
+      '-c:a',
+      'aac',
+      media,
+    ])
+    assert.equal(generated.status, 0, generated.stderr.toString())
+    await writeFile(
+      words,
+      JSON.stringify(times.slice(1).map((end, i) => ({ text: 'W' + i, start: times[i], end }))),
+    )
+    const job = JSON.parse(run(['init', words, '--media', media]))
+    job.edits = [{ op: 'cut', indices: remove }]
+    run(['render', '-', '--media', media, '--out', cut], job)
+    const raw = (file) =>
+      spawnSync('ffmpeg', [
+        '-v',
+        'error',
+        '-i',
+        file,
+        '-an',
+        '-vf',
+        'scale=1:1,format=gray',
+        '-fps_mode',
+        'passthrough',
+        '-f',
+        'rawvideo',
+        '-',
+      ])
+    const reference = raw(media)
+    assert.equal(reference.status, 0, reference.stderr.toString())
+    assert.ok(reference.stdout.some((v) => v > 200))
+    const output = raw(cut)
+    assert.equal(output.status, 0, output.stderr.toString())
+    const xml = run(['export', '-', '--format', 'xml'], job)
+    assert.equal(Number(xml.match(/<duration>(\d+)<\/duration>/)?.[1]), frames)
+    assert.equal(output.stdout.length, frames)
+    assert.ok(
+      output.stdout.every((v) => v < 40),
+      'a deleted frame flashed in ' + id,
+    )
+    if (id === 'half') {
+      // Changing the output clock cannot reinstate frame 46 from the 25 fps source.
+      for (const fps of ['30', '50']) {
+        const converted = path('converted-' + fps + '.mp4')
+        run(['render', '-', '--media', media, '--out', converted, '--fps', fps], job)
+        const decoded = raw(converted)
+        assert.equal(decoded.status, 0, decoded.stderr.toString())
+        assert.equal(decoded.stdout.length, Math.round(9.86 * Number(fps)))
+        assert.equal(
+          decoded.stdout.findIndex((v) => v > 40),
+          -1,
+          'a deleted source frame flashed at ' + fps + ' fps',
+        )
+      }
+    }
+  }
+})
+
+test('a VFR rounding hold repeats the displayed picture without seeking past its last packet', async (t) => {
+  const { makeSource, readFrames } = await import('../scripts/video-clock.mjs')
+  const path = await temporary(t)
+  const file = makeSource(path('.'), 'vfr')
+  const script = path('hold.json')
+  await writeFile(
+    script,
+    JSON.stringify([
+      { text: 'First', start: 0, end: 2.02 },
+      { text: 'Cut', start: 2.02, end: 3.03 },
+      { text: 'Last', start: 3.03, end: 12.012 },
+    ]),
+  )
+  const job = JSON.parse(run(['init', script, '--media', file]))
+  job.edits = [{ op: 'cut', indices: [1] }]
+  const output = path('hold.mp4')
+  // At 20 fps, the last of 220 frames repeats source position 239.
+  // Its 11.95 s seek point is just after the final real packet at 11.945 s.
+  run(['render', '-', '--media', file, '--out', output, '--fps', '20'], job)
+  const frames = readFrames(output)
+  assert.equal(frames.length, 220)
+  assert.deepEqual(
+    frames.slice(-2).map((x) => x.source),
+    [358, 358],
+  )
+})
+
+test('VFR, shifted picture and an audio tail keep their own packet times across edits', async (t) => {
+  const path = await temporary(t)
+  for (const [name, sourceRate, fps, start, end, mark, drop, shift, tail] of [
+    ['left', 25, 30, 0.218, 0.52, 'between(n,5,12)', 20, 0, 0],
+    ['right', 48, 25, 0.2, 0.537, 'between(n,10,25)', 40, 0, 0],
+    ['delay', 25, 25, 0.225, 0.53, 'between(n,5,12)', -1, 0.01, 0],
+    ['early', 25, 30, 0.21, 0.521, '0', 20, 0, 0.15],
+    ['late', 25, 30, 0.22, 0.515, '0', -1, 0, 0.15],
+    // Matroska may report only a container duration, including extra sound.
+    ['mkv', 25, 30, 0.22, 0.515, '0', -1, 0, 0.15],
+  ]) {
+    const raw = path(name + (name === 'mkv' ? '-raw.mkv' : '-raw.mp4'))
+    const encode = (...args) => {
+      const r = spawnSync('ffmpeg', ['-v', 'error', '-nostdin', ...args])
+      assert.equal(r.status, 0, r.stderr.toString())
+    }
+    encode(
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=gray:size=96x64:rate=' + sourceRate + ':d=1',
+      '-f',
+      'lavfi',
+      '-i',
+      'anullsrc=r=48000:cl=mono:d=' + (1 + tail),
+      '-vf',
+      "drawbox=color=white:t=fill:enable='" + mark + "',select='not(eq(n," + drop + "))'",
+      '-c:v',
+      'libx264',
+      '-bf',
+      '0',
+      '-fps_mode',
+      'vfr',
+      '-c:a',
+      name === 'mkv' ? 'pcm_s16le' : 'aac',
+      raw,
+    )
+    const file = shift ? path(name + '-shift.mp4') : raw
+    if (shift)
+      encode(
+        '-itsoffset',
+        String(shift),
+        '-i',
+        raw,
+        '-i',
+        raw,
+        '-map',
+        '0:v',
+        '-map',
+        '1:a',
+        '-c',
+        'copy',
+        file,
+      )
+    const words = path(name + '.json')
+    await writeFile(
+      words,
+      JSON.stringify([
+        { text: 'Keep', start: 0, end: start },
+        { text: 'Remove', start, end },
+        { text: 'End', start: end, end: 1 + tail },
+      ]),
+    )
+    const job = JSON.parse(run(['init', words, '--media', file]))
+    job.edits = [{ op: 'cut', indices: [1] }]
+    const out = path(name + '-out.mp4')
+    run(['render', '-', '--media', file, '--out', out, '--fps', String(fps)], job)
+    const decoded = spawnSync('ffmpeg', [
+      '-v',
+      'error',
+      '-i',
+      out,
+      '-vf',
+      'scale=1:1,format=gray',
+      '-fps_mode',
+      'passthrough',
+      '-f',
+      'rawvideo',
+      '-',
+    ])
+    assert.equal(decoded.status, 0, decoded.stderr.toString())
+    const pixels = decoded.stdout
+    assert.equal(pixels.length, Math.round(plan(job).duration * fps), name)
+    assert.equal(
+      pixels.findIndex((v) => v > 200),
+      -1,
+      'excluded picture in ' + name,
+    )
+    const stop = tail ? Math.round((1 + start - end) * fps) : pixels.length
+    assert.ok(
+      pixels.subarray(0, stop).every((v) => v > 70),
+      'early black in ' + name,
+    )
+    assert.ok(
+      pixels.subarray(stop).every((v) => v < 10),
+      'late picture in ' + name,
+    )
+  }
+})

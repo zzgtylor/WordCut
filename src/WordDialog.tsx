@@ -16,6 +16,8 @@ import { ErrorNote, message, safeName, saveAs } from './Dialogs'
 import { ExportDialog } from './ExportDialog'
 import { makeSheet, writeWord } from './wordFile'
 import { readWord } from './wordReader'
+import { withWordPauses, type PauseSettings } from './autoPause'
+import { PauseSwitch } from './PauseSwitch'
 import { prepareWord, type WordReview } from './wordEdits'
 import { buildPlan, editedAt, fmt, type Arrangement, type Plan } from './edl'
 import { previewPlan } from './repair'
@@ -26,6 +28,8 @@ import type { Track } from './project'
 import './wordDialog.css'
 
 type Props = {
+  autoPause: boolean
+  pauses: PauseSettings
   doc: Arrangement
   track: Track
   assets: Track[]
@@ -41,15 +45,22 @@ export function WordDialog(props: Props) {
   const { doc, track, assets, files, locked, close, done } = props
   const input = useRef<HTMLInputElement>(null)
   const generation = useRef(0)
+  const checking = useRef<AbortController | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [exported, setExported] = useState(false)
-  const [review, setReview] = useState<{ base: Arrangement; result: WordReview } | null>(null)
+  const [review, setReview] = useState<{ base: Arrangement; plain: WordReview; tight: WordReview } | null>(
+    null,
+  )
   const [clip, setClip] = useState<Extract | null>(null)
+  const [tighten, setTighten] = useState(props.autoPause)
   const [drag, setDrag] = useState(false)
   const lockedText = tr('请先完成转写与原片校验。', 'Finish transcription and media verification first.')
   async function run(selection?: File[]) {
     const ticket = ++generation.current
+    checking.current?.abort()
+    const check = new AbortController()
+    checking.current = check
     setError('')
     setBusy(true)
     if (selection) setReview(null)
@@ -73,7 +84,10 @@ export function WordDialog(props: Props) {
           data,
           assets.map((t) => t.duration),
         )
-        setReview({ base: doc, result })
+        const tight = await withWordPauses(doc, result, track.buffer, props.pauses, check.signal)
+        if (ticket !== generation.current) return
+        setTighten(props.autoPause)
+        setReview({ base: doc, plain: result, tight })
       } else {
         const file = await writeWord(sheet, language())
         if (ticket !== generation.current) return
@@ -90,6 +104,7 @@ export function WordDialog(props: Props) {
     if (files.length) void run(files)
     return () => {
       generation.current++
+      checking.current?.abort()
     }
   }, [files])
   if (clip)
@@ -103,7 +118,7 @@ export function WordDialog(props: Props) {
         sample={false}
       />
     )
-  const result = review?.base === doc && !locked ? review.result : null
+  const result = review?.base === doc && !locked ? review : null
   return (
     <Modal title={tr('用 Word 剪辑', 'Edit in Word')} close={close} className="word-dialog">
       <div
@@ -210,7 +225,15 @@ export function WordDialog(props: Props) {
                 : error
           }
         />
-        {result && <Review {...props} result={result} exportClip={setClip} />}
+        {result && (
+          <Review
+            {...props}
+            autoPause={tighten}
+            setTighten={setTighten}
+            result={result}
+            exportClip={setClip}
+          />
+        )}
       </div>
     </Modal>
   )
@@ -220,14 +243,23 @@ function Review({
   doc,
   track,
   assets,
-  result,
+  result: variants,
+  autoPause: tighten,
+  setTighten,
+  pauses,
   exportClip,
   apply,
   close,
-}: Props & { result: WordReview; exportClip: (clip: Extract) => void }) {
+}: Props & {
+  setTighten: (on: boolean) => void
+  result: { plain: WordReview; tight: WordReview }
+  exportClip: (clip: Extract) => void
+}) {
   const [error, setError] = useState('')
   const [limit, setLimit] = useState(40)
   const [confirmed, setConfirmed] = useState(false)
+  const { plain, tight } = variants
+  const result = tighten ? tight : plain
   const { next, changes, highlights, comments, removed, corrections, total, changed } = result
   const beforePlan = useMemo(() => buildPlan(doc.tokens, track.duration), [doc, track])
   const afterTrack = useMemo(() => renderTrack(assets, next.sequence), [assets, next])
@@ -296,6 +328,27 @@ function Review({
           {playing ? tr('停止试听', 'Stop preview') : tr('试听剪辑', 'Play edit')}
         </button>
       </div>
+      {plain !== tight && (
+        <div className="word-pauses">
+          <PauseSwitch
+            enabled={tighten}
+            pauses={pauses}
+            change={(value) => {
+              stop()
+              setConfirmed(false)
+              setTighten(value)
+            }}
+          />
+          <span aria-live="polite">
+            {tighten
+              ? tr(
+                  '少 ' + (plain.total - tight.total).toFixed(2) + ' 秒',
+                  (plain.total - tight.total).toFixed(2) + ' s shorter',
+                )
+              : tr('保留原停顿', 'Original pauses')}
+          </span>
+        </div>
+      )}
       <p className="word-count">
         {tr(
           `剪去 ${removed} 个语音片段 · 更正 ${corrections} 处`,

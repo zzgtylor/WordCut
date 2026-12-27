@@ -1,5 +1,7 @@
 import { DECODER_DRIFT } from '../src/mp3Recovery'
 import { frameAt, recordingRate, type Rate } from '../src/frameRate'
+import { pictureRuns } from '../src/exports'
+import { picturePackets } from './picturePackets'
 import { createReadStream } from 'node:fs'
 import { lstat, link, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
@@ -27,6 +29,7 @@ type Stream = {
   color_primaries?: string
   color_space?: string
   avg_frame_rate: string
+  time_base: string
   duration: string
   sample_rate: string
   channels: number
@@ -41,7 +44,7 @@ async function probe(file: string) {
     '-protocol_whitelist',
     'file,pipe',
     '-show_entries',
-    'stream=index,codec_type,width,height,color_transfer,color_primaries,color_space,avg_frame_rate,start_time,duration,sample_rate,channels:stream_disposition=attached_pic:stream_side_data=rotation:format=start_time,duration',
+    'stream=index,codec_type,width,height,color_transfer,color_primaries,color_space,avg_frame_rate,time_base,start_time,duration,sample_rate,channels:stream_disposition=attached_pic:stream_side_data=rotation:format=start_time,duration',
     '-of',
     'json',
     file,
@@ -67,6 +70,7 @@ async function probe(file: string) {
     file,
     audio,
     picture,
+    zero: Number(raw.format.start_time) || 0,
     metadata: {
       name: basename(file),
       duration,
@@ -149,13 +153,69 @@ export async function markVoices(job: Job, paths: string[]): Promise<Job> {
 
 const seconds = (time: number) => time.toFixed(9)
 const even = (n: number) => Math.ceil(n / 2) * 2
-type Clip = CutPlan['clips'][number] & { frames: number; samples: number }
+type Clip = {
+  asset: number
+  start: number
+  offset: number
+  kept: { start: number; end: number; offset: number }
+  lead: number
+  stop: number
+  seek: number
+  until: number
+  frames: number
+  hold: number
+}
 type Picture = { width: number; height: number; fps: number; rate: Rate; rec709: boolean }
 const hdr = (s?: Stream) => s?.color_transfer === 'arib-std-b67' || s?.color_transfer === 'smpte2084'
 // Convert HLG/PQ in linear light. Relabelling BT.2020 pixels as SDR would
 // change their appearance without actually converting the transfer function.
 const toSDR =
   'zscale=transfer=linear:npl=100,format=gbrpf32le,zscale=primaries=bt709,tonemap=tonemap=mobius:desat=2,zscale=transfer=bt709:matrix=bt709:range=tv,format=yuv420p,'
+
+// The output clock assigns frame counts. Use the source packets to
+// constrain both ends of each decoder, even when the rates seem equal.
+async function constrainPictures(files: Original[], clips: Clip[], video: Picture, cut: boolean) {
+  const groups = new Map<number, Clip[]>()
+  for (const clip of clips) {
+    const group = groups.get(clip.asset)
+    if (group) group.push(clip)
+    else groups.set(clip.asset, [clip])
+  }
+  const sample = (clip: Clip) => clip.start + 0.5 / video.fps
+  for (const [index, group] of groups) {
+    const source = files[index]
+    const picture = source.metadata.picture
+    if (!source.picture || !picture) continue
+    const clock = await picturePackets(
+      source.file,
+      source.picture.index,
+      source.zero,
+      source.picture.time_base,
+      picture.end,
+      group.flatMap((c) => [c.kept.start, c.kept.end, sample(c)]),
+    )
+    for (const clip of group) {
+      const { kept, offset, frames } = clip
+      const first = clock.at(kept.start).edge
+      const end = clock.at(kept.end).edge
+      const active = clock.at(sample(clip)).active
+      const seek = active >= first && active < end ? active : first
+      clip.seek = Math.max(0, seek)
+      clip.until = Math.min(clip.until, end)
+      // Picture gaps are measured on the audio edit's cumulative clock.
+      // Subtracting two independently rounded source times can be a frame off.
+      const position = (t: number) => frameAt(kept.offset + t - kept.start, video.rate, cut) - offset
+      clip.lead = picture.start <= kept.start ? 0 : Math.max(0, position(picture.start))
+      // A reordered frame can actually begin after the reported end.
+      // A real packet covering the leading edge is still visible there.
+      const stop =
+        clock.lastStart >= picture.end - 1e-7
+          ? Math.ceil((kept.offset + clock.last - kept.start) * video.fps - 1e-7) - offset
+          : position(clock.last)
+      clip.stop = clock.last >= kept.end - 1e-7 ? frames : Math.min(frames, stop)
+    }
+  }
+}
 
 // Decode bounded batches. Every input seeks independently, so a late cut does
 // not require buffering the preceding hours or decoding intervening speech.
@@ -171,9 +231,9 @@ async function renderPictures(files: Original[], clips: Clip[], video: Picture, 
       '-protocol_whitelist',
       'file,pipe',
       '-ss',
-      seconds(clip.start),
+      seconds(clip.seek),
       '-t',
-      seconds(clip.samples / 48000 + 0.1),
+      seconds(Math.max(0, clip.until - clip.seek) + 0.1),
       '-i',
       file.file,
     )
@@ -184,47 +244,34 @@ async function renderPictures(files: Original[], clips: Clip[], video: Picture, 
     filters.push(`color=c=black:s=${width}x${height}:r=${fps}:d=${duration},format=yuv420p[${frame}]`)
     let v = `[${frame}]`
     const picture = file.metadata.picture
-    if (file.picture && picture && clip.end > picture.start && clip.start < picture.end) {
+    if (file.picture && picture && clip.until > clip.seek && clip.stop > clip.lead) {
       // Seek timestamps retain the time between the cut and the next real
       // frame. Cover that leading fraction only. Resetting all PTS to the
       // first packet can advance an entire VFR take by a missing frame.
-      const delay = seconds(Math.max(0, picture.start - clip.start))
+      const delay = seconds(clip.lead / fps)
       // Sample at the centre of each output frame, as Studio does. Looking
       // only at the leading edge can lose an entire picture after a seek
       // that misses the next source frame by a few milliseconds.
-      const phase = seconds(clip.offset - (frameAt(clip.offset, video.rate) + 0.5) / fps)
+      const phase = seconds(clip.seek - clip.start - 0.5 / fps)
       // Input seeks read ahead. Trim in source time before pinning the
       // first decoded frame, including clips shorter than one input frame.
-      const until = seconds(clip.end - clip.start)
+      const until = seconds(clip.until - clip.seek)
       const pts = `if(eq(N,0),${delay}/TB,max(${delay}/TB,PTS+${phase}/TB))`
       const tone = hdr(file.picture) ? toSDR : ''
       const color = video.rec709 ? ':out_color_matrix=bt709:out_range=tv' : ''
       filters.push(
         `[${i}:${file.picture.index}]trim=end=${until},setpts='${pts}',${tone}scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2${color},setsar=1,format=yuv420p[fg${i}]`,
       )
-      // A VFR stream can signal EOF before its last picture has finished
-      // displaying. Hold it only through the measured picture interval.
-      // Quantize on the global clock so an audio-only tail stays black.
-      const pictureEnd = clip.offset + (Math.min(picture.end, clip.end) - clip.start)
-      const stop = frameAt(pictureEnd, video.rate) - frameAt(clip.offset, video.rate)
-      const center = 'x=(W-w)/2:y=(H-h)/2'
-      if (stop >= clip.frames) {
-        v += `[fg${i}]overlay=eof_action=repeat:repeatlast=1:${center},`
-      } else {
-        // With reordered frames the declared track may end before the
-        // last decoded picture. After stop, pass through only real frames,
-        // never the synthetic hold. Both branches share the same decoder.
-        // Beyond the declared end, accept a real frame that still covers
-        // the leading edge. Its midpoint may already be outside the track.
-        filters.push(`[fg${i}]split[hold${i}][edge${i}]`)
-        filters.push(`[edge${i}]setpts=PTS+${seconds(0.5 / fps)}/TB[live${i}]`)
-        filters.push(
-          `${v}[hold${i}]overlay=eof_action=repeat:repeatlast=1:enable='lt(n,${stop})':${center}[base${i}]`,
-        )
-        v = `[base${i}][live${i}]overlay=eof_action=pass:repeatlast=0:enable='gte(n,${stop})':${center},`
-      }
+      // The last packet can outlive the decoder. Hold only until the
+      // measured picture end. Keep uncovered audio on the black background.
+      const enabled =
+        clip.lead || clip.stop < clip.frames ? `:enable='between(n,${clip.lead},${clip.stop - 1})'` : ''
+      v += `[fg${i}]overlay=eof_action=repeat:repeatlast=1:x=(W-w)/2:y=(H-h)/2${enabled},`
     }
-    filters.push(v + `trim=end_frame=${clip.frames},setpts=N/(${fps}*TB)[v${i}]`)
+    // Clone the sampled output after the trim. This cannot read past the
+    // retained interval or introduce a real picture in an audio-only tail.
+    const hold = clip.hold ? `tpad=stop_mode=clone:stop=${clip.hold},` : ''
+    filters.push(v + `trim=end_frame=${clip.frames},${hold}setpts=N/(${fps}*TB)[v${i}]`)
     labels.push(`[v${i}]`)
   }
   // The black overlay base has no transfer or primaries. Attach those to
@@ -356,17 +403,45 @@ export async function render(
   const dir = await mkdtemp(join(dirname(target), '.wordcut-'))
   try {
     const output = join(dir, 'result' + ext)
-    // Round the running output clock once at each boundary. Never round
-    // each clip's duration separately, even across intermediate files.
-    const clips = result.clips.map((clip, i) => {
-      const end = result.clips[i + 1]?.offset ?? result.duration
-      const samples = Math.round(end * 48000) - Math.round(clip.offset * 48000)
-      return { ...clip, frames: video ? frameAt(end, rate) - frameAt(clip.offset, rate) : 0, samples }
-    })
-    if (!clips.some((c) => c.samples)) throw new Error('Keep at least one audio sample at 48 kHz')
-    if (video && !clips.some((c) => c.frames)) throw new Error('Keep at least one video frame')
+    if (!Math.round(result.duration * 48000)) throw new Error('Keep at least one audio sample at 48 kHz')
     const parts: string[] = []
-    const visible = video ? clips.filter((c) => c.frames) : []
+    // Use Studio's cumulative picture clock, including explicit held frames.
+    // The soundtrack remains sample-accurate and never repeats a picture's audio.
+    const visible: Clip[] = []
+    if (video) {
+      const cuts = buildPlan(result.tokens, sequenceLength(result.sequence)).cuts
+      const { runs, windows } = pictureRuns(
+        result.clips,
+        files.map((f) => f.metadata),
+        result.duration,
+        rate,
+        cuts.length > 0,
+      )
+      if (!runs.length) throw new Error('Keep at least one video frame')
+      for (const [i, { asset, source, length, offset }] of runs.entries()) {
+        const prev = runs[i - 1]
+        // The last packet may already have started at the seek point of a
+        // repeated frame. Seeking again can yield an empty decoder and black.
+        if (length === 1 && prev?.asset === asset && source === prev.source + prev.length - 1) {
+          visible[visible.length - 1].hold++
+          continue
+        }
+        const start = source / video.fps
+        visible.push({
+          asset,
+          start,
+          offset,
+          kept: windows[i],
+          frames: length,
+          hold: 0,
+          seek: start,
+          until: (source + length) / video.fps,
+          lead: 0,
+          stop: length,
+        })
+      }
+      await constrainPictures(files, visible, video, cuts.length > 0)
+    }
     for (let start = 0; start < visible.length; start += 12) {
       const name = 'part' + start + '.mkv'
       await renderPictures(files, visible.slice(start, start + 12), video!, join(dir, name))

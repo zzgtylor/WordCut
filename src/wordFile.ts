@@ -32,7 +32,7 @@ export async function makeSheet(doc: Arrangement, hashes: string[]): Promise<Wor
   const text = JSON.stringify(
     [
       'WC1',
-      doc.sequence.map((s) => [hashes[s.asset], s.start, s.end]),
+      doc.sequence.map((s) => [hashes[s.asset], s.start, s.end, ...(s.noBorrow ? [true] : [])]),
       doc.tokens.map((t) =>
         Object.entries(t)
           .filter(([, v]) => v !== undefined)

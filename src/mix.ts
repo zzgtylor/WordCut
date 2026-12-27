@@ -6,7 +6,7 @@ import { tr } from './i18n'
 export const HANDLE_SECONDS = 0.015
 const OUTER_FADE_SECONDS = 0.003
 const HARD_JOIN_SECONDS = 0.002
-type Kept = Range & { soft?: number }
+type Kept = Range & { soft?: number; noBorrow?: true }
 interface Span {
   // All lengths are frames. offset and stop address the edited timeline.
   source: number
@@ -42,7 +42,7 @@ function frameSpans(source: AudioSource, ranges: readonly Kept[]) {
   )
     throw invalid()
   const merged: Kept[] = []
-  for (const { start, end, soft } of ranges) {
+  for (const { start, end, soft, noBorrow } of ranges) {
     const prev = merged.at(-1)
     if (
       !Number.isFinite(start) ||
@@ -55,14 +55,14 @@ function frameSpans(source: AudioSource, ranges: readonly Kept[]) {
       throw invalid()
     if (Math.round(start * rate) === Math.round(end * rate)) continue
     if (prev && Math.round(start * rate) === Math.round(prev.end * rate)) prev.end = end
-    else merged.push({ start, end, soft })
+    else merged.push({ start, end, soft, noBorrow })
   }
   let total = 0
   const spans: Span[] = []
   const parts = source.parts ?? []
   const place = (s: Span) => (s.part ? s.part.origin + s.source - s.part.start : s.source)
   const size = (s: Span) => s.stop - s.offset
-  function add(span: Span, soft = 0) {
+  function add(span: Span, soft = 0, noBorrow = false) {
     const prev = spans.at(-1)
     spans.push(span)
     if (!prev) return
@@ -81,19 +81,20 @@ function frameSpans(source: AudioSource, ranges: readonly Kept[]) {
     const wanted = same ? Math.max(HANDLE_SECONDS, soft) : HANDLE_SECONDS
     const handle = Math.max(0, Math.min(Math.round(wanted * rate), room))
     const short = Math.round(HARD_JOIN_SECONDS * rate)
-    if (same || handle >= short) prev.after = span.before = handle
+    if (!noBorrow && (same || handle >= short)) prev.after = span.before = handle
     else {
       prev.tail = Math.min(short, Math.floor(size(prev) / 2))
       span.head = Math.min(short, Math.floor(size(span) / 2))
     }
   }
-  for (const { start, end, soft } of merged) {
+  for (const { start, end, soft, noBorrow } of merged) {
     let offset = Math.round(total)
     total += (end - start) * rate
     const stop = Math.round(total)
     if (offset === stop) continue
     let first = Math.min(Math.round(start * rate), source.length - (stop - offset))
-    let fade = soft
+    let fade = soft,
+      isolated = !!noBorrow
     let index = Math.max(
       0,
       lastBefore(parts, (p) => p.start <= first),
@@ -102,18 +103,22 @@ function frameSpans(source: AudioSource, ranges: readonly Kept[]) {
       const part: Part | undefined = parts[index++]
       const until = part && index < parts.length ? Math.min(stop, offset + part.stop - first) : stop
       if (until > offset)
-        add({ offset, stop: until, source: first, before: 0, after: 0, head: 0, tail: 0, part }, fade)
+        add(
+          { offset, stop: until, source: first, before: 0, after: 0, head: 0, tail: 0, part },
+          fade,
+          isolated,
+        )
       first += until - offset
       offset = until
       fade = undefined
+      isolated = false
     }
   }
   if (!spans.length)
     throw new Error(
       tr('没有可导出的音频，请先恢复部分内容。', 'Nothing to export. Restore some audio first.'),
     )
-  // Only a trimmed beginning/end of the entire program can fade to zero.
-  // There are no zero-gain dips at internal edit points.
+  // Outer fades belong only to a trimmed beginning/end of the program.
   const outer = (s: Span) => Math.min(Math.round(OUTER_FADE_SECONDS * rate), Math.floor((size(s) - 1) / 2))
   const first = spans[0],
     last = spans.at(-1)!

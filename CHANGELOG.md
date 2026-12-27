@@ -2,6 +2,26 @@
 
 See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versioned downloads. Changes on `main` can precede a release.
 
+## v0.8.1 · 2026-12-27
+
+### Shorter pauses after a cut
+
+- Delete a word in the transcript or import a deletion from [Word](./docs/word.md). WordCut checks the nearby pauses on this device. By default, when their combined duration exceeds 0.8 seconds, each eligible pause keeps 0.3 seconds. One undo restores the words and the pauses.
+- Turn **Auto-tighten pauses** off to keep your original timing. In Word review, listen with the switch on and off before applying. Cuts across a speaker change, uncertain timing, protected media and gaps containing speech are left out of automatic tightening.
+- Clip actions appear when a selection or copied clip makes them useful. Cut review and fine trim appear after a cut. Pause settings are folded into **All pauses**.
+- Fixed clipped syllables leaking back into optimized joins, blank controls at narrow widths and an ambiguous repeated-character deletion in untracked Word documents. A frame centered at the start of a deletion now stays out of the MP4 and XML timelines. See the [recording checks](./docs/benchmarks.md#pause-checks).
+- MP4 export now checks the timestamps of decoded frames across variable frame rates and delayed video starts. When the audio outlasts the picture, the remaining audio plays over black.
+- Open existing projects with the same source media. Keep a separate project backup before upgrading. Existing projects keep their timing until you edit them. Older strict validators can reject the new optional [`noBorrow` span marker](./docs/developers.md) in v5 projects.
+
+### 中文
+
+- 在文稿中删除文字或导入 [Word 修改稿](./docs/word.md#中文)时，自动检查剪口旁的停顿。默认合计超过 0.8 秒时，每处符合条件的停顿保留 0.3 秒。一次撤销同时还原文字和停顿。
+- 关闭「删词时优化停顿」可保留原有节奏。导入 Word 时可切换对听。遇到换人、标注存疑、受保护片段或检测到声音时，保留停顿。
+- 选中文字后显示剪切和复制，有内容可粘贴时显示粘贴，产生剪口后显示复核和微调。参数集中在「全篇停顿 → 停顿设置」。
+- 修复了优化剪口混回已删语音、窄屏按钮空白、未开修订时重复汉字可能剪错位置的问题。修复了删词起点恰好落在一帧中心时闪过已删画面的问题，MP4 和 XML 沿用相同时间线。附[真人录音验证](./docs/benchmarks.md#pause-checks)。
+- 导出 MP4 时会核对变帧率视频和画面延迟起播的实际帧时间。画面结束后，剩余声音配黑场播放。
+- 旧工程打开后保留原有节奏。旧版严格校验器可能拒绝含新增可选字段 `noBorrow` 的 v5 工程。请保留原始音视频，升级前另存一份工程备份。
+
 ## v0.8.0 · 2026-12-26
 
 ### Edit a recording in Word

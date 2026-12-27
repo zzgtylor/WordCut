@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { readFile } from 'node:fs/promises'
 import { buildPlan, tokenize, type Plan, type Word } from '../src/edl'
 import type { Track } from '../src/project'
-import { videoClock, videoSettings } from '../src/videoSettings'
+import { sourceFrames, videoClock, videoSettings } from '../src/videoSettings'
 import { encodeMp4, movieDownload, movieFrames } from '../src/videoExport'
 import { hdrCodec } from '../src/hdr'
 import { canDecodeVideo } from '../src/hevc'
@@ -42,12 +42,31 @@ test('MP4 and bundled XML select the same 559 frames including the four-frame is
   assert.equal(clock.length, 559)
   const expected = [
     [0, 94],
-    [117, 175],
-    [298, 302],
+    // Frames 174 and 301 have centers inside the two cuts. Hold each
+    // last valid picture once to cover the rounded output duration.
+    [117, 174],
+    [173, 174],
+    [298, 301],
+    [300, 301],
     [319, 486],
     [513, 749],
   ].flatMap(([a, b]) => Array.from({ length: b - a }, (_, i) => a + i))
   assert.deepEqual(ids, expected)
+  assert.ok(ids.every((n) => plan.cuts.every((c) => (n + 0.5) / 25 < c.start || (n + 0.5) / 25 >= c.end)))
+  const track = {
+    name: 'before.mp4',
+    title: 'Demo',
+    duration: 30,
+    video: example,
+    buffer: { numberOfChannels: 1, sampleRate: 48000 },
+  }
+  const xml = timelineXml(track, plan, 'fcpxml', { fps: 25 })
+  const ranges = [...xml.matchAll(/<asset-clip [^>]* start="(\d+(?:\/25)?)s" duration="(\d+(?:\/25)?)s"/g)]
+  const counter = (s: string) => (s.endsWith('/25') ? Number(s.slice(0, -3)) : 25 * Number(s))
+  assert.deepEqual(
+    ranges.flatMap(([, a, n]) => Array.from({ length: counter(n) }, (_, i) => counter(a) + i)),
+    expected,
+  )
 })
 
 test('output dimensions fit portrait, square and landscape sources with even H.264 pixel counts', () => {
@@ -407,4 +426,250 @@ test('the software HEVC decoder loads only when the browser cannot read a file',
     throw new Error('offline')
   }
   assert.equal(await canDecodeVideo(track('hevc', false), broken), false)
+})
+
+test('a frame centered at a deleted word belongs to the cut in MP4 and both XML paths', () => {
+  const settings = videoSettings(example)
+  const duration = 11.28
+  const asset = {
+    name: 'speech.mp4',
+    title: 'Test',
+    video: example,
+    duration,
+    buffer: { numberOfChannels: 1, sampleRate: 48000 },
+  }
+  const sequence = { ...asset, assets: [asset], sequence: [{ asset: 0, start: 0, end: duration }] }
+  for (const [end, first, total] of [
+    [3.28, 82, 246],
+    [4.17, 104, 224],
+  ]) {
+    // 25 fps. The visible label on frames 46..81 begins at 1.86 s,
+    // exactly at the center of frame 46. It must never flash after a cut.
+    const plan: Plan = {
+      total: duration - end + 1.86,
+      cuts: [{ start: 1.86, end }],
+      clips: [
+        { start: 0, end: 1.86, offset: 0 },
+        { start: end, end: duration, offset: 1.86 },
+      ],
+    }
+    const expected = Array.from({ length: total }, (_, i) => (i < 46 ? i : first + i - 46))
+    const ids = Array.from(videoClock(plan, duration, settings, 0).timestamps(), (time) =>
+      Math.floor(time * 25),
+    )
+    assert.deepEqual(ids.slice(45, 48), expected.slice(45, 48))
+    assert.deepEqual(ids, expected)
+    for (const input of [asset, sequence]) {
+      const clock = sourceFrames(input, plan, settings)
+      assert.equal(clock.length, total)
+      assert.deepEqual(
+        clock.runs.flatMap((run) => Array.from({ length: run.length }, (_, i) => run.source + i)),
+        expected,
+      )
+      const xml = timelineXml(input, plan, 'xml', { fps: 25 })
+      assert.ok(xml.includes('<start>0</start><end>46</end><in>0</in><out>46</out>'))
+      assert.ok(
+        xml.includes('<start>46</start><end>' + total + '</end><in>' + first + '</in><out>282</out>'),
+      )
+      const fcp = timelineXml(input, plan, 'fcpxml', { fps: 25 })
+      assert.ok(fcp.includes('offset="46/25s"'))
+    }
+  }
+})
+test('cumulative rounding cannot expose the start of the next deleted word', () => {
+  const settings = videoSettings(example)
+  const tokens = tokenize(
+    [0, 1, 1.424, 2.02, 3].map((start, i) => ({
+      text: 'word' + i,
+      start,
+      end: [1, 1.424, 2.02, 3, 4][i],
+      speaker: 'Host',
+    })),
+    4,
+  )
+  tokens[1].deleted = tokens[3].deleted = true
+  const plan = buildPlan(tokens, 4)
+  const asset = {
+    name: 'a.mp4',
+    title: 'A',
+    video: example,
+    duration: 4,
+    buffer: { numberOfChannels: 1, sampleRate: 48000 },
+  }
+  const track = { ...asset, assets: [asset], sequence: [{ asset: 0, start: 0, end: 4 }] }
+  for (const t of [asset, track]) {
+    const { length, runs } = sourceFrames(t, plan, settings)
+    const ids = runs.flatMap((r) => Array.from({ length: r.length }, (_, i) => r.source + i))
+    assert.equal(length, 65)
+    assert.ok(
+      ids.every((n) => plan.cuts.every((c) => (n + 0.5) / 25 < c.start || (n + 0.5) / 25 >= c.end)),
+      ids.join(','),
+    )
+    assert.deepEqual(ids.slice(38, 42), [49, 49, 75, 76])
+    assert.deepEqual(
+      ids,
+      Array.from(videoClock(plan, 4, settings, 0).timestamps(), (t) => Math.floor(t * 25)),
+    )
+  }
+})
+
+test('physical spans in a flattened highlight cannot borrow a deleted video frame', () => {
+  const settings = videoSettings(example)
+  const asset = {
+    name: 'a.mp4',
+    title: 'A',
+    duration: 11.28,
+    video: example,
+    buffer: { numberOfChannels: 1, sampleRate: 48000 },
+  }
+  const sequence = [
+    { asset: 0, start: 1, end: 1.86 },
+    { asset: 0, start: 4.17, end: 8.84 },
+  ]
+  const track = { ...asset, duration: 5.53, sequence, assets: [asset] }
+  const { length, runs } = sourceFrames(track, buildPlan([], 5.53), settings)
+  const frames = runs.flatMap((r) => Array.from({ length: r.length }, (_, i) => r.source + i))
+  assert.equal(length, 138)
+  assert.ok(frames.every((f) => (f >= 25 && f < 46) || (f >= 104 && f < 221)))
+  assert.equal(frames[0], 25)
+})
+
+test('sub-frame pieces cannot borrow an adjacent deleted frame even when their output quota rounds up', () => {
+  const settings = videoSettings(example)
+  const plan: Plan = {
+    clips: [
+      { start: 0.04, end: 0.08, offset: 0 },
+      { start: 0.11, end: 0.139, offset: 0.04 },
+      { start: 0.4, end: 0.6, offset: 0.069 },
+    ],
+    cuts: [
+      { start: 0, end: 0.04 },
+      { start: 0.08, end: 0.11 },
+      { start: 0.139, end: 0.4 },
+    ],
+    total: 0.269,
+  }
+  const ids = Array.from(videoClock(plan, 0.6, settings, 0).timestamps(), (t) => Math.floor(t * 25))
+  assert.deepEqual(ids, [1, 1, 10, 11, 12, 13, 14])
+})
+
+test('decoded VFR frames on both sides of a cut must have a retained midpoint', async () => {
+  for (const [fps, begin, end, shift] of [
+    [30, 0.218, 0.52, 0],
+    [24, 0.525, 0.68, 0],
+    [24, 0.778, 0.84, 0],
+    [24, 0.1, 0.225, 0],
+    [25, 0.225, 0.53, 0.01],
+  ]) {
+    const packet = (t: number) => {
+      const frame = Math.floor((t - shift) * 25 + 1e-7)
+      const index = frame === 20 ? 19 : frame
+      const timestamp = shift + index / 25
+      const duration = (index === 19 ? 2 : 1) / 25
+      const mid = timestamp + duration / 2
+      return new VideoSample(new Uint8Array(6).fill(mid >= begin - 1e-7 && mid < end - 1e-7 ? 235 : 112), {
+        format: 'I420',
+        codedWidth: 2,
+        codedHeight: 2,
+        timestamp,
+        duration,
+      })
+    }
+    const sink = {
+      async *samplesAtTimestamps(times: Iterable<number>) {
+        for (const t of times) yield packet(t)
+      },
+      async getSample(t: number) {
+        return packet(t)
+      },
+    }
+    const tokens = tokenize(
+      [
+        { speaker: 'A', text: 'first', start: 0, end: begin },
+        { speaker: 'A', text: 'cut', start: begin, end },
+        { speaker: 'A', text: 'last', start: end, end: 1 },
+      ],
+      1,
+    )
+    tokens[1].deleted = true
+    const clock = videoClock(buildPlan(tokens, 1), 1, videoSettings({ ...example, fps }), 0)
+    let count = 0
+    for await (const frame of movieFrames(sink, clock, { start: shift, end: 1 }, 2, 2)) {
+      const data = new Uint8Array(6)
+      await frame.copyTo(data)
+      frame.close()
+      assert.equal(data[0], 112, `leaked or missing frame ${count} at ${fps} fps, cut ${begin}–${end}`)
+      count++
+    }
+    assert.equal(count, clock.length)
+  }
+})
+
+test('audio-only heads and tails follow the cumulative edit even off the source frame grid', async () => {
+  const fps = 30
+  for (const [start, end] of [
+    [0.21, 0.521],
+    [0.22, 0.515],
+  ]) {
+    const plan: Plan = {
+      clips: [
+        { start: 0, end: start, offset: 0 },
+        { start: end, end: 1.15, offset: start },
+      ],
+      cuts: [{ start, end }],
+      total: 1.15 + start - end,
+    }
+    const clock = videoClock(plan, 1.15, videoSettings({ ...example, fps }), 0)
+    const range = { start: 0.6, end: 1 }
+    const sink = {
+      async *samplesAtTimestamps(times: Iterable<number>) {
+        for (const t of times) {
+          assert.ok(t >= range.start && t < range.end)
+          yield new VideoSample(new Uint8Array(6).fill(112), {
+            format: 'I420',
+            codedWidth: 2,
+            codedHeight: 2,
+            timestamp: Math.floor(t * 25 + 1e-7) / 25,
+            duration: 0.04,
+          })
+        }
+      },
+    }
+    const shown: number[] = []
+    for await (const frame of movieFrames(sink, clock, range, 2, 2)) {
+      const data = new Uint8Array(6)
+      await frame.copyTo(data)
+      frame.close()
+      shown.push(data[0])
+    }
+    assert.deepEqual(
+      shown,
+      Array.from({ length: clock.length }, (_, i) => {
+        const t = (i + 0.5) / fps + end - start
+        return t >= range.start && t < range.end ? 112 : 16
+      }),
+    )
+  }
+})
+
+test('a reordered final packet still covers its sampled frame before an audio tail', () => {
+  const fps = 22.83430854859427
+  const plan: Plan = {
+    clips: [
+      { start: 0, end: 2.002, offset: 0 },
+      { start: 3.5035, end: 7.007, offset: 2.002 },
+      { start: 8.5085, end: 12.012, offset: 5.5055 },
+    ],
+    cuts: [
+      { start: 2.002, end: 3.5035 },
+      { start: 7.007, end: 8.5085 },
+    ],
+    total: 9.009,
+  }
+  const range = { start: 0, end: 11.978633333, reorderedStart: 11.945266667 }
+  const clock = videoClock(plan, 12.012, videoSettings({ ...example, fps }), 0)
+  const sampled = Array.from(clock.timestamps(range)).at(-1)!
+  assert.ok(sampled >= range.reorderedStart && sampled < range.end)
+  const plain = Array.from(clock.timestamps({ start: 0, end: range.end })).at(-1)!
+  assert.ok(plain >= range.end)
 })

@@ -1,5 +1,5 @@
 import type { Track } from './project'
-import type { Plan } from './edl'
+import { lastBefore, type Plan } from './edl'
 import { frameEdits } from './exports'
 import { recordingRate } from './frameRate'
 
@@ -24,21 +24,70 @@ export function videoSettings(video: Metadata, resolution: Resolution = 1080) {
   return { width, height, fps, bitrate, rate }
 }
 
+export type PictureRange = { start: number; end: number; reorderedStart?: number }
+
 /** Sample the center of each retained frame. The offsets and frame indices
  * are shared with both XML exports, including sub-frame edits and cut edges. */
+export type FrameClock = {
+  length: number
+  timestamps(range?: PictureRange): Iterable<number>
+  window?(time: number): { start: number; end: number } | undefined
+}
+
+// Rounding on the source grid can put the first or last picture a frame
+// away from its position on the edited audio clock. Only correct samples
+// that would cross an audio-only boundary. Keep ordinary frames on the XML grid.
+export function pictureTimestamp(
+  sample: number,
+  edited: number,
+  part: { start: number; end: number; offset: number } | undefined,
+  range: PictureRange | undefined,
+  origin = 0,
+) {
+  if (!range || !part) return sample
+  const local = Math.max(part.start, Math.min(part.end - 1e-7, part.start + edited - part.offset + 1e-8))
+  const actual = origin + local
+  // A late presentation packet can extend beyond the declared duration.
+  // Preserve its own sample, never a sample beyond the last packet.
+  if (
+    actual >= range.end &&
+    range.reorderedStart !== undefined &&
+    sample >= range.reorderedStart &&
+    sample < range.end
+  )
+    return sample
+  return sample < range.start !== actual < range.start || sample >= range.end !== actual >= range.end
+    ? actual
+    : sample
+}
+
 export function videoClock(
   plan: Plan,
   duration: number,
   settings: ReturnType<typeof videoSettings>,
   origin: number,
-) {
+): FrameClock {
   const { length, segments } = frameEdits(plan, duration, settings.rate)
-  function* timestamps() {
-    for (const { source, length } of segments) {
-      for (let i = 0; i < length; i++) yield origin + (source + i + 0.5) / settings.fps
+  const partAt = (time: number) =>
+    plan.clips[lastBefore(plan.clips, (p) => p.start <= time - origin + 1e-8)]
+  function* timestamps(range?: PictureRange) {
+    for (const { source, length, offset } of segments) {
+      const part = range && plan.cuts.length ? partAt(origin + (source + 0.5) / settings.fps) : undefined
+      for (let i = 0; i < length; i++) {
+        const sample = origin + (source + i + 0.5) / settings.fps
+        yield pictureTimestamp(sample, (offset + i + 0.5) / settings.fps, part, range, origin)
+      }
     }
   }
-  return { length, timestamps }
+  if (!plan.cuts.length) return { length, timestamps }
+  return {
+    length,
+    timestamps,
+    window(time) {
+      const part = partAt(time)
+      return part && { start: part.start + origin, end: part.end + origin }
+    },
+  }
 }
 
 export { sourceFrames } from './exports'

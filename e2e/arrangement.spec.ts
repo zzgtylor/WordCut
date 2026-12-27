@@ -179,7 +179,7 @@ test('copying text from protected speech clears the previous media clipboard', a
   await expect(button(page, 'Paste after')).toBeEnabled()
   await words(page).nth(1).click()
   await page.keyboard.press('Control+c')
-  await expect(button(page, 'Paste after')).toBeDisabled({ timeout: 1400 })
+  await expect(button(page, 'Paste after')).toBeHidden({ timeout: 1400 })
   await page.keyboard.press('Control+v')
   await expect(words(page)).toHaveCount(4)
 })

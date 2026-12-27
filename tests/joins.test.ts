@@ -207,3 +207,43 @@ test('a slow fade between two noise levels has no sudden step', async () => {
   assert.ok(loud - quiet > 10)
   assert.ok(early > quiet + 1.5 && late < loud + 1, JSON.stringify({ quiet, early, late, loud }))
 })
+
+test('highlight export cannot crossfade the removed word back into a flattened pause', async () => {
+  const { extractHighlights } = await import('../src/highlights')
+  const { planPauseEdit } = await import('../src/autoPause')
+  for (const before of [true, false]) {
+    const a = before ? 2.3 : 1
+    const samples = new Float32Array(5 * RATE)
+    samples.fill(0.7, Math.round(a * RATE), Math.round((a + 0.5) * RATE))
+    const original = track(samples)
+    const tokens = words(
+      [
+        ['Today', 0, 1],
+        ['um', a, a + 0.5],
+        ['again', 2.8, 5],
+      ],
+      5,
+    )
+    const doc = fromTrack(tokens, 5)
+    const action = await planPauseEdit(doc, [tokens.findIndex((t) => t.text === 'um')], original.buffer)
+    assert.equal(action.type, 'compose')
+    const clip = extractHighlights(action.document, [{ first: 0, last: 3 }])
+    const asset = renderTrack([original], clip.sequence)
+    const { pcm } = await render(asset, clip.tokens)
+    assert.equal(pcm.length, 28000)
+    assert.equal(pcm.filter((v) => v !== 0).length, 0)
+    const { projectData, openDocument } = await import('../src/project')
+    const { edlSchema } = await import('../src/job')
+    const { capture } = await import('../src/sequence')
+    const saved = { ...original, name: 'a.wav', hash: 'a'.repeat(64) }
+    const copy = capture(clip, 0, clip.tokens.length - 1)
+    const portable = JSON.parse(projectData(renderTrack([saved], copy.sequence), copy.tokens))
+    assert.equal(edlSchema.safeParse(portable).success, true)
+    const old = openDocument(portable, saved)
+    assert.ok(old.sequence?.[1].noBorrow)
+    const replay = await render(renderTrack([saved], old.sequence), old.tokens)
+    assert.deepEqual(replay.pcm, pcm)
+    portable.sequence[1].noBorrow = 'no'
+    assert.throws(() => openDocument(portable, saved))
+  }
+})

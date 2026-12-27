@@ -2,8 +2,9 @@
 <!DOCTYPE fcpxml>
 <fcpxml version="1.10">
   <resources>
-    <format id="r1" frameDuration="1/25s" width="960" height="540" fieldOrder="progressive"/>
-    <asset id="r2" name="before.mp4" start="0s" duration="30s" hasVideo="1" format="r1" hasAudio="1" audioSources="1" audioChannels="1" audioRate="48000">
+    <format id="r1" frameDuration="1/25s" width="960" height="540" colorSpace="1-1-1 (Rec. 709)"/>
+    <format id="r5" frameDuration="1/25s" width="960" height="540"/>
+    <asset id="r2" name="before.mp4" start="0s" duration="30s" hasVideo="1" format="r5" hasAudio="1" audioSources="1" audioChannels="1" audioRate="48000">
       <media-rep kind="original-media" src="file:///before.mp4"/>
     </asset>
   </resources>
@@ -11,8 +12,10 @@
     <sequence format="r1" duration="559/25s" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">
       <spine>
         <asset-clip ref="r2" name="before.mp4" offset="0s" start="0s" duration="94/25s" audioRole="dialogue"/>
-        <asset-clip ref="r2" name="before.mp4" offset="94/25s" start="117/25s" duration="58/25s" audioRole="dialogue"/>
-        <asset-clip ref="r2" name="before.mp4" offset="152/25s" start="298/25s" duration="4/25s" audioRole="dialogue"/>
+        <asset-clip ref="r2" name="before.mp4" offset="94/25s" start="117/25s" duration="57/25s" audioRole="dialogue"/>
+        <asset-clip ref="r2" name="before.mp4" offset="151/25s" start="173/25s" duration="1/25s" audioRole="dialogue"/>
+        <asset-clip ref="r2" name="before.mp4" offset="152/25s" start="298/25s" duration="3/25s" audioRole="dialogue"/>
+        <asset-clip ref="r2" name="before.mp4" offset="155/25s" start="12s" duration="1/25s" audioRole="dialogue"/>
         <asset-clip ref="r2" name="before.mp4" offset="156/25s" start="319/25s" duration="167/25s" audioRole="dialogue"/>
         <asset-clip ref="r2" name="before.mp4" offset="323/25s" start="513/25s" duration="236/25s" audioRole="dialogue"/>
       </spine>

@@ -382,3 +382,63 @@ test('a correction of a single timed word cannot introduce a free-standing phras
   rows[0].text = 'I am not really feeling fine.'
   assert.throws(review)
 })
+
+test('an untracked repeated character can be either a correction or a whole take', async () => {
+  const first = demo(['谢谢', '谢', '大家。'])
+  first.tokens[2].speaker = first.tokens[0].speaker
+  const { rows, review } = await prepare(first)
+  const old = rows[0].text
+  rows[0].text = '谢谢大家。'
+  assert.throws(review, /Track Changes|修订/)
+  rows[0].original = old
+  rows[0].changes = [{ start: 0, end: 1, insert: '' }]
+  assert.equal(review().removed, 0)
+  assert.equal(review().corrections, 1)
+  rows[0].changes = [{ start: 2, end: 3, insert: '' }]
+  assert.deepEqual(
+    review().next.tokens.map((t) => t.deleted),
+    [false, true, false],
+  )
+})
+
+test('accepted English word deletions preserve explicit spaces even with shared prefixes', async () => {
+  for (const [words, text, index] of [
+    [['Um,', 'we', 'will', 'see'], 'Um, will see', 1],
+    [['the', 'theme', 'is', 'easy'], 'theme is easy', 0],
+  ] as const) {
+    const doc = demo([...words])
+    for (const t of doc.tokens) t.speaker = 'A'
+    const { rows, review } = await prepare(doc)
+    rows[0].text = text
+    const cut = review()
+    assert.equal(cut.removed, 1)
+    assert.equal(cut.next.tokens[index].deleted, true)
+  }
+})
+
+test('each untracked cut must be unambiguous even when two separate phrases change', async () => {
+  for (const [words, text] of [
+    [['谢谢', '谢', '大家', '嗯', '今天'], '谢谢大家今天'],
+    [['谢谢', '嗯', '大家', '谢', '谢谢'], '谢谢大家谢谢'],
+    [['𠀀𠀀', '𠀀', '大家', '嗯', '今天'], '𠀀𠀀大家今天'],
+  ] as const) {
+    const doc = demo([...words])
+    for (const t of doc.tokens) t.speaker = 'A'
+    const { rows, review } = await prepare(doc)
+    assert.equal(rows[0].text, words.join(''))
+    rows[0].text = text
+    assert.throws(review, /Track Changes|修订/)
+  }
+})
+
+test('distinct Mandarin cuts and different non-BMP characters do not require revision marks', async () => {
+  const doc = demo(['谢谢', '嗯', '大家', '啊', '今天'])
+  for (const t of doc.tokens) t.speaker = 'A'
+  const { rows, review } = await prepare(doc)
+  rows[0].text = '谢谢大家今天'
+  assert.equal(review().removed, 2)
+  const other = demo(['咱们', '𠮟', '𠮠大家'])
+  const revised = await prepare(other)
+  revised.rows[0].text = '咱们𠮠大家'
+  assert.equal(revised.review().removed, 1)
+})

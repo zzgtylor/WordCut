@@ -34,13 +34,17 @@ The packaging script checks the current version and schemas, stages only the npm
 
 Download `wordcut-offline` from the same main CI run as `wordcut-packages` into a separate directory. Verify the ZIP, compare its contents with the corresponding build and test it using [the local instructions](hosting.md). For a local rebuild run `npm run package:offline` from a clean checkout. Copy just the versioned ZIP into the staging folder and append its digest to SHA256SUMS with `shasum -a 256 wordcut-offline-*.zip >> SHA256SUMS`. Check the six digests again. The application includes published models and demo media. The npm package and wheel must remain free of them.
 
+## Word examples
+
+Include two separate, versioned examples. Check the bilingual audio ZIP against the original editor demos with the default settings. Check the video ZIP with its original MP4, timing JSON, original and revised Word copies, rendered MP4 and SRT. Verify the audio and picture after the join. Inspect Word metadata and licenses. Keep private documents, test recordings and local paths out of the release. Add the two ZIP hashes to SHA256SUMS and verify all eight entries.
+
 ## Publish and verify
 
 - Install the staged tarball and wheel in fresh environments. Validate the example in both. Expect two clips and a three-second output. Verify tool discovery in an MCP client and run a synthetic media export. Inspect the license files. Confirm the distributions contain no credentials, media, local paths or drafts.
-- Verify the tag and release do not exist. Prepare a draft against the full checked commit SHA. Include the seven staged files, supported runtimes, upgrade instructions, contributors, limitations and links to evidence. Check the draft before publishing. Never upload a whole local build directory.
+- Verify the tag and release do not exist. Prepare a draft against the full checked commit SHA. Include the nine staged files, supported runtimes, upgrade instructions, contributors, limitations and links to evidence. Check the draft before publishing. Never upload a whole local build directory.
 - Download the published assets into another empty directory. Verify `shasum -a 256 -c SHA256SUMS`, compare with the reviewed files, and repeat the clean install. Verify the tag, Pages, schema links and latest-release link. Link the release to the fixed issues.
 - If verification fails, follow [release recovery](../MAINTAINERS.md#release-and-recovery). Retain the failed version, add a public warning where appropriate, and release a tested correction with a new version. Never direct users to clear local browser data as a first recovery step.
 
 ## 中文
 
-对照合并提交的完整 SHA 检查构建、浏览器、安装包、容器和网站部署。优先使用这次主分支运行生成的制品。正式发布前用干净环境安装，并核对示例输出为两段、共三秒。发布后重新下载七个附件，复核哈希值、安装、站点和标签。若出现严重回归，先保留原片和 JSON 备份，公告影响范围，再发布经过复测的修正版。
+对照合并提交的完整 SHA 检查构建、浏览器、安装包、容器和网站部署。优先使用这次主分支运行生成的制品。正式发布前用干净环境安装，并核对示例输出为两段、共三秒。发布后重新下载九个附件（含两套 Word 示例），复核哈希值、安装、站点和标签。若出现严重回归，先保留原片和 JSON 备份，公告影响范围，再发布经过复测的修正版。

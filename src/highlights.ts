@@ -220,7 +220,7 @@ export function extractHighlights(doc: Arrangement, selected: Bounds[]): Arrange
       const from = editedAt(plan, a.start),
         to = editedAt(plan, b.end)
       const view = previewPlan(plan, from, to)
-      const sequence = splitPlan(doc.sequence, view).map(({ asset, start, end }) => ({ asset, start, end }))
+      const sequence = splitPlan(doc.sequence, view).map(({ offset: _, ...span }) => span)
       const tokens: Token[] = []
       for (const t of slice) {
         if (t.deleted) continue

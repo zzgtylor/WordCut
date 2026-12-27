@@ -278,3 +278,151 @@ test('Word document from a saved edit matches again after a reload and a trimmed
   await expect(dialog(page).locator('del')).toHaveText('A better opening.')
   await expect(button(page, 'Apply edits')).toBeEnabled()
 })
+
+async function pauseRecording(page: Page) {
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const input = page.locator('.import-dialog input[type=file]')
+  const wav = silence(5)
+  for (let i = 0; i < 40000; i++) {
+    if (i >= 8000 && i < 16000) continue
+    wav.writeInt16LE(Math.round(8000 * Math.sin((2 * Math.PI * i * 300) / 8000)), 44 + 2 * i)
+  }
+  await input.first().setInputFiles({ name: 'pause.wav', mimeType: 'audio/wav', buffer: wav })
+  await button(page, 'Project / JSON').click()
+  const data = [
+    ['Today', 0, 1],
+    ['um', 2, 2.5],
+    ['we begin.', 2.5, 5],
+  ].map(([text, start, end]) => ({ text, start, end, speaker: 'A' }))
+  await input.last().setInputFiles(jsonFile(data))
+  await button(page, 'Open project').click()
+  await expect(words(page)).toHaveText(['Today', 'um', 'we begin.'])
+}
+
+test('auto pause deletion is local, one undoable step and optional on a narrow screen', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 800 })
+  await pauseRecording(page)
+  const bar = page.locator('.edit-bar')
+  const auto = bar.getByRole('checkbox', { name: 'Auto-tighten pauses' })
+  await expect(auto).toBeChecked({ timeout: 2200 })
+  await expect(button(page, 'Copy clip')).toBeHidden()
+  await expect(button(page, 'Fine trim')).toBeHidden()
+  const gap = page.locator('.token.silence')
+  await words(page).nth(1).click()
+  await expect(button(page, 'Copy clip')).toBeVisible()
+  await page.keyboard.press('Delete')
+  await expect(gap).toContainText('0.3')
+  await expect(words(page)).toHaveText(['Today', 'we begin.'])
+  await expect(button(page, 'Fine trim')).toBeVisible()
+  await expect(page.locator('.draft-btn.saved')).toBeAttached()
+  await page.reload()
+  await expect(gap).toContainText('0.3')
+  await button(page, 'Undo').click()
+  await expect(gap).not.toHaveClass(/trimmed/)
+  await expect(words(page)).toHaveCount(3)
+  await button(page, 'Redo').click()
+  await expect(gap).toHaveClass(/trimmed/)
+  await button(page, 'Undo').click()
+  await auto.uncheck()
+  await words(page).nth(1).click()
+  await page.keyboard.press('Delete')
+  await expect(words(page)).toHaveCount(2)
+  await expect(gap).not.toHaveClass(/trimmed/)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})
+
+test('auto pause Word preview can keep the original pause before applying and exporting', async ({
+  page,
+}) => {
+  await pauseRecording(page)
+  await button(page, 'Edit in Word').click()
+  const file = await download(page, 'Download .docx')
+  await importEdited(
+    page,
+    await change(file, (xml) =>
+      xml.replace(
+        'um we begin.',
+        '</w:t></w:r><w:r><w:rPr><w:highlight w:val="yellow"/></w:rPr><w:t>we begin.',
+      ),
+    ),
+  )
+  const auto = dialog(page).getByRole('checkbox', { name: 'Auto-tighten pauses' })
+  await expect(auto).toBeChecked({ timeout: 3500 })
+  const after = dialog(page).locator('.word-times time').last()
+  await expect(after).toHaveText('00:03.8')
+  await button(page, 'Play edit').click()
+  await auto.uncheck()
+  await expect(button(page, 'Play edit')).toBeVisible()
+  await expect(after).toHaveText('00:04.5')
+  await button(page, 'Export highlights').click({ timeout: 3500 })
+  await expect(button(page, 'Export WAV')).toBeVisible()
+  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(auto).not.toBeChecked({ timeout: 2200 })
+  await expect(after).toHaveText('00:04.5')
+  await auto.check()
+  await button(page, 'Apply edits').click()
+  await expect(page.locator('.token.trimmed')).toHaveCount(1)
+  await expect(words(page)).toHaveCount(2)
+  await button(page, 'Export').click()
+  const result = await download(page, 'Export WAV')
+  expect((result.length - 44) / result.readUInt32LE(28)).toBeCloseTo(3.8, 4)
+  const overlay = page.getByRole('dialog')
+  if (await overlay.count()) await overlay.getByRole('button', { name: 'Close', exact: true }).click()
+  await button(page, 'Undo').click()
+  await expect(page.locator('.token.trimmed')).toHaveCount(0)
+  await expect(words(page)).toHaveCount(3)
+})
+
+test('auto pause uses the same settings as global cleanup and reset keeps the cut', async ({ page }) => {
+  await pauseRecording(page)
+  if (await button(page, 'Quick edits').isVisible()) await button(page, 'Quick edits').click()
+  await expect(page.locator('#threshold')).toBeHidden()
+  await page.getByText('Pause settings', { exact: false }).click()
+  await button(page, '0.2 s').click()
+  await button(page, 'Remove 1 filler').click()
+  await expect(page.locator('.token.trimmed')).toContainText('0.2')
+  await expect(words(page)).toHaveCount(2)
+  await page.locator('.token.trimmed').click()
+  await button(page, 'Reset gap').click()
+  await expect(page.locator('.token.trimmed')).toHaveCount(0)
+  await expect(words(page)).toHaveCount(2)
+  await button(page, 'Undo').click()
+  await expect(page.locator('.token.trimmed')).toContainText('0.2')
+  await button(page, 'Undo').click()
+  await expect(page.locator('.token.trimmed')).toHaveCount(0)
+  await expect(words(page)).toHaveCount(3)
+})
+
+test('auto pause and all narrow toolbar actions retain visible labels or icons', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 650 })
+  await pauseRecording(page)
+  const icons = async () => {
+    const bar = page.locator('.edit-bar')
+    await expect(bar.locator('.pause-switch')).toContainText('Tighten gaps')
+    expect(
+      await bar.evaluate((el) =>
+        [...el.querySelectorAll('button')]
+          .filter((b) => !b.innerText.trim() && !b.querySelector('svg')?.getBoundingClientRect().width)
+          .map((b) => b.ariaLabel),
+      ),
+    ).toEqual([])
+    expect(
+      await bar
+        .locator('.pause-switch span')
+        .evaluateAll((spans) => spans.some((s) => s.getBoundingClientRect().width > 0)),
+    ).toBeTruthy()
+    expect(await bar.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  }
+  await icons()
+  await words(page).nth(1).click()
+  await page.keyboard.press('Delete')
+  await expect(page.locator('.token.trimmed')).toHaveCount(1)
+  await icons()
+  await words(page).first().click()
+  await button(page, 'Copy clip').click()
+  await expect(button(page, 'Paste before')).toBeEnabled()
+  await icons()
+})

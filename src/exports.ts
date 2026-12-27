@@ -168,9 +168,64 @@ function mediaUrl(fileName: string, path?: string) {
 }
 
 type Segment = { offset: number; source: number; length: number }
+type PicturePart = { asset: number; offset: number; start: number; end: number }
+type PictureSource = { duration: number; picture?: { start: number; end: number } }
+
+// Round cumulative output times only. The source frame at a boundary must
+// still belong to the kept interval. When the two clocks disagree by one
+// frame, hold a kept picture instead of showing a deleted take. A tiny
+// island with no usable center holds a neighbor, including at the beginning.
+export function pictureRuns(
+  parts: readonly PicturePart[],
+  assets: readonly PictureSource[],
+  total: number,
+  rate: Rate,
+  cut: boolean,
+) {
+  const frame = (time: number) => frameAt(time, rate, cut)
+  const length = frame(total)
+  const runs: (Segment & { asset: number })[] = []
+  // The sampled packet must also belong to the original kept time range.
+  // A rounding hold inherits the limits of the picture it repeats.
+  const windows: PicturePart[] = []
+  let cursor = 0
+  function hold(until: number, part: PicturePart, source: number) {
+    while (cursor < until) {
+      runs.push({ asset: part.asset, offset: cursor++, source, length: 1 })
+      windows.push(part)
+    }
+  }
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i]
+    const offset = frame(p.offset)
+    const end = frame(parts[i + 1]?.offset ?? total)
+    if (end <= offset) continue
+    const asset = assets[p.asset],
+      range = asset.picture
+    // True audio-only intervals stay visible to the black-frame/XML check.
+    const inside = range && p.start >= range.start - 1e-7 && p.end <= range.end + 1e-7
+    const floor = inside ? frameAt(range.start, rate) : 0
+    const limit = inside ? frameAt(range.end, rate) : Math.max(1, frameAt(asset.duration, rate))
+    const source = Math.max(floor, frameAt(p.start, rate, true))
+    const stop = Math.min(limit, frameAt(p.end, rate, true))
+    if (stop <= source) {
+      const prev = runs.at(-1)
+      if (prev) hold(end, windows[windows.length - 1], prev.source + prev.length - 1)
+      continue
+    }
+    hold(offset, p, source)
+    const take = Math.min(end - offset, stop - source)
+    runs.push({ asset: p.asset, offset, source, length: take })
+    windows.push(p)
+    cursor += take
+    hold(end, p, stop - 1)
+  }
+  return { length: cursor, runs, windows }
+}
+
 export function frameEdits(plan: Plan, duration: number, rate: Rate) {
-  const frame = (seconds: number) => frameAt(seconds, rate)
-  const sourceLength = frame(duration)
+  const frame = (seconds: number) => frameAt(seconds, rate, plan.cuts.length > 0)
+  const sourceLength = frameAt(duration, rate)
   const length = frame(plan.total)
   if (!plan.clips.length || length < 1 || length > sourceLength)
     throw new Error(
@@ -179,6 +234,12 @@ export function frameEdits(plan: Plan, duration: number, rate: Rate) {
         'Keep at least one frame before exporting a timeline.',
       ),
     )
+  if (plan.cuts.length) {
+    const parts = plan.clips.map((c) => ({ ...c, asset: 0 }))
+    const { runs } = pictureRuns(parts, [{ duration }], plan.total, rate, true)
+    if (!runs.length) throw new Error(tr('请至少保留一帧。', 'Keep at least one frame.'))
+    return { sourceLength, length, segments: runs.map(({ asset: _, ...s }) => s) }
+  }
   let offset = 0
   let sourceEnd = 0
   const segments: Segment[] = []
@@ -207,38 +268,15 @@ export function sourceFrames(track: TimelineSource, plan: Plan, settings: { rate
   const { rate } = settings
   if (!track.sequence || !track.assets) {
     const { segments, length } = frameEdits(plan, track.duration, rate)
-    return { length, runs: segments.map((s) => ({ ...s, asset: 0 })) }
+    return { length, runs: segments.map((s) => ({ ...s, asset: 0 })), windows: [] }
   }
-  const frame = (s: number) => frameAt(s, rate)
-  const length = frame(plan.total)
-  const parts = splitPlan(track.sequence, plan)
-  if (!length || !parts.length) throw new Error(tr('请至少保留一帧。', 'Keep at least one frame.'))
-  const runs: (Segment & { asset: number })[] = []
-  for (let i = 0; i < parts.length; i++) {
-    const p = parts[i],
-      offset = frame(p.offset)
-    const count = frame(parts[i + 1]?.offset ?? plan.total) - offset
-    if (count <= 0) continue
-    const asset = track.assets[p.asset],
-      range = asset.picture
-    const whollyInside = range && p.start >= range.start - 1e-7 && p.end <= range.end + 1e-7
-    const floor = whollyInside ? frame(range.start) : 0
-    const limit = whollyInside ? frame(range.end) : Math.max(1, frame(asset.duration))
-    // A whole source repeated on a fractional boundary can owe one more
-    // output frame than it has. Repeat its final valid frame explicitly.
-    // Genuine audio-only picture gaps remain visible to the XML check.
-    const source = Math.max(floor, Math.min(frame(p.start), limit - count))
-    const take = Math.min(count, Math.max(0, limit - source))
-    if (take) runs.push({ asset: p.asset, source, offset, length: take })
-    for (let n = take; n < count; n++)
-      runs.push({ asset: p.asset, source: Math.max(0, limit - 1), offset: offset + n, length: 1 })
-  }
-  return { length, runs }
+  return pictureRuns(splitPlan(track.sequence, plan), track.assets, plan.total, rate, plan.cuts.length > 0)
 }
 
 function describe(track: TimelineSource, plan: Plan, options: Options) {
   const rate = rateFor(options.fps ?? track.video?.fps ?? 30)
   const { runs: segments, length } = sourceFrames(track, plan, { rate })
+  if (!length) throw new Error(tr('请至少保留一帧。', 'Keep at least one frame.'))
   const assets = (track.assets ?? [track]).map((source, i) => {
     const sound = source.audio ?? source.buffer
     return {

@@ -41,7 +41,7 @@ test('clipboard guards keep the exported PCM identical after unsafe cut, copy an
   await expect(words).toHaveText(['A', 'B', 'C', 'D'])
   await words.nth(2).click()
   await button(page, 'Copy clip').click()
-  await expect(button(page, 'Paste before')).toBeDisabled()
+  await expect(button(page, 'Paste before')).toBeHidden()
   await words.nth(3).click()
   await button(page, 'Copy clip').click()
   await words.nth(2).click()

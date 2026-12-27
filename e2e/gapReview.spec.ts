@@ -250,6 +250,7 @@ test('Quick edits leaves a restart, its internal pause and both takes intact whe
   })
   await button(page, 'Open project').click()
   await expect(dialog).toHaveCount(0)
+  await page.getByText('Pause settings', { exact: false }).click()
   await page.locator('#threshold').press('Home')
   await expect(page.locator('#threshold')).toHaveValue('0.4')
   await expect(button(page, 'No matching gaps')).toBeDisabled()

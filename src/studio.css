@@ -67,11 +67,6 @@
     margin-inline: 1px;
   }
 }
-@container (width < 305px) {
-  .edit-bar button:not(.clip-action) svg {
-    display: none;
-  }
-}
 .studio-panel,
 .arrange-dialog {
   width: min(610px, 94vw);
@@ -400,12 +395,6 @@
   .edit-bar button {
     gap: 4px;
     padding-inline: 5px;
-  }
-}
-@container (width < 363px) {
-  .edit-bar button:nth-child(1) svg,
-  .edit-bar button:nth-child(2) svg {
-    display: none;
   }
 }
 @media (max-width: 520px) {

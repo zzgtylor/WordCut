@@ -41,6 +41,7 @@ export function validateArrangement(doc: Arrangement, durations: number[]) {
     if (
       !s ||
       !safeIndex(s.asset, durations.length) ||
+      (s.noBorrow !== undefined && s.noBorrow !== true) ||
       !Number.isFinite(s.start) ||
       !Number.isFinite(s.end) ||
       s.start < 0 ||
@@ -146,6 +147,9 @@ export function splitPlan(sequence: Span[], plan: Plan) {
           start: s.start + (a - s.offset),
           end: s.start + (b - s.offset),
           offset: clip.offset + (a - clip.start),
+          ...((clip.noBorrow && a - clip.start < eps) || (s.noBorrow && a - s.offset < eps)
+            ? { noBorrow: true as const }
+            : {}),
         })
     }
   }
@@ -182,7 +186,7 @@ export function section(doc: Arrangement, from: number, to: number): Arrangement
   })
   return {
     tokens: doc.tokens.slice(from, to).map((_, i) => shift(anchorGap(doc.tokens, from + i), -start)),
-    sequence: pieces.map(({ asset, start, end }) => ({ asset, start, end })),
+    sequence: pieces.map(({ offset: _, ...span }) => span),
   }
 }
 function selectable(doc: Arrangement, a: number, b: number) {
@@ -438,7 +442,7 @@ function audioView(sources: AudioSource[], sequence: Span[]): AudioSource {
         stop,
         recording: source,
         origin,
-        before: origin,
+        before: span.noBorrow ? 0 : origin,
         after: Math.max(0, all - origin - (stop - start)),
         read: (from, to, signal) => piece(index, from, to, true, signal),
       }

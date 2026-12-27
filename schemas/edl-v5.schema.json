@@ -88,6 +88,10 @@
           "end": {
             "type": "number",
             "exclusiveMinimum": 0
+          },
+          "noBorrow": {
+            "type": "boolean",
+            "const": true
           }
         },
         "required": [
@@ -226,5 +230,5 @@
     "tokens"
   ],
   "additionalProperties": false,
-  "$id": "https://raw.githubusercontent.com/zzgtylor/WordCut/v0.8.0/schemas/edl-v5.schema.json"
+  "$id": "https://raw.githubusercontent.com/zzgtylor/WordCut/v0.8.1/schemas/edl-v5.schema.json"
 }

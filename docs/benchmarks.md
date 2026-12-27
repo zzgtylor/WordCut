@@ -1,10 +1,41 @@
 # Long recordings and phone video
 
-These are individual runs on an Apple silicon Mac with macOS 27.3 and 16 GiB RAM. The inputs were local. Timing depends on hardware, free storage and other work on the machine. Keep original media and a JSON backup, especially in a private session.
+These are individual runs on an Apple silicon Mac with 16 GiB RAM and macOS 27.3 unless otherwise specified. The inputs were local. Timing depends on hardware, free storage and other work on the machine. Keep original media and a JSON backup, especially in a private session.
+
+## Pause checks
+
+In v0.8.1 we tested the pause left after deleting a spoken phrase, separately from the choice of which words to delete. Local checks ran on macOS 27.4 with Chrome 159, Firefox 162 and Playwright WebKit 27.2. WebKit here is a browser engine test. We did not use a physical phone for these checks.
+
+### Timed speech
+
+The test used six Mandarin recordings from the [FLEURS development split](https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/cmn_hans_cn) by Google ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) and three extracts beginning at 871, 2327 and 2888 seconds in [HPR 4066](https://www.hackerpublicradio.org/eps/hpr4066/index.html) by HPR Volunteers ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)). The recordings stayed outside the release. We chose pauses by listening, marked phrase times by hand and made two more tests from the same speech.
+
+For each of the eleven cases, each browser exported three WAVs. We deleted the same cue with tightening off, with it on, and via a programmatically tracked deletion in an exported Word copy. We tested undo and redo, and reloaded a saved draft for three cases per browser. The 99 outputs test specific cuts. They are not a measure of detection accuracy on random recordings.
+
+| Check | Observed result |
+| --- | --- |
+| Eight marked cuts with clear gaps, including one between two pauses | Nine pauses shortened. The total time saved beyond the words was 7.03 s across the eight clips. |
+| Speaker change, an unlabelled false start, speech added only on the right channel | No extra trimming. All three kept the same WAV bytes as deletion with tightening off. |
+| Word import compared with direct deletion | Identical WAVs for all 11 pairs in each browser. |
+| Kept speech on both sides | Normalized correlation at least 0.99997. Peak offset was zero samples on a 16 kHz comparison of interior speech windows. |
+
+To reproduce a cut, use FLEURS recording `7128458104793333957.wav`. Mark “一些动物” at 1.00–1.66 s, “例如大象和长颈鹿” at 1.86–3.28 s and “往往喜欢挨近汽车” at 4.47–5.78 s, with the last sentence at 6.12–8.84 s. Delete the second phrase. The 11.28 s source becomes 9.86 s with the switch off or 8.97 s with it on. The 1.19 s gap becomes 0.30 s. Different word timings can produce a different edit.
+
+### Video and recognition
+
+We paired the same recording with a generated 25 fps test picture bearing frame numbers and a label on the phrase to remove. Chrome and Edge each rendered three H.264/AAC files. We decoded all 1,388 output frames. The plain cut went from source frame 45 to 82 and the tightened cuts from 45 to 104, counting from zero. None showed the deleted label. The second subtitle moved from 3.05 s to 2.16 s. Picture duration differed from sound by 20 ms with the switch off and 10 ms with it on, within one 40 ms frame. In a separate CLI check we rendered the two explicit edit plans from the same source. All 470 frames matched the same source counters. The CLI used an explicit pause edit. The switch lives in Studio, which has access to the decoded audio. These checks used controlled pictures. See [phone recordings](#phone-recordings) for camera footage.
+
+For edited video, WordCut checks the centre of each frame against the kept time range. Where the timeline needs an extra frame for rounding, it can hold the last valid picture. The [worked example](./case-study.md) has 559 frames, including two holds. The example uses the separate whole-document pause action.
+
+We also transcribed the eight positive examples without timing files using SenseVoice for Mandarin and Whisper Base for English. Seven had a selectable target. Three received automatic tightening, four kept the original pauses under the timing or sound checks. Whisper merged one repeated “is”, so that take could not be selected directly. These results depend on the alignment. Listen to both sides before accepting a cut. With a Microsoft Word for Mac revision saved for the English demo, the same five-word deletion produced 27.635 s by default and 28.335 s with tightening disabled.
+
+To check recovery, we opened the 11 s recording with that Whisper transcript. We selected “that is not”, pressed Enter and restored “that is is not” from the recording. We chose **Align words**, set boundaries by ear at 5.52, 6.48 and 7.21 s, then deleted only the first “is” with part of the preceding silence. We tested undo, redo and reload. The exported WAV lasted 10.04 s. Listening confirmed one “is” remained. This required manual correction.
+
+中文验证使用 6 段普通话真人录音和 3 段英语播客，另加漏标和第二声道有人说话的对照。三种浏览器共导出 99 份 WAV。使用人工时间标注时，8 个可缩短的剪口合计节省 7.03 秒，3 个需保留停顿的场景均未额外缩短。真人录音配合编号测试画面验证了视频和字幕同步。另做的本机自动转写测试中，有一处英语重复词被合并。试听后选中这处短句，按回车补回漏掉的词，用「逐字对齐」调整边界，再删掉第一次说的 “is”，导出的 10.04 秒音频保留了第二次。
 
 ## Word editing on real speech
 
-In Chrome 159 on macOS we imported the MP3 and 621 subtitle cues from [HPR Community News for February 2024, episode 4066](https://www.hackerpublicradio.org/eps/hpr4066/index.html) by HPR Volunteers ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)). No episode files are distributed here. The local demo and recordings in the rest of this repository have separate licenses.
+For v0.8.0, in Chrome 159 on macOS we imported the MP3 and 621 subtitle cues from [HPR Community News for February 2024, episode 4066](https://www.hackerpublicradio.org/eps/hpr4066/index.html) by HPR Volunteers ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)). No episode files are distributed here. The local demo and recordings in the rest of this repository have separate licenses.
 
 - The player reported 4,231.609 seconds. We downloaded a 360-paragraph Word copy, removed paragraph 181 programmatically, imported the result and exercised the preview controls. The cut crossed two timed cues. The new project survived undo, redo and a page reload. A second copy from the edited project matched the restored draft.
 - Chrome wrote a 405,097,868-byte WAV through its streaming file writer, with the picker directed to private browser storage. The result lasted 4,219.769 seconds. Decoded one-second windows at 13, 810 and 2,072 seconds matched the same source positions. Windows at 2,074, 2,813 and 4,215 seconds matched source positions 11.84 seconds later. All six peaked at zero offset on an 8 kHz mono comparison. MP3 container and decoder padding can produce slightly different source lengths.

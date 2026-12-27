@@ -75,7 +75,11 @@ export const edlSchema = z.strictObject({
   title: label.max(120),
   audio: asset,
   assets: z.array(asset).min(1),
-  sequence: z.array(z.strictObject({ asset: index, start: time, end: duration })).min(1),
+  sequence: z
+    .array(
+      z.strictObject({ asset: index, start: time, end: duration, noBorrow: z.literal(true).optional() }),
+    )
+    .min(1),
   tokens: z
     .array(
       z.strictObject({

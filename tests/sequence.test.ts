@@ -955,3 +955,18 @@ test('MP4 preflight follows rendered frames, excluding removed pictures and dupl
     [b.file],
   )
 })
+
+test('a half-frame tail left by a cut never crashes export preflight', async () => {
+  const { exportVideoFiles } = await import('../src/videoCheck')
+  const a = { ...material(0, 2), video: { width: 1280, height: 720, fps: 25 } }
+  const track = renderTrack([a], [{ asset: 0, start: 0, end: 2 }])
+  const plan = (time: number) => ({
+    clips: [{ start: 0, end: time, offset: 0 }],
+    cuts: [{ start: time, end: 2 }],
+    total: time,
+  })
+  for (const source of [track, a]) {
+    assert.deepEqual(exportVideoFiles(source, plan(0.02)), [])
+    assert.deepEqual(exportVideoFiles(source, plan(0.02001)), [a.file])
+  }
+})

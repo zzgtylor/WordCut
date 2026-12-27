@@ -9,6 +9,11 @@ export function recordingRate(value: number): Rate {
   return { base, numerator: Math.abs(value - base) <= 0.005 ? base : value, denominator: 1 }
 }
 
-export function frameAt(seconds: number, rate: Rate) {
-  return Math.round((seconds * rate.numerator) / rate.denominator)
+// On a cut timeline kept intervals are half-open. At an exact tie the
+// frame center belongs to the incoming interval. Use this rule for both
+// cumulative edit times and source in-points, allowing for float error.
+// Uncut file lengths still use the ordinary media clock.
+export function frameAt(seconds: number, rate: Rate, cut = false) {
+  const position = (seconds * rate.numerator) / rate.denominator
+  return cut ? Math.max(0, Math.ceil(position - 0.5 - 1e-8)) : Math.round(position)
 }

@@ -63,7 +63,7 @@ test('clipboard hides deleted text with cuts visible or hidden, including revers
     await clipboard(page, 'unchanged')
     await expect(page.getByText('No retained words to copy')).toBeVisible()
     if (i === 3) await expect(button(page, 'Paste after')).toBeEnabled()
-    else await expect(button(page, 'Paste after')).toBeDisabled()
+    else await expect(button(page, 'Paste after')).toBeHidden()
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('unchanged')
   }
   await page.getByRole('switch', { name: 'Show cuts' }).click()

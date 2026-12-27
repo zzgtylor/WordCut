@@ -7,6 +7,7 @@ import {
   BlobSource,
   VideoSample,
   VideoSampleSink,
+  EncodedPacketSink,
   Output,
   Mp4OutputFormat,
   StreamTarget,
@@ -38,7 +39,9 @@ import {
   DOWNLOAD_LIMIT_MB,
   videoSettings,
   videoClock,
+  pictureTimestamp,
   type Resolution,
+  type PictureRange,
 } from './videoSettings'
 
 class MovieError extends Error {}
@@ -111,41 +114,61 @@ function inShape(frame: VideoSample, shape: Shape) {
  * frame into an audio-only region. A missing frame inside the picture range
  * remains a decoding error. No full-length list of frame times is retained. */
 export async function* movieFrames(
-  sink: Pick<VideoSampleSink, 'samplesAtTimestamps'>,
+  sink: Pick<VideoSampleSink, 'samplesAtTimestamps'> & Partial<Pick<VideoSampleSink, 'getSample'>>,
   clock: ReturnType<typeof videoClock>,
-  range: Track['picture'],
+  range: PictureRange | undefined,
   width: number,
   height: number,
   hdr?: VideoColorSpaceInit,
   shape?: Shape,
 ) {
   function* visibleTimes() {
-    for (const t of clock.timestamps()) if (hasPicture(t, range)) yield t
+    for (const t of clock.timestamps(range)) if (hasPicture(t, range)) yield t
   }
   const decoded = sink.samplesAtTimestamps(visibleTimes())
   let black: Uint8Array | Uint16Array | undefined
   try {
-    for (const t of clock.timestamps()) {
+    for (const t of clock.timestamps(range)) {
       if (hasPicture(t, range)) {
-        const frame = await decoded.next()
-        if (!frame.value) throw unsupported()
-        yield shape ? inShape(frame.value, shape) : frame.value
-      } else {
-        // I420 black with neutral chroma. HDR frames keep the range of their
-        // source, SDR frames are limited range. Output sizes are even.
-        black ??= hdr
-          ? new Uint16Array(width * height * 1.5).fill(hdr.fullRange ? 0 : 64).fill(512, width * height)
-          : new Uint8Array(width * height * 1.5).fill(16).fill(128, width * height)
-        yield new VideoSample(black, {
-          format: hdr ? 'I420P10' : 'I420',
-          codedWidth: width,
-          codedHeight: height,
-          timestamp: t,
-          colorSpace: hdr,
-          // An SDR frame already has the size of the finished movie.
-          ...(hdr && shape),
-        })
+        let sample: VideoSample | null = (await decoded.next()).value ?? null
+        if (!sample) throw unsupported()
+        const bounds = clock.window?.(t)
+        // The decoder returns the last PTS at or before the sample request.
+        // Its centre can be outside the edit for VFR or a delayed first frame.
+        // Only seek a neighbour on that edge, never cache a decoded movie.
+        if (bounds) {
+          for (let attempt = 0; sample; attempt++) {
+            const mid = sample.timestamp + sample.duration / 2
+            const early = mid < bounds.start - 1e-7
+            if (!early && mid < bounds.end - 1e-7) break
+            const at = early ? sample.timestamp + sample.duration + 1e-7 : sample.timestamp - 1e-6
+            sample.close()
+            if (attempt || !sink.getSample || at < 0 || !hasPicture(at, range)) {
+              sample = null
+              break
+            }
+            sample = await sink.getSample(at)
+          }
+        }
+        if (sample) {
+          yield shape ? inShape(sample, shape) : sample
+          continue
+        }
       }
+      // I420 black with neutral chroma. HDR frames keep the range of their
+      // source, SDR frames are limited range. Output sizes are even.
+      black ??= hdr
+        ? new Uint16Array(width * height * 1.5).fill(hdr.fullRange ? 0 : 64).fill(512, width * height)
+        : new Uint8Array(width * height * 1.5).fill(16).fill(128, width * height)
+      yield new VideoSample(black, {
+        format: hdr ? 'I420P10' : 'I420',
+        codedWidth: width,
+        codedHeight: height,
+        timestamp: t,
+        colorSpace: hdr,
+        // An SDR frame already has the size of the finished movie.
+        ...(hdr && shape),
+      })
     }
   } finally {
     await decoded.return()
@@ -258,6 +281,7 @@ export async function encodeMp4(
       return v
     }
     const clock = sourceFrames(track, plan, settings)
+    if (!clock.length) throw unsupported()
     // HDR needs a single source. Its paragraphs may still be rearranged.
     const used = keepHdr ? clock.runs.map((run) => track.assets?.[run.asset]).filter((t) => t?.video) : []
     const single = track.sequence
@@ -317,12 +341,26 @@ export async function encodeMp4(
     const colors = keepHdr && video ? await video.getColorSpace() : undefined
     const caption = keepHdr && burn && video && colors ? await hdrCaptions(video, colors, burn) : undefined
     const shape = video && (await pixelShape(video))
+    const ranges = new WeakMap<InputVideoTrack, PictureRange>()
+    async function packetRange(v: InputVideoTrack, range: Track['picture']) {
+      if (!range) return
+      const known = ranges.get(v)
+      if (known) return known
+      let result: PictureRange = range
+      const declared = await v.getDurationFromMetadata()
+      if (declared != null && declared < range.end - 1e-7) {
+        const last = await new EncodedPacketSink(v).getPacket(range.end - 1e-6, { metadataOnly: true })
+        if (last && last.timestamp >= declared - 1e-7) result = { ...range, reorderedStart: last.timestamp }
+      }
+      ranges.set(v, result)
+      return result
+    }
     async function* readPictures() {
       if (video && !track.sequence) {
         yield* movieFrames(
           new VideoSampleSink(video, caption && { hardwareAcceleration: 'prefer-software' }),
           videoClock(plan, track.duration, settings, 0),
-          track.picture,
+          await packetRange(video, track.picture),
           width,
           height,
           colors,
@@ -330,7 +368,7 @@ export async function encodeMp4(
         )
         return
       }
-      for (const run of clock.runs) {
+      for (const [index, run] of clock.runs.entries()) {
         const asset = track.assets![run.asset]
         if (!asset.video && !video) {
           for (let i = 0; i < run.length; i++) yield null
@@ -339,13 +377,16 @@ export async function encodeMp4(
         const v = video ?? (await openPicture(asset))
         const segment = {
           length: run.length,
-          *timestamps() {
-            for (let i = 0; i < run.length; i++)
-              yield Math.min((run.source + i + 0.5) / fps, Math.max(0, asset.duration - 0.000001))
+          window: () => clock.windows[index],
+          *timestamps(range?: PictureRange) {
+            for (let i = 0; i < run.length; i++) {
+              const sample = Math.min((run.source + i + 0.5) / fps, Math.max(0, asset.duration - 0.000001))
+              yield pictureTimestamp(sample, (run.offset + i + 0.5) / fps, clock.windows[index], range)
+            }
           },
         }
         // Sound alone gets black frames, which a canvas would otherwise paint.
-        const picture = asset.video ? asset.picture : { start: 0, end: 0 }
+        const picture = asset.video ? await packetRange(v, asset.picture) : { start: 0, end: 0 }
         yield* movieFrames(
           new VideoSampleSink(v, caption && { hardwareAcceleration: 'prefer-software' }),
           segment,

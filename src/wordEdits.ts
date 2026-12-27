@@ -82,7 +82,7 @@ function plainDeletion(row: WordRow, text: string, marks: Map<number, string>) {
   if (!ways[0][0]) return
   if (ways[0][0] > 1) throw ambiguous(row.id)
   let pos = 0
-  return row.words.filter((w, i) => {
+  const removed = row.words.filter((w, i) => {
     if (ways[i + 1][pos]) return true
     const tail = tails[i]
     if (tail && target.startsWith(tail, pos) && ways[i + 1][pos + tail.length]) {
@@ -93,6 +93,34 @@ function plainDeletion(row: WordRow, text: string, marks: Map<number, string>) {
     pos += words[i].length
     return false
   })
+  // A whole-word match can still be an edit inside the adjacent word.
+  // Check each deletion separately, respecting spaces and kept punctuation.
+  for (let i = 0; i < removed.length; i++) {
+    const start = removed[i].start
+    let end = removed[i].end - (marks.get(removed[i].index)?.length ?? 0)
+    while (removed[i + 1]?.start === end) {
+      i++
+      end = removed[i].end - (marks.get(removed[i].index)?.length ?? 0)
+    }
+    if (canShift(row.text, start, end, -1) || canShift(row.text, start, end, 1)) throw ambiguous(row.id)
+  }
+  return removed
+}
+
+// In 谢谢 / 谢 it is possible to shift a cut by one character without
+// changing the text. Moving only punctuation does not change spoken words.
+function canShift(text: string, a: number, b: number, step: 1 | -1) {
+  const next = (i: number) =>
+    step === 1 ? text.codePointAt(i) : text.codePointAt(i - (/[\uDC00-\uDFFF]/.test(text[i - 1]) ? 2 : 1))
+  while (true) {
+    const code = next(a)
+    if (code == null || code !== next(b)) return false
+    const char = String.fromCodePoint(code)
+    if (/\s/u.test(char)) return false
+    if (spoken(char)) return true
+    a += step * char.length
+    b += step * char.length
+  }
 }
 
 function plainReplacement(a: string, b: string): WordPatch {

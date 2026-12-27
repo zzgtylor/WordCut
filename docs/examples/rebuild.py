@@ -64,10 +64,17 @@ def spans():
 
 
 def conform(rows, wav):
-    # Decode the MP4, keep exactly the frames from FCPXML, and use the WordCut mix.
-    ranges = "+".join(f"between(n,{a},{b-1})" for a, b, _, _ in rows)
-    sp.run(FF + ["-i", SOURCE, "-i", wav, "-map", "0:v", "-map", "1:a",
-                 "-vf", f"select='{ranges}',settb=1/25,setpts=N", "-r", "25", "-fps_mode", "cfr", *CODEC, AFTER], check=True)
+    # A select expression cannot repeat a safe boundary frame. Concatenate
+    # the XML ranges in order, including one-frame holds at fractional cuts.
+    inputs = "".join(f"[s{i}]" for i in range(len(rows)))
+    outputs = "".join(f"[v{i}]" for i in range(len(rows)))
+    filters = [f"[0:v]split={len(rows)}{inputs}"]
+    for i, (a, b, _, _) in enumerate(rows):
+        filters.append(f"[s{i}]trim=start_frame={a}:end_frame={b},setpts=PTS-STARTPTS[v{i}]")
+    filters.append(f"{outputs}concat=n={len(rows)}:v=1:a=0,settb=1/25,setpts=N[out]")
+    sp.run(FF + ["-i", SOURCE, "-i", wav, "-filter_complex", ";".join(filters),
+                 "-map", "[out]", "-map", "1:a", "-r", "25", "-fps_mode", "cfr",
+                 *CODEC, AFTER], check=True)
 
 
 def timing(path, count):
@@ -101,7 +108,9 @@ def verify(rows, video=AFTER):
         v = v.astype(np.float32)
         v -= v.mean(axis=1, keepdims=True)
         return v / np.linalg.norm(v, axis=1, keepdims=True)
-    found = np.argmax(normalized(actual) @ normalized(source).T, axis=1)
+    scores = np.einsum("ik,jk->ij", normalized(actual), normalized(source))
+    assert np.isfinite(scores).all()
+    found = np.argmax(scores, axis=1)
     assert np.array_equal(found, expected), np.flatnonzero(found != expected)
     print("Verified both XML files and all", len(found), "retained timecodes.")
 

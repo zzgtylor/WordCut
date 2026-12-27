@@ -6,7 +6,7 @@
 
 **[Open WordCut ↗](https://wordcut-studio-an7.pages.dev/)** · [Backup site](https://zzgtylor.github.io/WordCut/) · [Offline](./docs/hosting.md) · [Listen to a real voice](https://zzgtylor.github.io/WordCut/voice/) · [Watch before & after](https://zzgtylor.github.io/WordCut/examples/) · [Give feedback](https://wordcut-studio-an7.pages.dev/feedback) · [中文说明](#中文说明)
 
-[Developer toolkit](./docs/developers.md) · [v0.8.0 changes](./CHANGELOG.md) · [Downloads](https://github.com/zzgtylor/WordCut/releases/latest) · [MP3 recovery](./docs/v0.4.1.md) · [Run locally](#run-locally) · [Compare editors](./docs/comparison.md) · [Test results](./docs/benchmarks.md) · [Roadmap](./ROADMAP.md) · [Contribute](./CONTRIBUTING.md)
+[Developer toolkit](./docs/developers.md) · [v0.8.1 changes](./CHANGELOG.md) · [Downloads](https://github.com/zzgtylor/WordCut/releases/latest) · [MP3 recovery](./docs/v0.4.1.md) · [Run locally](#run-locally) · [Compare editors](./docs/comparison.md) · [Test results](./docs/benchmarks.md) · [Roadmap](./ROADMAP.md) · [Contribute](./CONTRIBUTING.md)
 
 [![In 15 seconds, watch a false start disappear, three pauses shrink and the edited captions export to SRT.](./docs/wordcut-15s.gif)](https://zzgtylor.github.io/WordCut/)
 
@@ -16,9 +16,9 @@
 
 ## Edit in Microsoft Word
 
-1. Open the English demo. Choose **Word → Download .docx**.
+1. Open the English demo. Choose **Edit in Word → Download .docx**.
 2. In Microsoft Word, leave Track Changes on and delete **Wait, let me start over.** Save the document.
-3. Back in the same project, choose **Word → Import edits**. Listen to the join, then choose **Apply edits**. The 30-second recording now lasts 28.3 seconds. Undo restores all five words.
+3. Back in the same project, choose **Edit in Word → Import edits**. Listen to the join, then choose **Apply edits**. The 30-second recording now lasts 27.6 seconds. Turn off **Auto-tighten pauses** to hear the 28.3-second version. Undo restores the words and the pause.
 
 [See the Word walkthrough](./docs/word.md) for moving video clips by paragraph, exporting highlighted passages and saving comments with timestamps. WordCut keeps the source files on your computer.
 
@@ -211,7 +211,7 @@ Can you test a short timeline in your video editor, or share a case where a fill
 
 > **[第一次剪辑、口播粗剪与 MCP 教程](./docs/learn.md#中文)** · [工作室指南](./docs/studio-preview.md#中文) · 打开浏览器里的示例，选中一句话按退格键，或用「重排段落」把结论移到开头。按 ⌘Z 或 Ctrl+Z 可以撤销。
 
-[使用反馈](https://wordcut-studio-an7.pages.dev/feedback) · [查看 v0.8.0 更新](./CHANGELOG.md#中文) · [下载开发包和格式规范](https://github.com/zzgtylor/WordCut/releases/latest) · 选中几个词按回车即可改字，拖动选区可移动对应音视频。一整句只有一个时间戳时，先点「逐字对齐」试听分界，再删字。剪完点「复核剪口」连播检查。[查看操作步骤](./docs/studio-preview.md#精剪一句话)。锁图标表示重叠发言共用音轨，文稿与字幕会保留双方内容。
+[使用反馈](https://wordcut-studio-an7.pages.dev/feedback) · [查看 v0.8.1 更新](./CHANGELOG.md#中文) · [下载开发包和格式规范](https://github.com/zzgtylor/WordCut/releases/latest) · 选中几个词按回车即可改字，拖动选区可移动对应音视频。一整句只有一个时间戳时，先点「逐字对齐」试听分界，再删字。剪完点「复核剪口」连播检查。[查看操作步骤](./docs/studio-preview.md#精剪一句话)。锁图标表示重叠发言共用音轨，文稿与字幕会保留双方内容。
 
 **像改 Word 文档一样剪音频和视频。** 删掉一句口误，把结论移到开头，再粘贴一段补录，声音和画面会跟着文稿走。默认在浏览器本地转写，无需注册、填写密钥或上传素材。试听粗剪后，可以直接导出 MP4、音频或字幕。原文件保持完整。
 
@@ -221,7 +221,7 @@ Can you test a short timeline in your video editor, or share a case where a fill
 
 ### 直接用 Microsoft Word 剪辑
 
-打开英文示例，点 **Word → 下载 .docx**。在 Word 里保留修订，删掉 **Wait, let me start over.** 并保存。回到同一工程，点 **Word → 导入修改稿**。对听修改前后，确认应用，30 秒的录音就变成 28.3 秒。一步撤销可以还原整次导入。
+打开英文示例，点 **用 Word 剪辑 → 下载 .docx**。在 Word 里保留修订，删掉 **Wait, let me start over.** 并保存。回到同一工程，点 **用 Word 剪辑 → 导入修改稿**。对听修改前后，确认应用，30 秒的录音就变成 27.6 秒。关闭「删词时优化停顿」可听到保留停顿的 28.3 秒版本。一步撤销同时还原文字和停顿。
 
 [查看 Word 剪辑图解](./docs/word.md#中文)，学习按段落重排视频、导出标黄摘录和保存带时间的批注。改错字保留原声，整词删除才会剪掉相应的音视频。
 

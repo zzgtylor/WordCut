@@ -13,6 +13,7 @@ import {
   LockKeyhole,
   Globe2,
 } from 'lucide-react'
+import { defaultPauses, planPauseEdit, type DeleteEdit } from './autoPause'
 import { WordDialog } from './WordDialog'
 import { HighlightsDialog } from './HighlightsDialog'
 import { SpeakerDialog } from './SpeakerDialog'
@@ -269,7 +270,11 @@ function Editor({
     lastBefore(tokens, (t) => t.start <= p.source),
   )
   const [a, b] = sel ? bounds(sel) : [-1, -1]
-  const [impact, setImpact] = useState<Impact>()
+  const [impact, setImpact] = useState<Impact & { planned?: DeleteEdit }>()
+  const [autoPause, setAutoPause] = useState(true)
+  const [pauses, setPauses] = useState(defaultPauses)
+  const [checking, setChecking] = useState<AbortController>()
+  useLayoutEffect(() => () => checking?.abort(), [checking, doc, track.buffer])
   const [alignment, setAlignment] = useState<{ first: number; last: number; parts: Part[] }>()
   const canEditText = useMemo(() => !locked && a >= 0 && !selectionIssue(doc, a, b), [doc, a, b, locked])
   const canAlign = useMemo(
@@ -412,11 +417,12 @@ function Editor({
         )
         return
       }
-      change(range.filter((i) => !tokens[i].deleted))
+      return change(range.filter((i) => !tokens[i].deleted))
     }
     setSuggestions((prev) => prev.filter((v) => v !== s))
   }
-  function change(indices: number[], batch = false) {
+  function change(indices: number[], batch = false, partial = false) {
+    if (checking) return
     const overlaps = indices.some((i) => tokens[i].kind === 'word' && tokens[i].protected)
     if (overlaps)
       notify(
@@ -433,19 +439,66 @@ function Editor({
       else if (tail) open('tail')
       return
     }
+    const check = new AbortController()
+    const action: DeleteEdit | Promise<DeleteEdit> =
+      autoPause && !locked
+        ? planPauseEdit(doc, indices, track.buffer, pauses, check.signal)
+        : { type: 'toggle', indices }
+    const accept = (planned: DeleteEdit) => {
+      if (partial) {
+        const next = edit(history, planned)
+        if (next === history) return
+        setImpact({
+          delta: edited.total - buildPlan(next.tokens, track.duration).total,
+          clip: false,
+          restore: indices.every((i) => tokens[i].deleted),
+          planned,
+        })
+        open('selection')
+      } else commitDeletion(planned, batch, overlaps)
+    }
+    if (!(action instanceof Promise)) return accept(action)
+    p.pause()
+    setChecking(check)
+    void action
+      .then(
+        (planned) => {
+          if (!check.signal.aborted) accept(planned)
+        },
+        () => {
+          if (!check.signal.aborted) accept({ type: 'toggle', indices })
+        },
+      )
+      .finally(() => setChecking((current) => (current === check ? undefined : current)))
+  }
+  function commitDeletion(planned: DeleteEdit, batch = false, overlaps = false) {
     // A change to the second take can invalidate the suggestion on the first.
     setSuggestions([])
+    setHighlights(null)
     p.pause()
-    dispatch({ type: 'toggle', indices })
+    dispatch(planned)
     setSel(null)
     setDirty(true)
-    if (batch)
+    if (overlaps) return
+    if (planned.type === 'compose') {
+      const n = planned.gaps.length
       notify(
         tr(
-          '已剪去 ' + indices.length + ' 处，可随时撤销',
-          indices.length + ' cuts applied. Undo at any time.',
+          '已剪去文字，自动缩短 ' + n + ' 处停顿，可一起撤销',
+          'Cut applied. ' +
+            n +
+            (n === 1 ? ' pause tightened.' : ' pauses tightened.') +
+            ' Undo both together.',
         ),
       )
+    } else if (batch) {
+      notify(
+        tr(
+          '已剪去 ' + planned.indices.length + ' 处，可随时撤销',
+          planned.indices.length + ' cuts applied. Undo at any time.',
+        ),
+      )
+    }
   }
   const selectionIndices = () => span(a, b).filter((i) => show || !tokens[i].deleted)
   const mixedSearch = () =>
@@ -458,21 +511,7 @@ function Editor({
   const apply = () => {
     if (!sel) return
     if (sel.mixed) return mixedSearch()
-    const indices = selectionIndices()
-    if (sel.partial) {
-      const next = edit(history, { type: 'toggle', indices })
-      if (next !== history) {
-        const total = buildPlan(next.tokens, track.duration).total
-        setImpact({
-          delta: edited.total - total,
-          clip: false,
-          restore: indices.every((i) => tokens[i].deleted || tokens[i].protected),
-        })
-        open('selection')
-        return
-      }
-    }
-    change(indices)
+    change(selectionIndices(), false, !!sel.partial)
   }
   const jumpAfter = useRef<number | null>(null)
   useLayoutEffect(() => {
@@ -576,7 +615,7 @@ function Editor({
   }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (modal || loadingDemo || e.isComposing) return
+      if (modal || loadingDemo || checking || e.isComposing) return
       const el = e.target as HTMLElement
       if (e.key === 'Escape') {
         setMobileTools(false)
@@ -677,7 +716,7 @@ function Editor({
     }
   })
   useEffect(() => {
-    if (modal) return
+    if (modal || checking) return
     const over = (e: DragEvent) => {
       e.preventDefault()
       if (!loadingDemo && e.dataTransfer?.types.includes('Files')) setDrop(true)
@@ -886,6 +925,9 @@ function Editor({
           locale={locale}
           editBar={
             <EditBar
+              autoPause={autoPause}
+              setAutoPause={setAutoPause}
+              pauses={pauses}
               open={open}
               operate={operate}
               selected={!!sel}
@@ -960,6 +1002,8 @@ function Editor({
           openHelp={() => open('help')}
         />
         <Tools
+          pauses={pauses}
+          setPauses={setPauses}
           toolsLocked={locked}
           studio={open}
           rough={startRough}
@@ -1010,6 +1054,24 @@ function Editor({
           <Upload size={42} />
           {tr('松开鼠标，导入音频、视频或项目文件', 'Drop media or a project file here')}
         </div>
+      )}
+      {checking && (
+        <Modal
+          className="pause-check"
+          title={tr('正在检查剪口', 'Checking the cut')}
+          close={() => {
+            checking.abort()
+            setChecking(undefined)
+          }}
+        >
+          <p className="privacy" role="status">
+            <LoaderCircle className="spin" size={16} />
+            {tr(
+              '正在本机检查停顿中的声音，关闭可取消本次剪辑。',
+              'Listening for sound in the gaps on this device. Close to cancel the cut.',
+            )}
+          </p>
+        </Modal>
       )}
       {loadingDemo && (
         <Modal
@@ -1106,6 +1168,8 @@ function Editor({
       )}
       {modal === 'word' && (
         <WordDialog
+          autoPause={autoPause}
+          pauses={pauses}
           doc={doc}
           track={track}
           assets={assets}
@@ -1200,7 +1264,7 @@ function Editor({
           confirm={() => {
             close()
             if (impact.clip) operate('cut', true)
-            else change(selectionIndices())
+            else if (impact.planned) commitDeletion(impact.planned)
           }}
         />
       )}
