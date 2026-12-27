@@ -5,6 +5,12 @@ export const BLOCK = 256 * 1024
 export const JOB_SECONDS = 120
 export const MEDIA_SECONDS = 300
 export const MAX_OUTPUT = 96 * 1024 * 1024
+export type Allowance = {
+  state: 'available' | 'occupied' | 'cooldown' | 'budget' | 'unknown'
+  remaining: number | null
+  reserve: number
+}
+
 export type CloudFile = { ext: string; bytes: number }
 export type RenderType = 'mp4' | 'wav' | 'mp3'
 export type JobRequest =

@@ -1,3 +1,5 @@
+import type { Allowance } from '../src/cloudProtocol'
+
 /** The client never speaks CDP. Only the fixed engine page and its named operations are reachable. */
 export type BrowserBinding = {
   fetch: (input: string, init?: RequestInit) => Promise<Response & { webSocket?: Socket }>
@@ -13,12 +15,6 @@ type Reply = {
 }
 type Operation = 'init' | 'write' | 'prepare' | 'samples' | 'align' | 'finish' | 'read'
 const api = 'https://browser-run.invalid/v1'
-export type Allowance = {
-  state: 'available' | 'occupied' | 'cooldown' | 'budget' | 'unknown'
-  remaining: number | null
-  reserve: number
-}
-
 export function quota(value: unknown, reserve: number): Allowance {
   const v = value as {
     usedBrowserTimeSeconds?: number
