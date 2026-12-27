@@ -413,3 +413,42 @@ test('the workspace offers an explicit anonymous feedback link without sending a
   await expect(page.locator('#submit')).toBeHidden()
   expect(external).toEqual([])
 })
+
+for (const useDevice of [true, false])
+  test(
+    'an immediate import respects the pending session and ' +
+      (useDevice ? 'a device override' : 'a late cloud connection'),
+    async ({ page }) => {
+      let release!: () => void
+      const connected = new Promise<void>((ok) => {
+        release = ok
+      })
+      const traffic: string[] = []
+      await page.route('**/api/cloud/**', async (route) => {
+        const path = new URL(route.request().url()).pathname
+        traffic.push(path)
+        if (path.endsWith('/session')) {
+          await connected
+          return route.fulfill({ json: { ok: true, ready: true, drafts: true } })
+        }
+        return route.fulfill({ json: { remaining: 440, reserve: 125, state: 'available' } })
+      })
+      await page.goto('./')
+      await button(page, 'Import').click()
+      const check = page.getByRole('dialog')
+      await expect(check).toContainText('Checking your cloud connection')
+      await expect(check.locator('input[type=file]')).toHaveCount(0)
+      if (useDevice) {
+        await button(page, 'Use this device').click()
+        await expect(page.locator('.import-dialog')).toBeVisible()
+      }
+      release()
+      await expect(page.locator('.rail-cloud.active')).toBeVisible()
+      if (useDevice) await expect(page.locator('.import-dialog')).toBeVisible()
+      else {
+        await expect(button(page, 'Upload & transcribe')).toBeDisabled()
+        await expect(check).toContainText('440')
+      }
+      expect(traffic.every((p) => p.endsWith('/session') || p.endsWith('/quota'))).toBe(true)
+    },
+  )

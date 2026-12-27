@@ -176,7 +176,14 @@ function Editor({
   const [files, setFiles] = useState<File[]>([])
   const [dirty, setDirty] = useState(!!project.unsaved)
   const cloud = useCloud()
-  const [remote, setRemote] = useState(false)
+  const [destination, setDestination] = useState<'checking' | 'cloud' | 'device'>('device')
+  const remote = destination === 'cloud'
+  useEffect(() => {
+    // Resolve once per action. A delayed session response must never replace
+    // a device dialog the user already chose or a file they have selected.
+    if (destination === 'checking' && cloud.state !== 'checking')
+      setDestination(cloud.state === 'connected' ? 'cloud' : 'device')
+  }, [cloud.state, destination])
   // Only remember an explicit layout choice. Opening a cloud project should
   // leave room for text and video even on a small laptop.
   const [panel, setPanel] = useState<boolean | null>(() => {
@@ -399,7 +406,11 @@ function Editor({
   }
   function open(dialog: DialogName, device = false) {
     if (dialog === 'import' || dialog === 'export') {
-      setRemote(!device && cloudEnabled && cloud.state === 'connected' && (dialog === 'import' || !locked))
+      const eligible = !device && cloudEnabled && (dialog === 'import' || !locked)
+      setDestination(
+        !eligible ? 'device' : cloud.state === 'checking' ? 'checking' :
+          cloud.state === 'connected' ? 'cloud' : 'device',
+      )
     }
     p.pause()
     setMobileTools(false)
@@ -1232,7 +1243,7 @@ function Editor({
         {cloudEnabled && modal === 'vault' && (
           <VaultDialog
             connected={cloud.drafts}
-            unavailable={cloud.state==='connected' && !cloud.drafts}
+            unavailable={cloud.state === 'connected' && !cloud.drafts}
             track={track}
             tokens={tokens}
             close={close}
@@ -1241,6 +1252,14 @@ function Editor({
               open('import', true)
             }}
           />
+        )}
+        {cloudEnabled && destination === 'checking' && (modal === 'import' || modal === 'export') && (
+          <Modal title={modal === 'import' ? tr('导入', 'Import') : tr('导出', 'Export')} className="wc-dialog" close={close}>
+            <p role="status" className="wc-note">{tr('正在检查云端连接…', 'Checking your cloud connection…')}</p>
+            <button className="btn" onClick={() => setDestination('device')}>
+              {tr('使用本机处理', 'Use this device')}
+            </button>
+          </Modal>
         )}
         {cloudEnabled && remote && (modal === 'import' || modal === 'export') && (
           <CloudJob
@@ -1255,7 +1274,7 @@ function Editor({
             load={load}
             local={(file) => {
               if (file) setFiles([file])
-              setRemote(false)
+              setDestination('device')
             }}
             done={() => {
               close()
@@ -1612,7 +1631,7 @@ function Editor({
             }}
           />
         )}
-        {modal === 'import' && !remote && (
+        {modal === 'import' && destination === 'device' && (
           <ImportDialog
             close={close}
             files={files}
@@ -1630,7 +1649,7 @@ function Editor({
             }
           />
         )}
-        {modal === 'export' && !remote && (
+        {modal === 'export' && destination === 'device' && (
           <ExportDialog
             track={track}
             tokens={tokens}
