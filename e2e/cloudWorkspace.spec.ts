@@ -284,3 +284,44 @@ test('explicit cloud transcription, encrypted handoff and deletion preserve the 
   expect(output.equals(publicAudio)).toBe(true)
   expect(tasks).toEqual(['transcribe', 'render'])
 })
+
+test('cloud workspaces start focused, remember the edits panel and keep mobile tools available', async ({
+  page,
+}, info) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  let calls = 0
+  await page.route('**/api/cloud/**', (route) => {
+    calls++
+    expect(route.request().url()).toMatch(/\/session$/)
+    return route.fulfill({ json: { ok: true, ready: true, drafts: true } })
+  })
+  await page.goto('./')
+  await expect(page.locator('.rail-cloud.active')).toBeVisible()
+  await expect(page.locator('aside')).toBeHidden()
+  const tools = button(page, 'Quick edits')
+  await expect(tools).toHaveAttribute('aria-expanded', 'false')
+  await expect(button(page, 'Edit in Word')).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  await page.screenshot({ path: info.outputPath('focused.png'), animations: 'disabled' })
+  await tools.click()
+  await expect(tools).toHaveAttribute('aria-expanded', 'true')
+  await expect(button(page, 'AI Rough Cut')).toBeVisible()
+  await page.reload()
+  await expect(page.locator('.rail-cloud.active')).toBeVisible()
+  await expect(button(page, 'AI Rough Cut')).toBeVisible()
+  await tools.click()
+  await expect(page.locator('aside')).toBeHidden()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await tools.click()
+  await expect(button(page, 'AI Rough Cut')).toBeVisible()
+  await button(page, 'Close tools').click({ position: { x: 4, y: 40 } })
+  await expect(page.locator('aside')).toBeHidden()
+  await button(page, 'Commands').click()
+  await expect(button(page, 'Encrypted drafts')).toBeVisible()
+  await button(page, 'Encrypted drafts').click()
+  await expect(button(page, 'Encrypt & save to cloud')).toBeVisible()
+  await page.screenshot({ path: info.outputPath('vault-phone.png'), animations: 'disabled' })
+  expect(calls).toBe(2)
+  expect(errors).toEqual([])
+})

@@ -43,7 +43,7 @@ jobs:
             sudo apt-get install -y -qq fonts-noto-cjk
           fi
           npm run build:cloud
-          WORDCUT_CLOUD=1 npx --no-install playwright test --project=chrome e2e/studio.spec.ts e2e/cloudWorkspace.spec.ts
+          WORDCUT_CLOUD=1 npx --no-install playwright test --project=chrome e2e/studio.spec.ts e2e/cloudWorkspace.spec.ts e2e/layout.spec.ts e2e/community.spec.ts
           WORDCUT_CLOUD=1 WORDCUT_ROOT=1 npx --no-install playwright test --project=chrome e2e/studio.spec.ts --grep 'installed shell' --output=test-results/root
       - name: Save the tested private-workspace build without any user data
         uses: actions/upload-artifact@v7
