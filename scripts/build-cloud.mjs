@@ -6,36 +6,57 @@ import { join, sep } from 'node:path'
 
 // A separate target keeps all credentials and remote execution out of the ordinary web app.
 await build({
- mode:'edge',
- define:{__WORDCUT_CLOUD__:'true'},
- build:{outDir:'dist',rollupOptions:{input:['index.html','feedback.html','listening.html','render.html']}}
+  mode: 'edge',
+  define: { __WORDCUT_CLOUD__: 'true' },
+  build: {
+    outDir: 'dist',
+    rollupOptions: { input: ['index.html', 'feedback.html', 'listening.html', 'render.html'] },
+  },
 })
-const root='build/cloud'
-await mkdir('build',{recursive:true})
-await rm(root,{recursive:true,force:true})
+const root = 'build/cloud'
+await mkdir('build', { recursive: true })
+await rm(root, { recursive: true, force: true })
 await mkdir(root)
-const assets={}
+const assets = {}
 for (const name of await readdir('dist')) {
- if(name==='models'||name==='ort'){
-   // These exact, public, version-pinned bytes are already hosted by the main site.
-   for(const file of await readdir(join('dist',name),{recursive:true})){
-     const data=join('dist',name,file)
-     if((await stat(data)).isFile())assets['/'+name+'/'+file.split(sep).join('/')]=(await stat(data)).size
-   }
- }else await cp(join('dist',name),join(root,name),{recursive:true})
+  if (name === 'models' || name === 'ort') {
+    // These exact, public, version-pinned bytes are already hosted by the main site.
+    for (const file of await readdir(join('dist', name), { recursive: true })) {
+      const data = join('dist', name, file)
+      if ((await stat(data)).isFile())
+        assets['/' + name + '/' + file.split(sep).join('/')] = (await stat(data)).size
+    }
+  } else await cp(join('dist', name), join(root, name), { recursive: true })
 }
 await bundle({
- entryPoints:['cloud/worker.ts'], bundle:true, format:'esm',platform:'browser',target:'es2022',
- outfile:root+'/_worker.js',define:{__WORDCUT_REMOTE_FILES__:JSON.stringify(assets)}
+  entryPoints: ['cloud/worker.ts'],
+  bundle: true,
+  format: 'esm',
+  platform: 'browser',
+  target: 'es2022',
+  outfile: root + '/_worker.js',
+  define: { __WORDCUT_REMOTE_FILES__: JSON.stringify(assets) },
 })
-await writeFile(root+'/_routes.json',JSON.stringify({version:1,include:['/api/*','/models/*','/ort/*'],exclude:[]}))
-const paths=(await readdir(root,{recursive:true})).sort()
-const files={}
-for(const name of paths){
- const path=join(root,name)
- if(!(await stat(path)).isFile())continue
- const data=await readFile(path)
- files[name.split(sep).join('/')]=createHash('sha256').update(data).digest('hex')
+await writeFile(
+  root + '/_routes.json',
+  JSON.stringify({ version: 1, include: ['/api/*', '/models/*', '/ort/*'], exclude: [] }),
+)
+const paths = (await readdir(root, { recursive: true })).sort()
+const files = {}
+for (const name of paths) {
+  const path = join(root, name)
+  if (!(await stat(path)).isFile()) continue
+  const data = await readFile(path)
+  files[name.split(sep).join('/')] = createHash('sha256').update(data).digest('hex')
 }
-await writeFile('build/verified-cloud.json',JSON.stringify({commit:process.env.GITHUB_SHA??'local',files},null,2))
-console.log('WordCut Cloud',Object.keys(files).length,'assets and',Object.keys(assets).length,'public fallback assets')
+await writeFile(
+  'build/verified-cloud.json',
+  JSON.stringify({ commit: process.env.GITHUB_SHA ?? 'local', files }, null, 2),
+)
+console.log(
+  'WordCut Cloud',
+  Object.keys(files).length,
+  'assets and',
+  Object.keys(assets).length,
+  'public fallback assets',
+)
