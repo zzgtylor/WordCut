@@ -178,7 +178,7 @@ export function CloudSettings({
       )}
       <button className="wc-linkrow" onClick={vault}>
         <ShieldCheck size={17} />
-        {active
+        {active && cloud.drafts
           ? tr('24 小时加密云草稿', '24-hour encrypted drafts')
           : tr('通过恢复码打开云草稿', 'Open with a recovery code')}
         <ArrowRight size={16} />

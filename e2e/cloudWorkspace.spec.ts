@@ -242,6 +242,11 @@ test('explicit cloud transcription, encrypted handoff and deletion preserve the 
   await expect(codeField).toBeVisible()
   const code = await codeField.inputValue()
   expect(code.startsWith('WC1.')).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(button(page, 'I have saved the code')).toBeVisible()
+  await expect(codeField).toHaveValue(code)
+  await button(page, 'Keep open').click()
+  await expect(button(page, 'I have saved the code')).toHaveCount(0)
   expect(requests).toEqual(['POST', 'PUT'])
   expect(store.size).toBe(1)
   for (const body of store.values()) {
@@ -324,4 +329,42 @@ test('cloud workspaces start focused, remember the edits panel and keep mobile t
   await page.screenshot({ path: info.outputPath('vault-phone.png'), animations: 'disabled' })
   expect(calls).toBe(2)
   expect(errors).toEqual([])
+})
+
+test('a delayed anonymous session cannot replace a new connection or grant missing storage', async ({
+  page,
+}) => {
+  let connected = false
+  let release!: () => void
+  const old = new Promise<void>((ok) => {
+    release = ok
+  })
+  let stale = 0
+  await page.route('**/api/cloud/**', async (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/session') && !connected) {
+      stale++
+      await old
+      return route.fulfill({ status: 401, json: {} })
+    }
+    if (path.endsWith('/unlock')) connected = true
+    if (path.endsWith('/quota'))
+      return route.fulfill({ json: { remaining: 456, state: 'available', reserve: 125 } })
+    return route.fulfill({ json: { ok: true, ready: true, drafts: false } })
+  })
+  await page.goto('./')
+  await expect.poll(() => stale).toBeGreaterThan(0)
+  await button(page, 'Cloud processing').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Access code').fill('test-'.repeat(9))
+  await button(page, 'Connect').click()
+  await expect(dialog).toContainText('456')
+  const response = page.waitForResponse((r) => r.status() === 401 && r.url().endsWith('/session'))
+  release()
+  await (await response).finished()
+  await page.keyboard.press('Escape')
+  await button(page, 'Encrypted drafts').click()
+  await expect(button(page, 'Encrypt & save to cloud')).toHaveCount(0)
+  await expect(button(page, 'Decrypt project')).toBeVisible()
+  await expect(page.locator('.rail-cloud.active')).toBeVisible()
 })

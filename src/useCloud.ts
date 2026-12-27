@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useCallback, useRef } from 'react'
 declare const __WORDCUT_CLOUD__: boolean
 
 export const cloudEnabled = typeof __WORDCUT_CLOUD__ !== 'undefined' && __WORDCUT_CLOUD__
 export type Connection = 'checking' | 'locked' | 'offline' | 'connected'
+type Session = { state: Connection; drafts: boolean }
+const locked: Session = { state: 'locked', drafts: false }
+const offline: Session = { state: 'offline', drafts: false }
 
-async function request(action: 'session' | 'lock' | 'unlock', code?: string): Promise<Connection> {
-  if (!cloudEnabled) return 'locked'
+async function request(action: 'session' | 'lock' | 'unlock', code?: string): Promise<Session> {
+  if (!cloudEnabled) return locked
   try {
     const response = await fetch('/api/cloud/' + action, {
       method: action === 'session' ? 'GET' : 'POST',
@@ -15,38 +18,43 @@ async function request(action: 'session' | 'lock' | 'unlock', code?: string): Pr
       headers: code ? { Authorization: 'Bearer ' + code } : {},
       signal: AbortSignal.timeout(10000),
     })
-    if (response.status === 401) return 'locked'
-    if (!response.ok) return 'offline'
+    if (response.status === 401) return locked
+    if (!response.ok) return offline
     const data = await response.json()
-    if (!data.ok) return 'offline'
+    if (!data.ok) return offline
     if (action === 'unlock' || action === 'lock') return request('session')
-    return data.ready ? 'connected' : 'offline'
+    return data.ready === true ? { state: 'connected', drafts: data.drafts === true } : offline
   } catch {
-    return 'offline'
+    return offline
   }
 }
 
 export function useCloud() {
-  const [state, set] = useState<Connection>(cloudEnabled ? 'checking' : 'locked')
+  const [session, set] = useState<Session>(cloudEnabled ? { state: 'checking', drafts: false } : locked)
+  const generation = useRef(0)
+  const changing = useRef(false)
+  const access = useCallback(async (code?: string): Promise<Connection> => {
+    if (changing.current) return 'checking'
+    const id = ++generation.current
+    changing.current = code !== undefined
+    const next = await request(code === undefined ? 'session' : code === '' ? 'lock' : 'unlock', code)
+    if (id !== generation.current) return 'checking'
+    changing.current = false
+    set(next)
+    return next.state
+  }, [])
   useEffect(() => {
     if (!cloudEnabled) return
-    let active = true
     const check = () => {
-      void request('session').then((v) => {
-        if (active) set(v)
-      })
+      void access()
     }
     check()
     window.addEventListener('online', check)
     return () => {
-      active = false
+      generation.current++
+      changing.current = false
       window.removeEventListener('online', check)
     }
-  }, [])
-  async function access(code?: string) {
-    const next = await request(code === undefined ? 'session' : code === '' ? 'lock' : 'unlock', code)
-    set(next)
-    return next
-  }
-  return { state, access }
+  }, [access])
+  return { ...session, access }
 }

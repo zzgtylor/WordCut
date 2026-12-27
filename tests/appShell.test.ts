@@ -30,3 +30,45 @@ test('installable apps keep relative scope and only include generated assets wit
   ])
     assert.equal(shellAsset(skip), false)
 })
+
+test('activation still takes control if an old offline shell is read-only', async () => {
+  const { runInNewContext } = await import('node:vm')
+  const script = await readFile('scripts/service-worker.js', 'utf8')
+  const scope = 'https://example.test/WordCut/'
+  const prefix = 'wordcut-shell:' + scope + ':'
+  type Handler = (event: { waitUntil: (p: Promise<void>) => void }) => void
+  for (const failed of ['keys', 'delete', 'none']) {
+    const handlers = new Map<string, Handler>()
+    const removed: string[] = []
+    let claimed = false
+    const self = {
+      registration: { scope },
+      clients: {
+        claim: async () => {
+          claimed = true
+        },
+      },
+      addEventListener: (n: string, fn: Handler) => handlers.set(n, fn),
+    }
+    const caches = {
+      keys: async () => {
+        if (failed === 'keys') throw Error('denied')
+        return [prefix + 'v1', prefix + 'v2', 'other']
+      },
+      delete: async (key: string) => {
+        removed.push(key)
+        if (failed === 'delete') throw Error('read-only')
+      },
+    }
+    runInNewContext(script, { self, caches, resources: [], version: 'v2' })
+    let waiting: Promise<void> | undefined
+    handlers.get('activate')!({
+      waitUntil: (p) => {
+        waiting = p
+      },
+    })
+    await waiting
+    assert.equal(claimed, true)
+    assert.deepEqual(removed, failed === 'keys' ? [] : [prefix + 'v1'])
+  }
+})

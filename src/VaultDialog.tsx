@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { ShieldCheck, LockKeyhole, CloudUpload, Copy, Download, RotateCcw, Trash2 } from 'lucide-react'
 import { Modal } from './Modal'
 import { tr } from './i18n'
-import { projectData, type Track } from './project'
+import { type Track } from './project'
+import { activeSources, canArchive, checkedDraft } from './cloudProject'
 import { type Token } from './edl'
-import { packProject, usedRecordings } from './projectPackage'
+import { packProject } from './projectPackage'
 import { saveAs } from './Dialogs'
 import { DRAFT_LIMIT } from './draftProtocol'
 import { saveDraft, readDraft, deleteDraft, details } from './cloudDraft'
@@ -13,6 +14,7 @@ type Props = {
   track: Track
   tokens: Token[]
   connected: boolean
+  unavailable: boolean
   close: () => void
   open: (project: File) => void
 }
@@ -22,6 +24,21 @@ function errorLabel(error: unknown) {
       return tr(
         '工程包超过 64 MiB，请在导出菜单保存本机副本。',
         'Project exceeds 64 MiB. Save a local package using Export.',
+      )
+    case 'invalid':
+      return tr(
+        '工程未通过恢复检查，未上传。请检查原片和剪辑时间。',
+        'The project cannot be reopened. Check the original media and timings. Nothing was uploaded.',
+      )
+    case 'upload-timeout':
+      return tr(
+        '上传超过 15 分钟，请换稳定网络后重新保存。',
+        'The 15-minute upload window ended. Save again on a faster connection.',
+      )
+    case 'network':
+      return tr(
+        '连接中断。请检查网络后重试，本机剪辑仍在。',
+        'Connection interrupted. Retry when online. Your local edit is safe.',
       )
     case 'locked':
       return tr('请先连接云端再保存或删除。', 'Connect before saving or deleting.')
@@ -45,8 +62,12 @@ function errorLabel(error: unknown) {
       )
   }
 }
-export function VaultDialog({ track, tokens, connected, close, open }: Props) {
-  const [mode, setMode] = useState<'save' | 'read'>(connected ? 'save' : 'read')
+export function VaultDialog({ track, tokens, connected, unavailable, close, open }: Props) {
+  const [choice, setMode] = useState<'save' | 'read'>(connected ? 'save' : 'read')
+  const mode = connected ? choice : 'read'
+  const [leaving, setLeaving] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const copying = useRef(0)
   const [code, setCode] = useState('')
   const [receipt, setReceipt] = useState<Awaited<ReturnType<typeof saveDraft>>>()
   const [notice, note] = useState('')
@@ -56,10 +77,10 @@ export function VaultDialog({ track, tokens, connected, close, open }: Props) {
   const [confirm, ask] = useState(false)
   const op = useRef<AbortController | null>(null)
   const value = receipt?.code ?? code.trim()
-  const assets = usedRecordings(track)
+  const { assets } = activeSources(track)
   const bytes = assets.reduce((sum, r) => sum + r.file.size, 0)
   const busy = progress !== undefined
-  const locked = !!(track.partial || track.pendingHash || !track.hash)
+  const locked = !canArchive(track, assets)
   const valid = (() => {
     try {
       return details(value)
@@ -67,9 +88,26 @@ export function VaultDialog({ track, tokens, connected, close, open }: Props) {
       return null
     }
   })()
-  useEffect(() => () => op.current?.abort(), [])
+  useEffect(
+    () => () => {
+      copying.current++
+      op.current?.abort()
+    },
+    [],
+  )
+  useEffect(() => {
+    if (!receipt || saved) return
+    const guard = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = true
+    }
+    window.addEventListener('beforeunload', guard)
+    return () => window.removeEventListener('beforeunload', guard)
+  }, [receipt, saved])
   async function start(action: 'save' | 'read' | 'delete') {
     if (op.current) return
+    copying.current++
+    setLeaving(false)
     const ac = (op.current = new AbortController())
     const signal = ac.signal
     warn('')
@@ -80,14 +118,17 @@ export function VaultDialog({ track, tokens, connected, close, open }: Props) {
       if (action === 'save') {
         if (bytes > DRAFT_LIMIT) throw Error('limit')
         update(tr('整理当前剪辑', 'Packaging this cut'))
+        const checked = checkedDraft(track, tokens)
         const zip = await packProject(
-          projectData(track, tokens),
-          assets.map((t) => t.file),
+          checked.document,
+          checked.assets.map((t) => t.file),
           signal,
           (n) => show(n * 0.25),
         )
         update(tr('加密并上传', 'Encrypting and uploading'))
         const next = await saveDraft(zip, signal, (n) => show(0.25 + n * 0.75))
+        signal.throwIfAborted()
+        setSaved(false)
         setReceipt(next)
       } else if (action === 'delete') {
         update(tr('删除云端副本', 'Deleting cloud copy'))
@@ -114,10 +155,16 @@ export function VaultDialog({ track, tokens, connected, close, open }: Props) {
     }
   }
   async function copy() {
+    const sequence = ++copying.current
     try {
       await navigator.clipboard.writeText(value)
+      if (copying.current !== sequence) return
+      setSaved(true)
+      setLeaving(false)
+      warn('')
       note(tr('已复制，请妥善保管。', 'Copied. Keep this code private.'))
     } catch {
+      if (copying.current !== sequence) return
       warn(tr('请选择并复制恢复码，或保存恢复码文件。', 'Select and copy the code or save the code file.'))
     }
   }
@@ -126,11 +173,42 @@ export function VaultDialog({ track, tokens, connected, close, open }: Props) {
     <Modal
       title={tr('24 小时云草稿', '24-hour cloud draft')}
       close={() => {
+        if (receipt && !saved) {
+          ask(false)
+          setLeaving(true)
+          return
+        }
         op.current?.abort()
         close()
       }}
       className="wc-dialog"
     >
+      {unavailable && !receipt && (
+        <p className="wc-note" role="status">
+          {tr(
+            '当前工作台尚未接入云存储，无法新建草稿。',
+            'Cloud storage is not configured for this workspace. Saving is unavailable.',
+          )}
+        </p>
+      )}
+      {leaving && receipt && (
+        <div role="alert" className="wc-stack">
+          <p className="wc-note">
+            {tr(
+              '关闭后这里不会保留恢复码。请先复制或下载。',
+              'This code disappears when you close the window. Copy or save it first.',
+            )}
+          </p>
+          <div className="wc-bottom">
+            <button className="btn" disabled={busy} onClick={() => setLeaving(false)}>
+              {tr('返回保存', 'Keep open')}
+            </button>
+            <button className="text-btn" disabled={busy} onClick={close}>
+              {tr('我已保管恢复码，关闭', 'I have saved the code')}
+            </button>
+          </div>
+        </div>
+      )}
       {!receipt && connected && (
         <div className="wc-choice">
           <button
@@ -193,8 +271,8 @@ export function VaultDialog({ track, tokens, connected, close, open }: Props) {
       ) : (
         <p className="wc-note">
           {tr(
-            '在另一台设备上也可以打开。解密后请核对工程，再选择打开。',
-            'Use the code on any device. Review the recovered project before opening it.',
+            '请在保存时使用的同一网址恢复。解密后核对工程，再选择打开。',
+            'Use the same site on any device. Review the recovered project before opening it.',
           )}
         </p>
       )}
@@ -215,6 +293,8 @@ export function VaultDialog({ track, tokens, connected, close, open }: Props) {
                 note('')
               }}
               spellCheck={false}
+              autoCapitalize="none"
+              autoCorrect="off"
               autoComplete="off"
               maxLength={250}
               placeholder="WC1.…"
@@ -228,12 +308,13 @@ export function VaultDialog({ track, tokens, connected, close, open }: Props) {
           </p>
           {receipt && (
             <div className="wc-bottom">
-              <button className="btn" onClick={copy}>
+              <button className="btn" disabled={busy} onClick={copy}>
                 <Copy size={15} />
                 {tr('复制恢复码', 'Copy code')}
               </button>
               <button
                 className="btn primary"
+                disabled={busy}
                 onClick={() =>
                   saveAs(new Blob([value + '\n'], { type: 'text/plain' }), 'WordCut-recovery.txt')
                 }
@@ -249,7 +330,7 @@ export function VaultDialog({ track, tokens, connected, close, open }: Props) {
               {tr('解密工程', 'Decrypt project')}
             </button>
           )}
-          {connected && valid && !busy && (
+          {connected && valid && !busy && !leaving && (
             <div className="wc-bottom">
               <button
                 className="text-btn wc-danger"

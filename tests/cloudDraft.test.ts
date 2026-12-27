@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { cloudGateway, type Bindings } from '../cloud/worker'
 import { type DraftSpace } from '../cloud/store'
 import { readDraft, saveDraft, deleteDraft, type DraftFetch, details } from '../src/cloudDraft'
-import { DRAFT_PART, DRAFT_LIMIT } from '../src/draftProtocol'
+import { partSize, parseTicket, DRAFT_PART, DRAFT_LIMIT } from '../src/draftProtocol'
 
 const origin = 'https://studio.test'
 const endpoint = '/api/cloud/drafts'
@@ -141,4 +141,96 @@ test('cancelled and interrupted uploads never produce a recovery code or leave c
     init.method === 'PUT' ? Promise.resolve(new Response('', { status: 503 })) : request()(path, init)
   await assert.rejects(saveDraft(original, new AbortController().signal, noop, unreliable), /storage/)
   assert.equal(files.size, 0)
+})
+
+test('storage budgets are exact at each boundary including authentication overhead', async () => {
+  const { request } = await space()
+  for (const size of [1, DRAFT_PART - 1, DRAFT_PART, DRAFT_PART + 1, DRAFT_LIMIT]) {
+    const reply = await request()(endpoint, { method: 'POST', headers: { 'X-WordCut-Size': String(size) } })
+    const { parts } = parseTicket((await reply.json()).ticket)
+    assert.equal(parts, Math.ceil(size / DRAFT_PART))
+    assert.equal(
+      Array.from({ length: parts }, (_, i) => partSize(size, i)).reduce((a, b) => a + b),
+      size + 28 * parts,
+    )
+  }
+})
+test('a lost write acknowledgement is verified by matching the ciphertext, never resubmitted', async () => {
+  const { request } = await space()
+  const original = new Blob(['interrupted save'])
+  const events: string[] = []
+  const ac = new AbortController()
+  const send: DraftFetch = async (path, init) => {
+    events.push(init.method!)
+    const r = await request()(path, init)
+    if (init.method === 'PUT') throw new TypeError('connection dropped after write')
+    return r
+  }
+  const progress: number[] = []
+  const saved = await saveDraft(original, ac.signal, (n) => progress.push(n), send)
+  assert.deepEqual(events, ['POST', 'PUT', 'GET'])
+  assert.deepEqual(progress, [1])
+  assert.equal(
+    await (await readDraft(saved.code, ac.signal, noop, request(false))).text(),
+    'interrupted save',
+  )
+})
+test('failed verification after a lost response retains the original failure and attempts cleanup', async () => {
+  const { request } = await space()
+  const events: string[] = []
+  const send: DraftFetch = async (path, init) => {
+    events.push(init.method!)
+    if (init.method === 'GET') return new Response(new Uint8Array(31))
+    if (init.method === 'PUT') throw new TypeError('offline')
+    if (init.method === 'DELETE') throw Error('cleanup unavailable')
+    return request()(path, init)
+  }
+  await assert.rejects(
+    saveDraft(new Blob(['abc']), new AbortController().signal, () => assert.fail(), send),
+    /network/,
+  )
+  assert.deepEqual(events, ['POST', 'PUT', 'GET', 'DELETE'])
+})
+test('a transient read is retried once, a permanent failure or cancellation is not', async () => {
+  const { request } = await space()
+  const ac = new AbortController()
+  const { code } = await saveDraft(new Blob(['recording']), ac.signal, noop, request())
+  let attempts = 0
+  const opened = await readDraft(code, ac.signal, noop, (path, init) => {
+    attempts++
+    if (attempts === 1) return Promise.resolve(new Response('', { status: 502 }))
+    return request(false)(path, init)
+  })
+  assert.equal(await opened.text(), 'recording')
+  assert.equal(attempts, 2)
+  for (const status of [401, 403, 404, 410, 503, 504]) {
+    attempts = 0
+    await assert.rejects(
+      readDraft(code, ac.signal, noop, async () => {
+        attempts++
+        return new Response('', { status })
+      }),
+    )
+    assert.equal(attempts, status === 504 ? 2 : 1)
+  }
+  attempts = 0
+  await assert.rejects(
+    readDraft(code, ac.signal, noop, async () => {
+      attempts++
+      ac.abort()
+      throw new TypeError('network')
+    }),
+    { name: 'AbortError' },
+  )
+  assert.equal(attempts, 1)
+})
+test('the shorter upload window is distinct from the 24-hour recovery deadline', async () => {
+  const { request } = await space()
+  await assert.rejects(
+    saveDraft(new Blob(['test']), new AbortController().signal, noop, async (path, init) => {
+      if (init.method === 'PUT') return new Response('', { status: 410 })
+      return request()(path, init)
+    }),
+    /upload-timeout/,
+  )
 })

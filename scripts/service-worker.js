@@ -44,8 +44,12 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      const old = (await caches.keys()).filter((name) => name.startsWith(prefix) && name !== key)
-      await Promise.all(old.map((name) => caches.delete(name)))
+      try {
+        const old = (await caches.keys()).filter((name) => name.startsWith(prefix) && name !== key)
+        await Promise.allSettled(old.map((name) => caches.delete(name)))
+      } catch {
+        // Storage can become read-only after install. Keep the online editor usable.
+      }
       await self.clients.claim()
     })(),
   )

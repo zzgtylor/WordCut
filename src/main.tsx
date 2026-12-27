@@ -1230,7 +1230,8 @@ function Editor({
         )}
         {cloudEnabled && modal === 'vault' && (
           <VaultDialog
-            connected={cloud.state === 'connected'}
+            connected={cloud.drafts}
+            unavailable={cloud.state==='connected' && !cloud.drafts}
             track={track}
             tokens={tokens}
             close={close}

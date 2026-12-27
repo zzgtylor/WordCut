@@ -13,6 +13,7 @@ import {
   type RenderType,
 } from './cloudProtocol'
 import { type Token, type Word } from './edl'
+import { activeSources, canArchive } from './cloudProject'
 import { projectData, type Track } from './project'
 
 export type VoiceLanguage = 'zh' | 'en' | 'auto'
@@ -37,17 +38,9 @@ export function remoteEdit(
   format: RenderType,
   resolution: 480 | 720 | 1080,
 ): Input {
-  // A restorable backup needs the base. A render only needs spans on the timeline.
-  const order = track.sequence ? [...new Set(track.sequence.map((s) => s.asset))] : [0]
-  if (order.length > MAX_SOURCES) throw Error('sources')
-  const index = new Map(order.map((asset, i) => [asset, i]))
-  const originals = track.sequence ? order.map((i) => track.assets?.[i]) : [track]
-  if (
-    !originals.length ||
-    track.partial ||
-    !originals.every((t): t is Track => !!t && !t.pendingHash && !!t.hash)
-  )
-    throw Error('source')
+  const { assets: originals, sequence: spans } = activeSources(track)
+  if (originals.length > MAX_SOURCES) throw Error('sources')
+  if (!canArchive(track, originals)) throw Error('source')
   if (originals.some((t) => t.duration > MEDIA_SECONDS)) throw Error('duration')
   const clean = tokens.map((t): Token => ({
     kind: t.kind,
@@ -73,12 +66,7 @@ export function remoteEdit(
     hash: t.hash,
     duration: t.duration,
   }))
-  const sequence = track.sequence?.map(({ start, end, asset, noBorrow }) => ({
-    start,
-    end,
-    asset: index.get(asset)!,
-    noBorrow,
-  })) ?? [{ asset: 0, start: 0, end: track.duration }]
+  const sequence = spans ?? [{ asset: 0, start: 0, end: track.duration }]
   const doc = new Blob([projectData({ ...assets[0], assets, sequence }, clean)])
   if (doc.size > MAX_DOCUMENT) throw Error('document')
   const media = originals.map((t) => t.file)

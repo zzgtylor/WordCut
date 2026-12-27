@@ -208,3 +208,36 @@ test('cancel, server errors, a closed connection and invalid messages never trig
     assert.equal(peer.sent.filter((v) => v instanceof ArrayBuffer).length, 0)
   }
 })
+
+test('a cloud backup is reopenable before encryption and excludes abandoned assets', async () => {
+  const { checkedDraft } = await import('../src/cloudProject')
+  const doc = JSON.parse(await readFile('public/voice/edit.json', 'utf8'))
+  const track = {
+    title: 'Public',
+    file: voice,
+    hash: doc.audio.sha256,
+    duration: doc.audio.duration,
+    name: voice.name,
+  } as Track
+  const { tokens } = openDocument(doc, track)
+  const old = { ...track, name: 'unused.wav', hash: '0'.repeat(64) }
+  const edited = {
+    ...old,
+    title: 'Current',
+    assets: [old, track],
+    sequence: [{ asset: 1, start: 0, end: track.duration }],
+  }
+  const { document, assets } = checkedDraft(edited, tokens)
+  assert.deepEqual(assets, [track])
+  const saved = JSON.parse(document)
+  assert.equal(saved.title, 'Current')
+  assert.deepEqual(saved.assets, [{ name: track.name, duration: track.duration, sha256: track.hash }])
+  assert.equal(openDocument(saved, track).tokens.length, tokens.length)
+  assert.throws(
+    () =>
+      checkedDraft({ ...edited, assets: [old, { ...track, pendingHash: Promise.resolve('') }] }, tokens),
+    /invalid/,
+  )
+  assert.throws(() => checkedDraft(track, [...tokens, tokens[0]]), /invalid/)
+  assert.throws(() => checkedDraft(track, tokens.slice(0, -2)), /invalid/)
+})
