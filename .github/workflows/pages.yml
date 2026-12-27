@@ -6,15 +6,53 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      suite:
+        description: Workspace checks run on branches without publishing the main site
+        type: choice
+        options: [full, checks, preview]
+        default: full
 
 permissions:
   contents: read
 
 jobs:
+  workspace:
+    if: github.event_name == 'workflow_dispatch' && inputs.suite != 'full' && github.ref != 'refs/heads/main' && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npx --no-install tsc --noEmit
+      - run: npm test
+      - name: Measure editing coverage
+        run: node --import tsx --experimental-test-coverage --test-coverage-include='src/*.ts' --test tests/*.test.ts
+      - name: Build and exercise the workspace
+        if: inputs.suite == 'preview'
+        run: |
+          npm run build
+          npx --no-install playwright test --project=chrome e2e/studio.spec.ts
+      - uses: actions/upload-artifact@v7
+        if: always() && inputs.suite == 'preview'
+        with:
+          name: studio-previews
+          path: test-results/**/*.png
+          retention-days: 1
+          if-no-files-found: ignore
+
   toolkit:
+    if: github.event_name != 'workflow_dispatch' || inputs.suite == 'full'
     uses: ./.github/workflows/toolkit.yml
 
   windows:
+    if: github.event_name != 'workflow_dispatch' || inputs.suite == 'full'
     runs-on: windows-latest
     timeout-minutes: 20
     env:
@@ -33,6 +71,7 @@ jobs:
         run: npx playwright test --project=edge --grep "edit, undo|the page fits|Word document"
 
   edge:
+    if: github.event_name != 'workflow_dispatch' || inputs.suite == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -57,6 +96,7 @@ jobs:
           if-no-files-found: error
 
   build:
+    if: github.event_name != 'workflow_dispatch' || inputs.suite == 'full'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
