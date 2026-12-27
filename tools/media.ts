@@ -1,5 +1,5 @@
 import { DECODER_DRIFT } from '../src/mp3Recovery'
-import { frameAt, recordingRate, type Rate } from '../src/frameRate'
+import { frameAt, recordingRate, subFrameTail, type Rate } from '../src/frameRate'
 import { pictureRuns } from '../src/exports'
 import { picturePackets } from './picturePackets'
 import { createReadStream } from 'node:fs'
@@ -206,12 +206,18 @@ async function constrainPictures(files: Original[], clips: Clip[], video: Pictur
       // Subtracting two independently rounded source times can be a frame off.
       const position = (t: number) => frameAt(kept.offset + t - kept.start, video.rate, cut) - offset
       clip.lead = picture.start <= kept.start ? 0 : Math.max(0, position(picture.start))
-      // A reordered frame can actually begin after the reported end.
-      // A real packet covering the leading edge is still visible there.
-      const stop =
-        clock.lastStart >= picture.end - 1e-7
-          ? Math.ceil((kept.offset + clock.last - kept.start) * video.fps - 1e-7) - offset
-          : position(clock.last)
+      // Preserve the last packet for a sub-frame tail only if the source
+      // sample is inside it. The container duration may omit reordered frames.
+      let stop = position(clock.last)
+      const at = sample(clip) + stop / video.fps
+      if (
+        stop >= 0 &&
+        stop < frames &&
+        subFrameTail(source.metadata.duration, clock.last, video.fps) &&
+        at >= clock.lastStart &&
+        at < clock.last
+      )
+        stop++
       clip.stop = clock.last >= kept.end - 1e-7 ? frames : Math.min(frames, stop)
     }
   }

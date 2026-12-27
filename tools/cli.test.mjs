@@ -1070,6 +1070,7 @@ test('VFR, shifted picture and an audio tail keep their own packet times across 
     ['right', 48, 25, 0.2, 0.537, 'between(n,10,25)', 40, 0, 0],
     ['delay', 25, 25, 0.225, 0.53, 'between(n,5,12)', -1, 0.01, 0],
     ['early', 25, 30, 0.21, 0.521, '0', 20, 0, 0.15],
+    ['short', 25, 30, 0.22, 0.515, '0', -1, 0, 0.025],
     ['late', 25, 30, 0.22, 0.515, '0', -1, 0, 0.15],
     // Matroska may report only a container duration, including extra sound.
     ['mkv', 25, 30, 0.22, 0.515, '0', -1, 0, 0.15],
@@ -1151,7 +1152,7 @@ test('VFR, shifted picture and an audio tail keep their own packet times across 
       -1,
       'excluded picture in ' + name,
     )
-    const stop = tail ? Math.round((1 + start - end) * fps) : pixels.length
+    const stop = tail && name !== 'short' ? Math.round((1 + start - end) * fps) : pixels.length
     assert.ok(
       pixels.subarray(0, stop).every((v) => v > 70),
       'early black in ' + name,

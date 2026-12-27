@@ -30,6 +30,7 @@ import { sourceFrames } from './exports'
 import { movieDurationPatches } from './movieTiming'
 import { readOptions } from './source'
 import { createMixer } from './mix'
+import { subFrameTail } from './frameRate'
 import { hasPicture } from './videoSync'
 import { tr } from './i18n'
 import type { Plan } from './edl'
@@ -108,6 +109,21 @@ function inShape(frame: VideoSample, shape: Shape) {
     picture?.close()
     frame.close()
   }
+}
+
+// The same VFR packets can have different declared durations across muxers.
+// Resolve the final presentation interval from the packet itself.
+export async function pictureRange(
+  video: InputVideoTrack,
+  { picture, duration }: Pick<Track, 'picture' | 'duration'>,
+  fps: number,
+): Promise<PictureRange | undefined> {
+  if (!picture || !subFrameTail(duration, picture.end, fps)) return picture
+  const last = await new EncodedPacketSink(video).getPacket(Math.max(0, picture.end - 1e-6), {
+    metadataOnly: true,
+  })
+  if (!last || last.timestamp + last.duration < picture.end - 1e-7) return picture
+  return { ...picture, lastStart: last.timestamp }
 }
 
 /** Never ask the decoder to repeat the last available (possibly deleted)
@@ -342,17 +358,11 @@ export async function encodeMp4(
     const caption = keepHdr && burn && video && colors ? await hdrCaptions(video, colors, burn) : undefined
     const shape = video && (await pixelShape(video))
     const ranges = new WeakMap<InputVideoTrack, PictureRange>()
-    async function packetRange(v: InputVideoTrack, range: Track['picture']) {
-      if (!range) return
+    async function packetRange(v: InputVideoTrack, source: Track) {
       const known = ranges.get(v)
       if (known) return known
-      let result: PictureRange = range
-      const declared = await v.getDurationFromMetadata()
-      if (declared != null && declared < range.end - 1e-7) {
-        const last = await new EncodedPacketSink(v).getPacket(range.end - 1e-6, { metadataOnly: true })
-        if (last && last.timestamp >= declared - 1e-7) result = { ...range, reorderedStart: last.timestamp }
-      }
-      ranges.set(v, result)
+      const result = await pictureRange(v, source, fps)
+      if (result) ranges.set(v, result)
       return result
     }
     async function* readPictures() {
@@ -360,7 +370,7 @@ export async function encodeMp4(
         yield* movieFrames(
           new VideoSampleSink(video, caption && { hardwareAcceleration: 'prefer-software' }),
           videoClock(plan, track.duration, settings, 0),
-          await packetRange(video, track.picture),
+          await packetRange(video, track),
           width,
           height,
           colors,
@@ -386,7 +396,7 @@ export async function encodeMp4(
           },
         }
         // Sound alone gets black frames, which a canvas would otherwise paint.
-        const picture = asset.video ? await packetRange(v, asset.picture) : { start: 0, end: 0 }
+        const picture = asset.video ? await packetRange(v, asset) : { start: 0, end: 0 }
         yield* movieFrames(
           new VideoSampleSink(v, caption && { hardwareAcceleration: 'prefer-software' }),
           segment,

@@ -24,7 +24,7 @@ export function videoSettings(video: Metadata, resolution: Resolution = 1080) {
   return { width, height, fps, bitrate, rate }
 }
 
-export type PictureRange = { start: number; end: number; reorderedStart?: number }
+export type PictureRange = { start: number; end: number; lastStart?: number }
 
 /** Sample the center of each retained frame. The offsets and frame indices
  * are shared with both XML exports, including sub-frame edits and cut edges. */
@@ -47,18 +47,18 @@ export function pictureTimestamp(
   if (!range || !part) return sample
   const local = Math.max(part.start, Math.min(part.end - 1e-7, part.start + edited - part.offset + 1e-8))
   const actual = origin + local
-  // A late presentation packet can extend beyond the declared duration.
-  // Preserve its own sample, never a sample beyond the last packet.
+  // A partial audio tail may share the final picture only at a sample
+  // covered by that actual packet. The decoder still checks the kept edit.
   if (
     actual >= range.end &&
-    range.reorderedStart !== undefined &&
-    sample >= range.reorderedStart &&
+    range.lastStart !== undefined &&
+    sample >= range.lastStart &&
     sample < range.end
   )
     return sample
-  return sample < range.start !== actual < range.start || sample >= range.end !== actual >= range.end
-    ? actual
-    : sample
+  const crossesStart = sample < range.start !== actual < range.start
+  const crossesEnd = sample >= range.end !== actual >= range.end
+  return crossesStart || crossesEnd ? actual : sample
 }
 
 export function videoClock(

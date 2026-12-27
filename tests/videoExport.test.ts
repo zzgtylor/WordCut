@@ -4,12 +4,13 @@ import { readFile } from 'node:fs/promises'
 import { buildPlan, tokenize, type Plan, type Word } from '../src/edl'
 import type { Track } from '../src/project'
 import { sourceFrames, videoClock, videoSettings } from '../src/videoSettings'
-import { encodeMp4, movieDownload, movieFrames } from '../src/videoExport'
+import { encodeMp4, movieDownload, movieFrames, pictureRange } from '../src/videoExport'
 import { hdrCodec } from '../src/hdr'
 import { canDecodeVideo } from '../src/hevc'
 import {
   Input,
   MP4,
+  QTFF,
   BlobSource,
   EncodedPacketSink,
   Output,
@@ -666,10 +667,43 @@ test('a reordered final packet still covers its sampled frame before an audio ta
     ],
     total: 9.009,
   }
-  const range = { start: 0, end: 11.978633333, reorderedStart: 11.945266667 }
+  const range = { start: 0, end: 11.978633333, lastStart: 11.945266667 }
   const clock = videoClock(plan, 12.012, videoSettings({ ...example, fps }), 0)
   const sampled = Array.from(clock.timestamps(range)).at(-1)!
-  assert.ok(sampled >= range.reorderedStart && sampled < range.end)
+  assert.ok(sampled >= range.lastStart && sampled < range.end)
   const plain = Array.from(clock.timestamps({ start: 0, end: range.end })).at(-1)!
   assert.ok(plain >= range.end)
+})
+
+test('a short soundtrack overhang keeps only a covered final frame even with accurate MOV metadata', async () => {
+  const source = new Input({ formats: [QTFF], source: new BlobSource(await movie(0, 1, 0, 1.025)) })
+  try {
+    const video = (await source.getPrimaryVideoTrack())!
+    assert.equal(await video.getDurationFromMetadata(), 1)
+    const picture = { start: 0, end: await video.computeDuration() }
+    const plan: Plan = {
+      clips: [
+        { start: 0, end: 0.22, offset: 0 },
+        { start: 0.515, end: 1.025, offset: 0.22 },
+      ],
+      cuts: [{ start: 0.22, end: 0.515 }],
+      total: 0.73,
+    }
+    const settings = videoSettings({ ...example, fps: 30 })
+    const clock = videoClock(plan, 1.025, settings, 0)
+    const range = await pictureRange(video, { picture, duration: 1.025 }, settings.fps)
+    assert.equal(range?.lastStart, 0.96)
+    const last = Array.from(clock.timestamps(range)).at(-1)!
+    assert.ok(last >= 0.96 && last < 1)
+    // Although the same edit stops after just 25 ms of sound, it may
+    // also be an excerpt of a longer, genuinely sound-only tail.
+    for (const duration of [1 + 1 / 30, 1.15]) {
+      const full = await pictureRange(video, { picture, duration }, settings.fps)
+      assert.equal(full?.lastStart, undefined)
+      assert.ok(Array.from(clock.timestamps(full)).at(-1)! >= 1)
+    }
+    assert.ok(Array.from(clock.timestamps({ ...picture, lastStart: 0.995 })).at(-1)! >= 1)
+  } finally {
+    source.dispose()
+  }
 })

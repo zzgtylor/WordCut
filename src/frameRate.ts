@@ -17,3 +17,11 @@ export function frameAt(seconds: number, rate: Rate, cut = false) {
   const position = (seconds * rate.numerator) / rate.denominator
   return cut ? Math.max(0, Math.ceil(position - 0.5 - 1e-8)) : Math.round(position)
 }
+
+// A recording can end slightly later than its last video packet. A tail
+// shorter than one output frame can share that frame if it is still sampled.
+// Always measure the original source, not a short excerpt of a longer tail.
+export function subFrameTail(duration: number, end: number, fps: number) {
+  const frames = (duration - end) * fps
+  return frames > 0 && frames < 1 - 1e-7
+}
