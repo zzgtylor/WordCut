@@ -1,3 +1,4 @@
+import { DeliveryButton } from './DeliveryButton'
 import { Fragment, useLayoutEffect, useRef, useState, useMemo } from 'react'
 import {
   AudioLines,
@@ -338,6 +339,9 @@ export function ExportDialog({
           <FileText size={16} />
           Word (.docx)
         </button>
+      )}
+      {!backup && text && (
+        <DeliveryButton track={track} tokens={tokens} plan={plan} disabled={busy} onError={setError} />
       )}
       <div className="export-grid">
         {groups

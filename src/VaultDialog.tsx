@@ -1,0 +1,303 @@
+import { useEffect, useRef, useState } from 'react'
+import { ShieldCheck, LockKeyhole, CloudUpload, Copy, Download, RotateCcw, Trash2 } from 'lucide-react'
+import { Modal } from './Modal'
+import { tr } from './i18n'
+import { projectData, type Track } from './project'
+import { type Token } from './edl'
+import { packProject, usedRecordings } from './projectPackage'
+import { saveAs } from './Dialogs'
+import { DRAFT_LIMIT } from './draftProtocol'
+import { saveDraft, readDraft, deleteDraft, details } from './cloudDraft'
+
+type Props = {
+  track: Track
+  tokens: Token[]
+  connected: boolean
+  close: () => void
+  open: (project: File) => void
+}
+function errorLabel(error: unknown) {
+  switch (error instanceof Error ? error.message : '') {
+    case 'limit':
+      return tr(
+        '工程包超过 64 MiB，请在导出菜单保存本机副本。',
+        'Project exceeds 64 MiB. Save a local package using Export.',
+      )
+    case 'locked':
+      return tr('请先连接云端再保存或删除。', 'Connect before saving or deleting.')
+    case 'expired':
+      return tr('草稿已过期，请使用自己的备份。', 'This draft expired. Use your backup.')
+    case 'missing':
+      return tr(
+        '未找到完整草稿。刚保存的草稿可能需要约一分钟才能在其他地区读取。',
+        'Draft unavailable. New drafts can take a minute or longer to appear in other regions.',
+      )
+    case 'code':
+    case 'damaged':
+      return tr(
+        '恢复码不匹配或文件不完整，当前工程未改变。',
+        'Wrong code or incomplete draft. Your current edit is unchanged.',
+      )
+    default:
+      return tr(
+        '未能连接存储或免费空间已满。请保留本机副本。',
+        'Storage unavailable or the free limit was reached. Keep a local copy.',
+      )
+  }
+}
+export function VaultDialog({ track, tokens, connected, close, open }: Props) {
+  const [mode, setMode] = useState<'save' | 'read'>(connected ? 'save' : 'read')
+  const [code, setCode] = useState('')
+  const [receipt, setReceipt] = useState<Awaited<ReturnType<typeof saveDraft>>>()
+  const [notice, note] = useState('')
+  const [error, warn] = useState('')
+  const [progress, show] = useState<number>()
+  const [live, update] = useState('')
+  const [confirm, ask] = useState(false)
+  const op = useRef<AbortController | null>(null)
+  const value = receipt?.code ?? code.trim()
+  const assets = usedRecordings(track)
+  const bytes = assets.reduce((sum, r) => sum + r.file.size, 0)
+  const busy = progress !== undefined
+  const locked = !!(track.partial || track.pendingHash || !track.hash)
+  const valid = (() => {
+    try {
+      return details(value)
+    } catch {
+      return null
+    }
+  })()
+  useEffect(() => () => op.current?.abort(), [])
+  async function start(action: 'save' | 'read' | 'delete') {
+    if (op.current) return
+    const ac = (op.current = new AbortController())
+    const signal = ac.signal
+    warn('')
+    note('')
+    ask(false)
+    show(0)
+    try {
+      if (action === 'save') {
+        if (bytes > DRAFT_LIMIT) throw Error('limit')
+        update(tr('整理当前剪辑', 'Packaging this cut'))
+        const zip = await packProject(
+          projectData(track, tokens),
+          assets.map((t) => t.file),
+          signal,
+          (n) => show(n * 0.25),
+        )
+        update(tr('加密并上传', 'Encrypting and uploading'))
+        const next = await saveDraft(zip, signal, (n) => show(0.25 + n * 0.75))
+        setReceipt(next)
+      } else if (action === 'delete') {
+        update(tr('删除云端副本', 'Deleting cloud copy'))
+        await deleteDraft(value, signal)
+        setReceipt(undefined)
+        setCode('')
+        note(
+          tr(
+            '云端已接受删除请求，其他地区的缓存可能稍后才会更新。',
+            'Deletion accepted. Other regions may take time to update.',
+          ),
+        )
+      } else {
+        update(tr('下载并验证', 'Downloading and verifying'))
+        const file = await readDraft(value, signal, show)
+        signal.throwIfAborted()
+        open(file)
+      }
+    } catch (error) {
+      if (!signal.aborted) warn(errorLabel(error))
+    } finally {
+      if (!signal.aborted) show(undefined)
+      op.current = null
+    }
+  }
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value)
+      note(tr('已复制，请妥善保管。', 'Copied. Keep this code private.'))
+    } catch {
+      warn(tr('请选择并复制恢复码，或保存恢复码文件。', 'Select and copy the code or save the code file.'))
+    }
+  }
+  const recovery = tr('恢复码', 'Recovery code')
+  return (
+    <Modal
+      title={tr('24 小时云草稿', '24-hour cloud draft')}
+      close={() => {
+        op.current?.abort()
+        close()
+      }}
+      className="wc-dialog"
+    >
+      {!receipt && connected && (
+        <div className="wc-choice">
+          <button
+            disabled={busy}
+            aria-pressed={mode === 'save'}
+            onClick={() => {
+              setMode('save')
+              warn('')
+              ask(false)
+              note('')
+            }}
+          >
+            {tr('保存当前剪辑', 'Save current cut')}
+          </button>
+          <button
+            disabled={busy}
+            aria-pressed={mode === 'read'}
+            onClick={() => {
+              setMode('read')
+              warn('')
+              ask(false)
+              note('')
+            }}
+          >
+            {tr('恢复或删除', 'Restore or delete')}
+          </button>
+        </div>
+      )}
+      {receipt ? (
+        <div className="wc-lead">
+          <ShieldCheck />
+          <div>
+            <strong>{tr('云草稿已保存', 'Cloud draft saved')}</strong>
+            <p>{tr('过期时间 ', 'Expires ') + new Date(receipt.expires * 1000).toLocaleString()}</p>
+          </div>
+        </div>
+      ) : mode === 'save' ? (
+        <>
+          <div className="wc-file">
+            <strong>{track.title}</strong>
+            <span>{(bytes / 2 ** 20).toFixed(1)} MiB</span>
+          </div>
+          <p className="wc-note">
+            <LockKeyhole size={15} />{' '}
+            {tr(
+              '将当前工程、文字和所需原片（含已剪片段）在此设备加密后上传至 Cloudflare。最多 64 MiB，24 小时自动过期。撤销记录和其他版本仅在本机，请另留永久备份。',
+              'Encrypt this edit, transcript and required originals including removed passages on this device, then upload to Cloudflare. Up to 64 MiB for 24 hours. History and other versions stay here. Keep a separate backup.',
+            )}
+          </p>
+          {locked && (
+            <p className="wc-error">
+              {tr(
+                '完成转写和原片校验后即可保存。',
+                'Finish transcription and source verification to save.',
+              )}
+            </p>
+          )}
+          {bytes > DRAFT_LIMIT && <p className="wc-error">{errorLabel(Error('limit'))}</p>}
+        </>
+      ) : (
+        <p className="wc-note">
+          {tr(
+            '在另一台设备上也可以打开。解密后请核对工程，再选择打开。',
+            'Use the code on any device. Review the recovered project before opening it.',
+          )}
+        </p>
+      )}
+      {(receipt || mode === 'read') && (
+        <>
+          <label className="wc-field">
+            {recovery}
+            <textarea
+              aria-label={recovery}
+              rows={3}
+              value={value}
+              readOnly={!!receipt}
+              disabled={busy}
+              onChange={(e) => {
+                setCode(e.target.value)
+                ask(false)
+                warn('')
+                note('')
+              }}
+              spellCheck={false}
+              autoComplete="off"
+              maxLength={250}
+              placeholder="WC1.…"
+            />
+          </label>
+          <p className="wc-note">
+            {tr(
+              '持码人能读取原片。请私下保存，关闭后无法找回恢复码。',
+              'Anyone with this code can open the originals. Keep it private. The code cannot be retrieved after closing.',
+            )}
+          </p>
+          {receipt && (
+            <div className="wc-bottom">
+              <button className="btn" onClick={copy}>
+                <Copy size={15} />
+                {tr('复制恢复码', 'Copy code')}
+              </button>
+              <button
+                className="btn primary"
+                onClick={() =>
+                  saveAs(new Blob([value + '\n'], { type: 'text/plain' }), 'WordCut-recovery.txt')
+                }
+              >
+                <Download size={15} />
+                {tr('下载恢复码', 'Save code')}
+              </button>
+            </div>
+          )}
+          {!receipt && !busy && (
+            <button className="btn primary" disabled={!value} onClick={() => start('read')}>
+              <RotateCcw size={16} />
+              {tr('解密工程', 'Decrypt project')}
+            </button>
+          )}
+          {connected && valid && !busy && (
+            <div className="wc-bottom">
+              <button
+                className="text-btn wc-danger"
+                onClick={() => (confirm ? void start('delete') : ask(true))}
+              >
+                <Trash2 size={15} />
+                {confirm
+                  ? tr('确认删除云端副本', 'Confirm deletion')
+                  : tr('删除云端副本', 'Delete cloud copy')}
+              </button>
+              {confirm && (
+                <button className="text-btn" onClick={() => ask(false)}>
+                  {tr('取消', 'Cancel')}
+                </button>
+              )}
+            </div>
+          )}
+        </>
+      )}
+      {error && (
+        <p className="wc-error" role="alert">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="wc-note">
+          {notice}
+        </p>
+      )}
+      {busy ? (
+        <div className="wc-progress" role="status">
+          {live}
+          <progress max={1} value={progress} />
+          {Math.round((progress ?? 0) * 100)}%
+        </div>
+      ) : (
+        !receipt &&
+        mode === 'save' && (
+          <button
+            className="btn primary"
+            disabled={!connected || locked || bytes > DRAFT_LIMIT}
+            onClick={() => start('save')}
+          >
+            <CloudUpload size={16} />
+            {tr('加密并存到云端', 'Encrypt & save to cloud')}
+          </button>
+        )
+      )}
+    </Modal>
+  )
+}

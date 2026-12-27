@@ -1,4 +1,4 @@
-import { useLayoutEffect, useEffect, useMemo, useReducer, useState, useRef } from 'react'
+import { lazy, useLayoutEffect, useEffect, useMemo, useReducer, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   KeyRound,
@@ -14,23 +14,11 @@ import {
   Globe2,
 } from 'lucide-react'
 import { defaultPauses, planPauseEdit, type DeleteEdit } from './autoPause'
-import { WordDialog } from './WordDialog'
-import { HighlightsDialog } from './HighlightsDialog'
-import { SpeakerDialog } from './SpeakerDialog'
-import { BackgroundDialog } from './BackgroundDialog'
 import { hideWords, quietPassages } from './backgroundVoices'
 import { wholeOverview } from './source'
-import { TermsDialog } from './TermsDialog'
-import { WaveDialog } from './WaveDialog'
-import { CutReviewDialog } from './CutReviewDialog'
-import { SelectionDialog, type Impact } from './SelectionDialog'
+import { type Impact } from './SelectionDialog'
 import { rematch } from './matches'
-import { TimingDialog } from './TimingDialog'
 import { clipMove, replaceText, fineTiming, selectionIssue, wordUnits, type Part } from './textTiming'
-import { TrimDialog } from './TrimDialog'
-import { RepairDialog } from './RepairDialog'
-import { ArrangeDialog } from './ArrangeDialog'
-import { AppendDialog } from './AppendDialog'
 import { EditBar, type ClipOperation } from './EditBar'
 import {
   capture,
@@ -43,16 +31,15 @@ import {
 } from './sequence'
 import { doubtful, nextDoubt } from './doubt'
 import { textOf } from './terms'
-import { type Arrangement } from './edl'
+import { sourceAt, type Arrangement } from './edl'
 import { Transcript, bounds, span, type Sel } from './Transcript'
 import { selectedText, copySelection, copied, noCopy } from './cleanCopy'
 import { VideoPreview } from './VideoPreview'
 import { SaveGuard } from './SaveGuard'
 import { Timeline } from './Timeline'
 import { Tools } from './Tools'
-import { RoughDialog, type RoughOptions } from './RoughDialog'
+import { type RoughOptions } from './RoughDialog'
 
-import { ContinueDialog } from './ContinueDialog'
 import { localRetakes } from './rough'
 import { defaultFillers, initial, edit, buildPlan, lastBefore, needsGapReview, fmt } from './edl'
 import {
@@ -73,19 +60,56 @@ import './rough.css'
 import './onDevice.css'
 import './studio.css'
 import './document.css'
+import './workspace.css'
+import { StudioRail } from './StudioRail'
+import { DialogHost } from './DialogHost'
+import { markers } from './studio'
+import { cloudEnabled, useCloud } from './useCloud'
+import { watchInstall } from './installation'
 import { tr, language, setLanguage, type Language } from './i18n'
 import { ExportFeedback } from './ExportFeedback'
-import { ExportDialog } from './ExportDialog'
 import { Modal } from './Modal'
-import { AiDialog } from './AiDialog'
 import { demoTools } from './demoTools'
 import type { Suggestion } from './ai'
-import { DraftDialog } from './DraftDialog'
 import { canStageAudio, cleanAudioFiles } from './audioDownload'
 import { releaseOnExit } from './source'
 import { latestDraft, NeedsOriginal } from './drafts'
 import { useDrafts } from './useDrafts'
 import { fingerprint, type Track } from './project'
+const WordDialog = lazy(() => import('./WordDialog').then((m) => ({ default: m.WordDialog })))
+const HighlightsDialog = lazy(() =>
+  import('./HighlightsDialog').then((m) => ({ default: m.HighlightsDialog })),
+)
+const SpeakerDialog = lazy(() => import('./SpeakerDialog').then((m) => ({ default: m.SpeakerDialog })))
+const BackgroundDialog = lazy(() =>
+  import('./BackgroundDialog').then((m) => ({ default: m.BackgroundDialog })),
+)
+const TermsDialog = lazy(() => import('./TermsDialog').then((m) => ({ default: m.TermsDialog })))
+const WaveDialog = lazy(() => import('./WaveDialog').then((m) => ({ default: m.WaveDialog })))
+const CutReviewDialog = lazy(() =>
+  import('./CutReviewDialog').then((m) => ({ default: m.CutReviewDialog })),
+)
+const SelectionDialog = lazy(() =>
+  import('./SelectionDialog').then((m) => ({ default: m.SelectionDialog })),
+)
+const TimingDialog = lazy(() => import('./TimingDialog').then((m) => ({ default: m.TimingDialog })))
+const TrimDialog = lazy(() => import('./TrimDialog').then((m) => ({ default: m.TrimDialog })))
+const RepairDialog = lazy(() => import('./RepairDialog').then((m) => ({ default: m.RepairDialog })))
+const ArrangeDialog = lazy(() => import('./ArrangeDialog').then((m) => ({ default: m.ArrangeDialog })))
+const AppendDialog = lazy(() => import('./AppendDialog').then((m) => ({ default: m.AppendDialog })))
+const RoughDialog = lazy(() => import('./RoughDialog').then((m) => ({ default: m.RoughDialog })))
+const ContinueDialog = lazy(() => import('./ContinueDialog').then((m) => ({ default: m.ContinueDialog })))
+const ExportDialog = lazy(() => import('./ExportDialog').then((m) => ({ default: m.ExportDialog })))
+const AiDialog = lazy(() => import('./AiDialog').then((m) => ({ default: m.AiDialog })))
+const DraftDialog = lazy(() => import('./DraftDialog').then((m) => ({ default: m.DraftDialog })))
+const Chapters = lazy(() => import('./StudioActions').then((m) => ({ default: m.Chapters })))
+const Versions = lazy(() => import('./StudioActions').then((m) => ({ default: m.Versions })))
+const Commands = lazy(() => import('./StudioActions').then((m) => ({ default: m.Commands })))
+const InstallDialog = lazy(() => import('./InstallDialog').then((m) => ({ default: m.InstallDialog })))
+const CloudJob = lazy(() => import('./CloudDialog').then((m) => ({ default: m.CloudJob })))
+const CloudSettings = lazy(() => import('./CloudDialog').then((m) => ({ default: m.CloudSettings })))
+const VaultDialog = lazy(() => import('./VaultDialog').then((m) => ({ default: m.VaultDialog })))
+watchInstall()
 setLanguage(language(), false)
 
 function Logo() {
@@ -149,6 +173,8 @@ function Editor({
   const [drop, setDrop] = useState(false)
   const [files, setFiles] = useState<File[]>([])
   const [dirty, setDirty] = useState(!!project.unsaved)
+  const cloud = useCloud()
+  const [remote, setRemote] = useState(false)
   const [hashError, setHashError] = useState('')
   const [switchTo, setSwitchTo] = useState<'import' | 'drafts' | null>(null)
   const [backup, setBackup] = useState(false)
@@ -192,7 +218,7 @@ function Editor({
     setSwitchTo(null)
     setFiles([])
     setBackup(true)
-    open('export')
+    open('export', true)
   }
   const pending = (dirty || !track.demo || !!project.draftId) && drafts.status !== 'saved'
   const saving = pending && drafts.status === 'saving'
@@ -241,6 +267,10 @@ function Editor({
   }, [pending])
   const edited = useMemo(() => buildPlan(tokens, track.duration), [tokens, track.duration])
   // The volume of a long recording is read in the background, but not during an export.
+  const chapters = useMemo(
+    () => markers(tokens, edited).map((m) => tokens[m.index].start),
+    [tokens, edited],
+  )
   const [heard, setHeard] = useState<typeof track.buffer>()
   const exporting = modal === 'export'
   useEffect(() => {
@@ -345,7 +375,10 @@ function Editor({
       )
     }
   }
-  function open(dialog: DialogName) {
+  function open(dialog: DialogName, device = false) {
+    if (dialog === 'import' || dialog === 'export') {
+      setRemote(!device && cloudEnabled && cloud.state === 'connected' && (dialog === 'import' || !locked))
+    }
     p.pause()
     setMobileTools(false)
     if ((dialog === 'import' || dialog === 'drafts') && pending) {
@@ -633,7 +666,13 @@ function Editor({
         return
       const mod = e.ctrlKey || e.metaKey
       const k = e.key.toLowerCase()
-      if (mod && k === 's') {
+      if (mod && k === 'k') {
+        e.preventDefault()
+        open('commands')
+      } else if (!mod && !e.altKey && k === 'm' && !e.repeat) {
+        e.preventDefault()
+        open('chapters')
+      } else if (mod && k === 's') {
         e.preventDefault()
         open('export')
       } else if (mod && k === 'z') {
@@ -727,7 +766,10 @@ function Editor({
       if (!loadingDemo && e.dataTransfer?.files.length) {
         setFiles([...e.dataTransfer.files])
         if ([...e.dataTransfer.files].some((f) => /\.docx$/i.test(f.name))) open('word')
-        else open('import')
+        else {
+          const dropped = [...e.dataTransfer.files]
+          open('import', dropped.length !== 1 || /\.(zip|json|vtt|srt)$/i.test(dropped[0].name))
+        }
       }
     }
     const leave = (e: DragEvent) => {
@@ -773,6 +815,7 @@ function Editor({
           : tr('草稿箱', 'Drafts')
   return (
     <div className="studio" data-locale={locale}>
+      <StudioRail open={open} state={cloud.state} />
       <header>
         <div className="identity">
           <Logo />
@@ -833,7 +876,7 @@ function Editor({
           <i className="sep" />
           <button className="btn" aria-label={tr('导入', 'Import')} onClick={() => open('import')}>
             <Upload size={17} />
-            <span>{track.demo ? tr('导入 · 免密钥', 'Import · No key') : tr('导入', 'Import')}</span>
+            <span>{tr('导入', 'Import')}</span>
           </button>
           <button className="btn primary" onClick={() => open('export')}>
             <Download size={17} />
@@ -999,7 +1042,7 @@ function Editor({
           seek={p.seek}
           pause={p.pause}
           openTools={() => setMobileTools(true)}
-          openHelp={() => open('help')}
+          openHelp={() => open('commands')}
         />
         <Tools
           pauses={pauses}
@@ -1037,6 +1080,7 @@ function Editor({
         </div>
       )}
       <Timeline
+        chapters={chapters}
         suspendPeaks={modal === 'export'}
         waveCut={locked ? undefined : () => open('wave')}
         buffer={track.buffer}
@@ -1087,391 +1131,503 @@ function Editor({
           </p>
         </Modal>
       )}
-      {modal === 'continue' && track.partial && (
-        <ContinueDialog
-          history={history}
-          track={track}
-          close={close}
-          finish={(next, notice) => {
-            setTrack((current) => ({ ...current, partial: undefined }))
-            dispatch({ type: 'complete', history: next })
-            setDirty(true)
-            setSel(null)
-            setJump(null)
-            setHighlights(null)
-            setSuggestions([])
-            if (next.tokens.at(-1)?.kind === 'pause' && next.tokens.at(-1)?.protected) setModal('tail')
-            else {
+      <DialogHost key={modal ?? 'none'} close={close}>
+        {modal === 'commands' && (
+          <Commands
+            open={open}
+            plan={edited}
+            locked={locked}
+            close={close}
+            seek={(time) => {
+              const pos = sourceAt(edited, time)
+              if (original) {
+                setOriginal(false)
+                p.changePlan(edited)
+              }
+              p.seek(pos)
+              setSel(null)
+              setJump({
+                idx: Math.max(
+                  0,
+                  lastBefore(tokens, (t) => t.start <= pos),
+                ),
+                focus: true,
+              })
+              close()
+            }}
+          />
+        )}
+        {modal === 'chapters' && (
+          <Chapters
+            tokens={tokens}
+            plan={edited}
+            index={a >= 0 ? a : current}
+            locked={locked}
+            close={close}
+            focus={(idx) => {
+              setSel(null)
+              p.seek(tokens[idx].start)
+              setJump({ idx, focus: true })
+              close()
+            }}
+            save={(index, label) => {
+              dispatch({ type: 'chapter', index, label })
+              setDirty(true)
               close()
               notify(
-                notice ??
-                  tr('全文转写完成，已保留试剪记录', 'Full transcript ready. Your edits are preserved.'),
+                label
+                  ? tr('章节已保存', 'Chapter saved')
+                  : tr('章节已移除，可撤销', 'Chapter removed. Undo is available.'),
               )
+            }}
+          />
+        )}
+        {modal === 'versions' && (
+          <Versions
+            history={history}
+            assets={assets}
+            track={track}
+            locked={locked}
+            close={close}
+            update={(next) => {
+              dispatch({ type: 'complete', history: next })
+              setDirty(true)
+              close()
+              notify(tr('版本列表已更新', 'Versions updated'))
+            }}
+            restore={(next) =>
+              compose(next, [], 0, tr('已恢复版本，可撤销', 'Version restored. Undo is available.'))
             }
-          }}
-        />
-      )}
-      {modal === 'tail' && tail && (
-        <Modal title={tr('转写可能提前结束', 'Transcription may be incomplete')} close={close}>
-          <p className="ai-info">
-            {tr(
-              '原音从 ' +
-                fmt(tail.start) +
-                ' 起的 ' +
-                fmt(tail.end - tail.start) +
-                ' 可能仍含人声，已保留并锁定，不会被批量缩短或删除。请试听或重新转写这部分。',
-              'The recording from ' +
-                fmt(tail.start) +
-                ' to ' +
-                fmt(tail.end) +
-                ' may contain speech. This section is locked against cuts and gap shortening. Listen to it or transcribe it separately.',
-            )}
-          </p>
-          <div className="actions">
-            <button className="btn" onClick={close}>
-              {tr('知道了', 'Got it')}
-            </button>
-            <button
-              className="btn primary"
-              onClick={() => {
-                close()
-                p.seek(tail.start)
-                setJump({ idx: tokens.length - 1 })
-              }}
-            >
-              {tr('定位尾段', 'Go to tail')}
-            </button>
-          </div>
-        </Modal>
-      )}
-      {modal === 'rough' && roughOptions && (
-        <RoughDialog
-          options={roughOptions}
-          current={edited}
-          history={history}
-          track={track}
-          demo={!!preset}
-          initialSuggestions={preset?.suggestions ?? suggestions}
-          align={locked ? undefined : (i) => align(i, i)}
-          close={close}
-          apply={(action, count) => {
-            p.pause()
-            setSel(null)
-            setOriginal(false)
-            setSuggestions([])
-            setDirty(true)
-            dispatch(action)
-            close()
-            notify(tr(`已应用 ${count} 处粗剪，可一次撤销`, `Applied ${count} changes. Undo in one step.`))
-          }}
-        />
-      )}
-      {modal === 'word' && (
-        <WordDialog
-          autoPause={autoPause}
-          pauses={pauses}
-          doc={doc}
-          track={track}
-          assets={assets}
-          files={files}
-          close={close}
-          locked={locked}
-          apply={(next, at, before) =>
-            compose(
-              next,
-              [],
-              at,
-              tr('已应用 Word 剪辑，可一次撤销', 'Word edits applied. Undo in one step.'),
-              before,
-            )
-          }
-          done={() => {
-            close()
-            notify(tr('已导出标黄片段，原工程未变', 'Highlights exported. Your edit is unchanged.'))
-          }}
-        />
-      )}
-      {modal === 'highlights' && (
-        <HighlightsDialog
-          doc={doc}
-          track={track}
-          assets={assets}
-          plan={edited}
-          close={close}
-          apply={compose}
-          select={(clip) => {
-            close()
-            p.pause()
-            p.seek(tokens[clip.first].start)
-            setJump({ idx: clip.first })
-            setSel({ anchor: clip.first, edge: clip.last })
-          }}
-          done={() => {
-            close()
-            notify(tr('已单独导出片段，原工程不变', 'Highlights exported. Your edit is unchanged.'))
-          }}
-        />
-      )}
-      {modal === 'voices' && (
-        <SpeakerDialog doc={doc} buffer={track.buffer} close={close} apply={compose} />
-      )}
-      {modal === 'background' && (
-        <BackgroundDialog
-          doc={doc}
-          buffer={track.buffer}
-          close={close}
-          cut={(passages) => {
-            close()
-            change(
-              passages.flatMap((v) => span(v.first, v.last)),
-              true,
-            )
-          }}
-          hide={(passages) =>
-            compose(
-              hideWords(doc, passages),
-              [],
-              passages[0].first,
-              tr(
-                '已去掉这些文字，声音保留，可撤销',
-                'Words removed. Their sound was kept. Undo at any time.',
-              ),
-            )
-          }
-        />
-      )}
-      {modal === 'terms' && (
-        <TermsDialog doc={doc} close={close} apply={(d, index) => compose(d, [], index)} />
-      )}
-      {modal === 'wave' && (
-        <WaveDialog
-          doc={doc}
-          buffer={track.buffer}
-          at={sel ? tokens[a].start : p.source}
-          close={close}
-          apply={(d, i) => compose(d, [], i)}
-        />
-      )}
-      {modal === 'selection' && impact && sel && (
-        <SelectionDialog
-          tokens={tokens}
-          a={a}
-          b={b}
-          buffer={track.buffer}
-          impact={impact}
-          align={canAlign ? align : undefined}
-          close={close}
-          confirm={() => {
-            close()
-            if (impact.clip) operate('cut', true)
-            else if (impact.planned) commitDeletion(impact.planned)
-          }}
-        />
-      )}
-      {modal === 'timing' && alignment && (
-        <TimingDialog
-          initial={alignment.parts}
-          a={alignment.first}
-          b={alignment.last}
-          doc={doc}
-          buffer={track.buffer}
-          close={close}
-          apply={(d) => {
-            const hit = sel?.partial
-              ? rematch(d.tokens, alignment.first, alignment.parts.length, sel.partial)
-              : null
-            compose(
-              d,
-              [],
-              hit?.anchor ?? alignment.first,
-              hit
-                ? tr(
-                    '已定位匹配的文字，请试听后决定是否剪掉。',
-                    'Matched text selected. Listen before cutting.',
-                  )
-                : tr('已更新字词时间，可单独选择剪辑。', 'Timing updated. Select individual units to cut.'),
-              alignment.first,
-            )
-            if (hit) setSel(hit)
-          }}
-        />
-      )}
-      {modal === 'reviewCuts' && edited.cuts.length > 0 && (
-        <CutReviewDialog
-          doc={doc}
-          track={track}
-          close={close}
-          apply={(next, i) =>
-            compose(
-              next,
-              [],
-              i,
-              tr('已应用复核结果，可一次撤销。', 'Review applied. Undo to revert the batch.'),
-            )
-          }
-        />
-      )}
-      {modal === 'trim' && edited.cuts.length > 0 && (
-        <TrimDialog
-          doc={doc}
-          buffer={track.buffer}
-          at={sel ? tokens[a].start : p.source}
-          close={close}
-          apply={(d, i) => compose(d, [], i)}
-        />
-      )}
-      {modal === 'repair' && sel && (
-        <RepairDialog
-          doc={doc}
-          a={a}
-          b={b}
-          buffer={track.buffer}
-          close={close}
-          apply={(d) => compose(d, [], a)}
-        />
-      )}
-      {modal === 'arrange' && <ArrangeDialog doc={doc} close={close} apply={compose} />}
-      {modal === 'append' && (
-        <AppendDialog
-          doc={doc}
-          close={close}
-          count={assets.length}
-          files={files}
-          apply={(d, newSources, notice) => compose(d, newSources, tokens.length, notice)}
-        />
-      )}
-      {modal === 'guard' && switchTo && (
-        <SaveGuard
-          close={close}
-          error={drafts.error}
-          retry={retrySave}
-          backup={openBackup}
-          canBackup={!track.pendingHash}
-          discard={() => {
-            setModal(switchTo)
-            setSwitchTo(null)
-          }}
-        />
-      )}
-      {modal === 'drafts' && (
-        <DraftDialog currentId={drafts.id} currentRevision={saved.revision} close={close} load={load} />
-      )}
-      {(modal === 'retakes' || modal === 'notes') && (
-        <AiDialog
-          mode={modal}
-          close={close}
-          title={track.title}
-          plan={edited}
-          tokens={tokens}
-          sample={!!preset}
-          cached={notes ?? preset?.notes ?? null}
-          onNotes={setNotes}
-          accept={(list) => {
-            close()
-            presentSuggestions(list)
-          }}
-        />
-      )}
-      {modal === 'correct' && a === b && tokens[a]?.kind === 'word' && (
-        <Rename
-          correction
-          doubt={doubtful(tokens[a])}
-          name={tokens[a].text}
-          close={close}
-          save={(to) => {
-            if (to !== tokens[a].text || doubtful(tokens[a])) {
-              setSuggestions([])
-              setNotes(null)
-              dispatch({ type: 'correct', index: a, to })
+          />
+        )}
+        {modal === 'install' && <InstallDialog close={close} />}
+        {cloudEnabled && modal === 'cloud' && (
+          <CloudSettings cloud={cloud} close={close} vault={() => open('vault')} />
+        )}
+        {cloudEnabled && modal === 'vault' && (
+          <VaultDialog
+            connected={cloud.state === 'connected'}
+            track={track}
+            tokens={tokens}
+            close={close}
+            open={(project) => {
+              setFiles([project])
+              open('import', true)
+            }}
+          />
+        )}
+        {cloudEnabled && remote && (modal === 'import' || modal === 'export') && (
+          <CloudJob
+            key={modal}
+            importing={modal === 'import'}
+            track={track}
+            tokens={tokens}
+            plan={edited}
+            cloud={cloud}
+            close={close}
+            source={files[0]}
+            load={load}
+            local={(file) => {
+              if (file) setFiles([file])
+              setRemote(false)
+            }}
+            done={() => {
+              close()
+              showNotice(tr('已生成云端导出文件', 'Cloud export ready'), true)
+            }}
+          />
+        )}
+        {modal === 'continue' && track.partial && (
+          <ContinueDialog
+            history={history}
+            track={track}
+            close={close}
+            finish={(next, notice) => {
+              setTrack((current) => ({ ...current, partial: undefined }))
+              dispatch({ type: 'complete', history: next })
               setDirty(true)
               setSel(null)
-            }
-            close()
-          }}
-        />
-      )}
-      {modal === 'speaker' && (
-        <Rename
-          name={speaker}
-          speaker
-          others={[...new Set(tokens.map((t) => t.speaker))]}
-          close={close}
-          save={(to) => {
-            if (to !== speaker) {
+              setJump(null)
+              setHighlights(null)
               setSuggestions([])
-              dispatch({ type: 'rename', from: speaker, to })
+              if (next.tokens.at(-1)?.kind === 'pause' && next.tokens.at(-1)?.protected) setModal('tail')
+              else {
+                close()
+                notify(
+                  notice ??
+                    tr('全文转写完成，已保留试剪记录', 'Full transcript ready. Your edits are preserved.'),
+                )
+              }
+            }}
+          />
+        )}
+        {modal === 'tail' && tail && (
+          <Modal title={tr('转写可能提前结束', 'Transcription may be incomplete')} close={close}>
+            <p className="ai-info">
+              {tr(
+                '原音从 ' +
+                  fmt(tail.start) +
+                  ' 起的 ' +
+                  fmt(tail.end - tail.start) +
+                  ' 可能仍含人声，已保留并锁定，不会被批量缩短或删除。请试听或重新转写这部分。',
+                'The recording from ' +
+                  fmt(tail.start) +
+                  ' to ' +
+                  fmt(tail.end) +
+                  ' may contain speech. This section is locked against cuts and gap shortening. Listen to it or transcribe it separately.',
+              )}
+            </p>
+            <div className="actions">
+              <button className="btn" onClick={close}>
+                {tr('知道了', 'Got it')}
+              </button>
+              <button
+                className="btn primary"
+                onClick={() => {
+                  close()
+                  p.seek(tail.start)
+                  setJump({ idx: tokens.length - 1 })
+                }}
+              >
+                {tr('定位尾段', 'Go to tail')}
+              </button>
+            </div>
+          </Modal>
+        )}
+        {modal === 'rough' && roughOptions && (
+          <RoughDialog
+            options={roughOptions}
+            current={edited}
+            history={history}
+            track={track}
+            demo={!!preset}
+            initialSuggestions={preset?.suggestions ?? suggestions}
+            align={locked ? undefined : (i) => align(i, i)}
+            close={close}
+            apply={(action, count) => {
+              p.pause()
+              setSel(null)
+              setOriginal(false)
+              setSuggestions([])
               setDirty(true)
+              dispatch(action)
+              close()
+              notify(
+                tr(`已应用 ${count} 处粗剪，可一次撤销`, `Applied ${count} changes. Undo in one step.`),
+              )
+            }}
+          />
+        )}
+        {modal === 'word' && (
+          <WordDialog
+            autoPause={autoPause}
+            pauses={pauses}
+            doc={doc}
+            track={track}
+            assets={assets}
+            files={files}
+            close={close}
+            locked={locked}
+            apply={(next, at, before) =>
+              compose(
+                next,
+                [],
+                at,
+                tr('已应用 Word 剪辑，可一次撤销', 'Word edits applied. Undo in one step.'),
+                before,
+              )
             }
-            close()
-          }}
-        />
-      )}
-      {modal === 'key' && (
-        <KeyDialog
-          close={close}
-          saved={() => {
-            close()
-            notify(
-              readKey()
-                ? tr('密钥已保存到本机', 'API key saved locally')
-                : tr('已清除本机密钥', 'Local API key removed'),
-            )
-          }}
-        />
-      )}
-      {modal === 'help' && <Help close={close} />}
-      {modal === 'rename' && (
-        <Rename
-          name={track.title}
-          close={close}
-          save={(title) => {
-            setTrack((current) => ({ ...current, title }))
-            setDirty(true)
-            close()
-          }}
-        />
-      )}
-      {modal === 'import' && (
-        <ImportDialog
-          close={close}
-          files={files}
-          load={load}
-          hasEdits={pending}
-          current={track}
-          currentPlan={edited}
-          openWord={
-            locked
-              ? undefined
-              : (file) => {
-                  setFiles(file ? [file] : [])
-                  open('word')
-                }
-          }
-        />
-      )}
-      {modal === 'export' && (
-        <ExportDialog
-          track={track}
-          tokens={tokens}
-          plan={edited}
-          sample={!!preset}
-          backup={backup}
-          openNotes={() => open('notes')}
-          openWord={
-            locked
-              ? undefined
-              : () => {
-                  setFiles([])
-                  open('word')
-                }
-          }
-          close={close}
-          done={(_backup, note) => {
-            close()
-            showNotice([tr('已生成导出文件', 'Export ready'), note].filter(Boolean).join(' · '), !_backup)
-          }}
-        />
-      )}
+            done={() => {
+              close()
+              notify(tr('已导出标黄片段，原工程未变', 'Highlights exported. Your edit is unchanged.'))
+            }}
+          />
+        )}
+        {modal === 'highlights' && (
+          <HighlightsDialog
+            doc={doc}
+            track={track}
+            assets={assets}
+            plan={edited}
+            close={close}
+            apply={compose}
+            select={(clip) => {
+              close()
+              p.pause()
+              p.seek(tokens[clip.first].start)
+              setJump({ idx: clip.first })
+              setSel({ anchor: clip.first, edge: clip.last })
+            }}
+            done={() => {
+              close()
+              notify(tr('已单独导出片段，原工程不变', 'Highlights exported. Your edit is unchanged.'))
+            }}
+          />
+        )}
+        {modal === 'voices' && (
+          <SpeakerDialog doc={doc} buffer={track.buffer} close={close} apply={compose} />
+        )}
+        {modal === 'background' && (
+          <BackgroundDialog
+            doc={doc}
+            buffer={track.buffer}
+            close={close}
+            cut={(passages) => {
+              close()
+              change(
+                passages.flatMap((v) => span(v.first, v.last)),
+                true,
+              )
+            }}
+            hide={(passages) =>
+              compose(
+                hideWords(doc, passages),
+                [],
+                passages[0].first,
+                tr(
+                  '已去掉这些文字，声音保留，可撤销',
+                  'Words removed. Their sound was kept. Undo at any time.',
+                ),
+              )
+            }
+          />
+        )}
+        {modal === 'terms' && (
+          <TermsDialog doc={doc} close={close} apply={(d, index) => compose(d, [], index)} />
+        )}
+        {modal === 'wave' && (
+          <WaveDialog
+            doc={doc}
+            buffer={track.buffer}
+            at={sel ? tokens[a].start : p.source}
+            close={close}
+            apply={(d, i) => compose(d, [], i)}
+          />
+        )}
+        {modal === 'selection' && impact && sel && (
+          <SelectionDialog
+            tokens={tokens}
+            a={a}
+            b={b}
+            buffer={track.buffer}
+            impact={impact}
+            align={canAlign ? align : undefined}
+            close={close}
+            confirm={() => {
+              close()
+              if (impact.clip) operate('cut', true)
+              else if (impact.planned) commitDeletion(impact.planned)
+            }}
+          />
+        )}
+        {modal === 'timing' && alignment && (
+          <TimingDialog
+            initial={alignment.parts}
+            a={alignment.first}
+            b={alignment.last}
+            doc={doc}
+            buffer={track.buffer}
+            close={close}
+            apply={(d) => {
+              const hit = sel?.partial
+                ? rematch(d.tokens, alignment.first, alignment.parts.length, sel.partial)
+                : null
+              compose(
+                d,
+                [],
+                hit?.anchor ?? alignment.first,
+                hit
+                  ? tr(
+                      '已定位匹配的文字，请试听后决定是否剪掉。',
+                      'Matched text selected. Listen before cutting.',
+                    )
+                  : tr(
+                      '已更新字词时间，可单独选择剪辑。',
+                      'Timing updated. Select individual units to cut.',
+                    ),
+                alignment.first,
+              )
+              if (hit) setSel(hit)
+            }}
+          />
+        )}
+        {modal === 'reviewCuts' && edited.cuts.length > 0 && (
+          <CutReviewDialog
+            doc={doc}
+            track={track}
+            close={close}
+            apply={(next, i) =>
+              compose(
+                next,
+                [],
+                i,
+                tr('已应用复核结果，可一次撤销。', 'Review applied. Undo to revert the batch.'),
+              )
+            }
+          />
+        )}
+        {modal === 'trim' && edited.cuts.length > 0 && (
+          <TrimDialog
+            doc={doc}
+            buffer={track.buffer}
+            at={sel ? tokens[a].start : p.source}
+            close={close}
+            apply={(d, i) => compose(d, [], i)}
+          />
+        )}
+        {modal === 'repair' && sel && (
+          <RepairDialog
+            doc={doc}
+            a={a}
+            b={b}
+            buffer={track.buffer}
+            close={close}
+            apply={(d) => compose(d, [], a)}
+          />
+        )}
+        {modal === 'arrange' && <ArrangeDialog doc={doc} close={close} apply={compose} />}
+        {modal === 'append' && (
+          <AppendDialog
+            doc={doc}
+            close={close}
+            count={assets.length}
+            files={files}
+            apply={(d, newSources, notice) => compose(d, newSources, tokens.length, notice)}
+          />
+        )}
+        {modal === 'guard' && switchTo && (
+          <SaveGuard
+            close={close}
+            error={drafts.error}
+            retry={retrySave}
+            backup={openBackup}
+            canBackup={!track.pendingHash}
+            discard={() => {
+              setModal(switchTo)
+              setSwitchTo(null)
+            }}
+          />
+        )}
+        {modal === 'drafts' && (
+          <DraftDialog currentId={drafts.id} currentRevision={saved.revision} close={close} load={load} />
+        )}
+        {(modal === 'retakes' || modal === 'notes') && (
+          <AiDialog
+            mode={modal}
+            close={close}
+            title={track.title}
+            plan={edited}
+            tokens={tokens}
+            sample={!!preset}
+            cached={notes ?? preset?.notes ?? null}
+            onNotes={setNotes}
+            accept={(list) => {
+              close()
+              presentSuggestions(list)
+            }}
+          />
+        )}
+        {modal === 'correct' && a === b && tokens[a]?.kind === 'word' && (
+          <Rename
+            correction
+            doubt={doubtful(tokens[a])}
+            name={tokens[a].text}
+            close={close}
+            save={(to) => {
+              if (to !== tokens[a].text || doubtful(tokens[a])) {
+                setSuggestions([])
+                setNotes(null)
+                dispatch({ type: 'correct', index: a, to })
+                setDirty(true)
+                setSel(null)
+              }
+              close()
+            }}
+          />
+        )}
+        {modal === 'speaker' && (
+          <Rename
+            name={speaker}
+            speaker
+            others={[...new Set(tokens.map((t) => t.speaker))]}
+            close={close}
+            save={(to) => {
+              if (to !== speaker) {
+                setSuggestions([])
+                dispatch({ type: 'rename', from: speaker, to })
+                setDirty(true)
+              }
+              close()
+            }}
+          />
+        )}
+        {modal === 'key' && (
+          <KeyDialog
+            close={close}
+            saved={() => {
+              close()
+              notify(
+                readKey()
+                  ? tr('密钥已保存到本机', 'API key saved locally')
+                  : tr('已清除本机密钥', 'Local API key removed'),
+              )
+            }}
+          />
+        )}
+        {modal === 'help' && <Help close={close} />}
+        {modal === 'rename' && (
+          <Rename
+            name={track.title}
+            close={close}
+            save={(title) => {
+              setTrack((current) => ({ ...current, title }))
+              setDirty(true)
+              close()
+            }}
+          />
+        )}
+        {modal === 'import' && !remote && (
+          <ImportDialog
+            close={close}
+            files={files}
+            load={load}
+            hasEdits={pending}
+            current={track}
+            currentPlan={edited}
+            openWord={
+              locked
+                ? undefined
+                : (file) => {
+                    setFiles(file ? [file] : [])
+                    open('word')
+                  }
+            }
+          />
+        )}
+        {modal === 'export' && !remote && (
+          <ExportDialog
+            track={track}
+            tokens={tokens}
+            plan={edited}
+            sample={!!preset}
+            backup={backup}
+            openNotes={() => open('notes')}
+            openWord={
+              locked
+                ? undefined
+                : () => {
+                    setFiles([])
+                    open('word')
+                  }
+            }
+            close={close}
+            done={(_backup, note) => {
+              close()
+              showNotice([tr('已生成导出文件', 'Export ready'), note].filter(Boolean).join(' · '), !_backup)
+            }}
+          />
+        )}
+      </DialogHost>
     </div>
   )
 }

@@ -26,6 +26,7 @@ export function slider(value: number, min: number, max: number) {
 }
 
 interface Props {
+  chapters?: number[]
   buffer: AudioSource
   suspendPeaks?: boolean
   edited: Plan
@@ -35,7 +36,17 @@ interface Props {
   p: Player
   selection?: { start: number; end: number }
 }
-export function Timeline({ buffer, suspendPeaks, edited, original, swap, p, selection, waveCut }: Props) {
+export function Timeline({
+  chapters,
+  buffer,
+  suspendPeaks,
+  edited,
+  original,
+  swap,
+  p,
+  selection,
+  waveCut,
+}: Props) {
   const [zoom, setZoom] = useState(1)
   const [rateMenu, setRateMenu] = useState(false)
   const [mutedValue, setMutedValue] = useState(0.85)
@@ -85,7 +96,7 @@ export function Timeline({ buffer, suspendPeaks, edited, original, swap, p, sele
           (t) => t * px >= 76,
         ) || 14400
       ctx.font = '12px ui-monospace, "SFMono-Regular", Consolas, monospace'
-      ctx.fillStyle = '#f2efff'
+      ctx.fillStyle = '#f0eefe'
       ctx.beginPath()
       ctx.roundRect(0, top, width, bh, 7)
       ctx.fill()
@@ -136,12 +147,27 @@ export function Timeline({ buffer, suspendPeaks, edited, original, swap, p, sele
         const amp = Math.min(0.92, Math.pow(0.55 * max + 0.45 * rms, 0.74) * 1.15)
         const bar = Math.max(2, amp * bh)
         while (ci < cut.length && x >= cut[ci].end * px) ci++
-        ctx.fillStyle = ci < cut.length && x >= cut[ci].start * px ? '#bcbac7' : '#8772ef'
+        ctx.fillStyle = ci < cut.length && x >= cut[ci].start * px ? '#bcbac7' : '#7b67de'
         ctx.beginPath()
         ctx.roundRect(x, top + bh * 0.5 - bar * 0.5, 2.35, bar, 1.175)
         ctx.fill()
       }
       ctx.restore()
+      // The waveform uses source time. Chapter exports use edited time.
+      if (chapters?.length) {
+        ctx.fillStyle = '#068378'
+        for (const stamp of chapters) {
+          const x = Math.round(stamp * px)
+          ctx.fillRect(x, top - 6, 1.5, bh + 6)
+          ctx.beginPath()
+          ctx.moveTo(x, top - 7)
+          ctx.lineTo(x + 9, top - 7)
+          ctx.lineTo(x + 6, top - 4)
+          ctx.lineTo(x + 9, top)
+          ctx.lineTo(x, top)
+          ctx.fill()
+        }
+      }
     }
     const r = new ResizeObserver(draw)
     r.observe(c)
@@ -152,7 +178,7 @@ export function Timeline({ buffer, suspendPeaks, edited, original, swap, p, sele
       off?.()
       r.disconnect()
     }
-  }, [width, peaks, edited, original, buffer, suspendPeaks])
+  }, [width, peaks, edited, original, buffer, suspendPeaks, chapters])
   const seek = (e: PointerEvent<HTMLDivElement>) =>
     p.seek(((e.clientX - e.currentTarget.getBoundingClientRect().left) / width) * duration)
   return (

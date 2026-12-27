@@ -51,6 +51,12 @@ export type Project = {
   previewRough?: boolean
 }
 export type DialogName =
+  | 'commands'
+  | 'chapters'
+  | 'versions'
+  | 'cloud'
+  | 'vault'
+  | 'install'
   | 'guard'
   | 'append'
   | 'word'
@@ -334,6 +340,8 @@ export function FeedbackLink() {
 export function Help({ close }: { close: () => void }) {
   const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
   const shortcuts = [
+    [tr('命令与时间跳转', 'Commands and time jump'), mod + ' + K'],
+    [tr('添加章节', 'Add chapter'), 'M'],
     [tr('播放 / 暂停', 'Play / pause'), 'Space'],
     [tr('删除 / 恢复选区', 'Cut / restore'), 'Backspace'],
     [tr('撤销', 'Undo'), mod + ' + Z'],

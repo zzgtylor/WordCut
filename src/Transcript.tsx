@@ -31,7 +31,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   SquareCheckBig,
-  Keyboard,
+  Command,
 } from 'lucide-react'
 import { doubtful } from './doubt'
 import { fmt, lastBefore, type Token, paragraphs, needsSpace, type Paragraph, type History } from './edl'
@@ -43,43 +43,12 @@ export function bounds(sel: Sel) {
 export function span(a: number, b: number) {
   return Array.from({ length: b - a + 1 }, (_, i) => a + i)
 }
-function Avatar({ index, demo }: { index: number; demo: boolean }) {
-  if (!demo) return <span className={'initial color-' + (index % 4)}>{index + 1}</span>
-  const girl = index === 0
+function Avatar({ index, name }: { index: number; name: string }) {
+  const initial = Array.from(name.trim())[0]?.toLocaleUpperCase()
   return (
-    <svg className="avatar" viewBox="0 0 48 48" aria-hidden="true">
-      <circle cx="24" cy="24" r="24" fill={girl ? '#e7dcff' : '#ffe7c9'} />
-      <g stroke="#292534" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
-        {girl ? (
-          <path
-            fill="#37313c"
-            d="M9 25C8 12 15 6 24 6c10 0 15 6 15 19 0 5 3 8 2 11-10 5-24 5-34 0-1-3 3-6 2-11Z"
-          />
-        ) : null}
-        <path fill={girl ? '#a18aea' : '#719eb5'} d="M8 42q4-8 16-8t16 8a24 24 0 0 1-32 0Z" />
-        <path fill="#ffdabf" d="M20 29h8v6q-3 5-8 0z" />
-        <path fill="#ffdfc8" d="M12 21q-5-2-3 4 1 3 4 3 2 6 11 6t11-6q4 0 4-5-1-4-3-2C36 7 12 7 12 21Z" />
-        {girl ? (
-          <path fill="#37313c" d="M12 24C7 14 14 6 24 6s16 8 12 18c-3-3-4-8-6-10q-1 4-5 5l1-5q-4 6-14 7Z" />
-        ) : (
-          <path
-            fill="#37313c"
-            d="M12 23c-3-8-2-14 3-14 0-4 6-5 9-3 5-4 11 0 10 3 5 0 6 6 2 14l-2-7q-6 3-10-1-5 4-10 1Z"
-          />
-        )}
-        <path d="M18 23v1m11-1v1" strokeWidth="2.3" />
-        {girl ? (
-          <path stroke="#f5a190" strokeWidth="2.5" d="m15 26 2 0m13 0h2" />
-        ) : (
-          <g fill="none">
-            <circle cx="18" cy="23" r="4.3" />
-            <circle cx="29" cy="23" r="4.3" />
-            <path d="M22.5 23q1-1 2.5 0" />
-          </g>
-        )}
-        <path d="M22 29q2 2 4-.5" fill="none" />
-      </g>
-    </svg>
+    <span aria-hidden="true" className={'initial color-' + (index % 4)}>
+      {initial || index + 1}
+    </span>
   )
 }
 
@@ -253,7 +222,7 @@ const Line = memo(function Line({
           data-rename={row.speaker}
           title={tr('修改说话人', 'Rename speaker')}
         >
-          <Avatar index={row.speakerIndex} demo={demo} />
+          <Avatar index={row.speakerIndex} name={row.speaker} />
           <strong>{row.speaker}</strong>
           <Pencil size={12} />
         </button>
@@ -691,7 +660,7 @@ export function Transcript({
     <main className="document">
       <div className="doc-top">
         <div className="doc-title">
-          <h2>{tr('转写文稿', 'Transcript')}</h2>
+          <h2>{tr('文稿', 'Transcript')}</h2>
           <span>
             {count} {tr('字', 'words')}
           </span>
@@ -725,12 +694,12 @@ export function Transcript({
             <Search />
           </button>
           <button
-            className="icon keyboard"
-            aria-label={tr('快捷键', 'Keyboard shortcuts')}
-            title={tr('快捷键', 'Keyboard shortcuts')}
+            className="icon mobile-studio"
+            aria-label={tr('命令', 'Commands')}
+            title={tr('命令', 'Commands')}
             onClick={openHelp}
           >
-            <Keyboard />
+            <Command />
           </button>
           <i className="sep" />
           <button
