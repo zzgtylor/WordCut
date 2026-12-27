@@ -60,3 +60,20 @@ export function parseAsr(result:unknown):Chunk[] {
  if(!resultWords.length && raw.text?.trim())throw new Error('timing')
  return resultWords
 }
+
+/** Workers can use native base64. Node 22/24 and older browsers require the bounded fallback. */
+export function toBase64(bytes: Uint8Array) {
+ const native = bytes as Uint8Array & {toBase64?:()=>string}
+ if(typeof native.toBase64==='function') return native.toBase64()
+ let binary=''
+ for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384))
+ return btoa(binary)
+}
+export function fromBase64(data:string) {
+ const array=Uint8Array as unknown as {fromBase64?:(s:string)=>Uint8Array<ArrayBuffer>}
+ if(typeof array.fromBase64==='function') return array.fromBase64(data)
+ const binary=atob(data)
+ const out=new Uint8Array(binary.length)
+ for(let i=0;i<binary.length;i++)out[i]=binary.charCodeAt(i)
+ return out
+}

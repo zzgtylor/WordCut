@@ -80,3 +80,15 @@ test('abort, malicious sizes, job overlaps, and cloud failures shut down without
  assert.equal(overlap.closed(),true)
  assert.deepEqual(overlap.events,[{kind:'error',code:'protocol'}])
 })
+
+test('a non-aligned binary block survives a complete base64 round trip and a Blob transfer',async()=>{
+ const {fromBase64,toBase64}=await import('../src/cloudProtocol')
+ const bytes=Uint8Array.from({length:BLOCK-1},(_,i)=>i%256)
+ assert.deepEqual(fromBase64(toBase64(bytes)),bytes)
+ const w=wire()
+ await w.run(speech)
+ await w.run(new Blob(['abc']))
+ assert.equal(w.events.at(-1).kind,'ack')
+ await w.run('cancel')
+ assert.equal(w.closed(),true)
+})

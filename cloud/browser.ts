@@ -39,12 +39,16 @@ export class RenderSession {
    const {webSocket:ws}=await this.binding.fetch(api+'/devtools/browser/'+sessionId,{headers:{Upgrade:'websocket'}})
    if(!ws)throw Error('busy')
    this.ws=ws
+   ws.binaryType='arraybuffer'
    ws.accept()
    if(this.stopped){this.close();throw Error('closed')}
    ws.addEventListener('close',()=>this.close())
    ws.addEventListener('error',()=>this.close())
    ws.addEventListener('message',e=>{
-     const value=JSON.parse(e.data) as Reply
+     if(typeof e.data!=='string')return this.close()
+     let value:Reply
+     try {value=JSON.parse(e.data)} catch{return this.close()}
+     if(!value || typeof value!=='object')return this.close()
      if(value.method==='Page.loadEventFired'&&value.sessionId===this.sid)this.ready?.()
      if(!value.id)return
      const pending=this.replies.get(value.id)
