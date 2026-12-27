@@ -44,6 +44,7 @@ jobs:
           fi
           npm run build:cloud
           WORDCUT_CLOUD=1 npx --no-install playwright test --project=chrome e2e/studio.spec.ts e2e/cloudWorkspace.spec.ts e2e/layout.spec.ts e2e/community.spec.ts
+          WORDCUT_CLOUD=1 npx --no-install playwright test --project=chrome e2e/gapReview.spec.ts e2e/wordDoc.spec.ts --grep 'discarding an earlier Mandarin take|short repeat review|model conflicts stay|Select all keeps|an interrupted word|auto pause uses' --output=test-results/quick-edits
           WORDCUT_CLOUD=1 npx --no-install playwright test --project=chrome e2e/protection.spec.ts --grep 'quota failure keeps' --output=test-results/guards
           WORDCUT_CLOUD=1 WORDCUT_ROOT=1 npx --no-install playwright test --project=chrome e2e/studio.spec.ts --grep 'installed shell' --output=test-results/root
       - name: Save the tested private-workspace build without any user data

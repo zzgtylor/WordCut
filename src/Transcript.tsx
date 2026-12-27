@@ -262,6 +262,7 @@ interface Props {
   travel: (t: 'undo' | 'redo') => void
   showPanel: boolean
   togglePanel: () => void
+  mobileTools: boolean
   openTools: () => void
   openHelp: () => void
   show: boolean
@@ -295,6 +296,7 @@ export function Transcript({
   showPanel,
   togglePanel,
   openTools,
+  mobileTools,
   openHelp,
   show,
   setShow,
@@ -733,6 +735,8 @@ export function Transcript({
           </button>
           <button
             className="icon mobile-tools"
+            aria-controls="quick-edits"
+            aria-expanded={mobileTools}
             aria-label={tr('快捷剪辑', 'Quick edits')}
             onClick={openTools}
           >

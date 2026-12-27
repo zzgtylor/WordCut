@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { test, expect, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
-import { button, jsonFile, openMovie, pixels, timed, silence, exportMovie } from './studioHelpers'
+import { button, jsonFile, openMovie, pixels, timed, silence, exportMovie, ensureQuickEdits } from './studioHelpers'
 import { packWord, wordParts, docxType } from '../src/wordZip'
 import { mainNS, makeSheet, writeWord } from '../src/wordFile'
 import { tokenize } from '../src/edl'
@@ -378,7 +378,7 @@ test('auto pause Word preview can keep the original pause before applying and ex
 
 test('auto pause uses the same settings as global cleanup and reset keeps the cut', async ({ page }) => {
   await pauseRecording(page)
-  if (await button(page, 'Quick edits').isVisible()) await button(page, 'Quick edits').click()
+  await ensureQuickEdits(page)
   await expect(page.locator('#threshold')).toBeHidden()
   await page.getByText('Pause settings', { exact: false }).click()
   await button(page, '0.2 s').click()

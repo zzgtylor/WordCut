@@ -187,7 +187,7 @@ function Editor({
       return null
     }
   })
-  const showPanel = panel ?? cloud.state !== 'connected'
+  const showPanel = panel ?? (cloud.state !== 'checking' && cloud.state !== 'connected')
   function togglePanel() {
     setPanel(!showPanel)
     setHighlights(null)
@@ -1063,6 +1063,7 @@ function Editor({
           playing={p.playing}
           seek={p.seek}
           pause={p.pause}
+          mobileTools={mobileTools}
           openTools={() => setMobileTools(true)}
           showPanel={showPanel}
           togglePanel={togglePanel}
