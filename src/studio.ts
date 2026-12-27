@@ -16,7 +16,7 @@ export function markers(tokens: readonly Token[], plan: Plan) {
 }
 
 export function targetWord(tokens: readonly Token[], index: number) {
-  const ok=(i:number)=>tokens[i]?.kind==='word' && !tokens[i].deleted
+  const ok=(i:number)=>tokens[i]?.kind==='word' && !tokens[i].deleted && !tokens[i].mediaOnly
   for (let i=Math.max(0,index);i<tokens.length;i++) if(ok(i)) return i
   for (let i=Math.min(index-1,tokens.length-1);i>=0;i--) if(ok(i)) return i
   return -1

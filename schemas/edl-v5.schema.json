@@ -160,7 +160,16 @@
               "both"
             ]
           },
+          "chapter": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]+$"
+          },
           "reviewBefore": {
+            "type": "boolean"
+          },
+          "reviewAfter": {
             "type": "boolean"
           },
           "unsure": {

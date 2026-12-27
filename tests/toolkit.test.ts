@@ -209,3 +209,17 @@ test('export frame rates are only accepted for timeline XML', () => {
   assert.throws(() => exportEdit(request(), 'xml', { fps: 241 }), /fps/i)
   assert.match(exportEdit(request(), 'fcpxml', { fps: 25 }), /<fcpxml/)
 })
+
+test('Chapter labels and review flags survive a Studio v5 round trip through the SDK', () => {
+  const { name, sha256, duration } = source
+  const project = JSON.parse(exportEdit(request([cut]), 'edl'))
+  const input: Job = { version: 1, sources: [{ name, sha256, duration }], project }
+  project.tokens[0].chapter = '第 1 章 · Intro'
+  project.tokens[0].reviewAfter = true
+  assert.equal(plan(input).tokens[0].chapter, project.tokens[0].chapter)
+  assert.deepEqual(JSON.parse(exportEdit(input, 'edl')).tokens, project.tokens)
+  for (const bad of [' ', ' x', 'a'.repeat(121), '\nx', 4]) {
+    project.tokens[0].chapter = bad
+    assert.throws(() => plan(input))
+  }
+})

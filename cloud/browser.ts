@@ -118,9 +118,15 @@ export class RenderSession {
       socket.send(JSON.stringify({ id, method, params, sessionId }))
     })
   }
-  async open(origin: string, reserve: number, waiting: (seconds: number) => void = () => {}) {
+  async open(
+    origin: string,
+    reserve: number,
+    waiting: (seconds: number) => void = () => {},
+    starting: () => void = () => {},
+  ) {
     await waitForSlot(this.binding, reserve, this.abort.signal, waiting)
     if (this.stopped) throw Error('closed')
+    starting()
     const r = await this.binding.fetch(api + '/devtools/browser', { method: 'POST' })
     if (!r.ok) throw Error('busy')
     const { sessionId } = (await r.json()) as { sessionId: string }

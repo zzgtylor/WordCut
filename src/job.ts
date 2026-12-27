@@ -95,7 +95,14 @@ export const edlSchema = z.strictObject({
         spaceBefore: flag,
         keep: duration.optional(),
         keepSide: z.enum(['start', 'end', 'both']).optional(),
+        chapter: z
+          .string()
+          .min(1)
+          .max(120)
+          .regex(/^[^\x00-\x1f\x7f-\x9f\u2028\u2029]+$/u)
+          .optional(),
         reviewBefore: flag,
+        reviewAfter: flag,
         unsure: flag,
         breakBefore: flag,
         mediaOnly: flag,

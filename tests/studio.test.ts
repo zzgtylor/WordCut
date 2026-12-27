@@ -127,3 +127,11 @@ test('one text delivery has exactly the kept transcript, both caption formats an
   assert.equal(chapterText([],plan), '')
   assert.ok((await delivery(original().tokens,buildPlan(original().tokens,8))).size>0)
 })
+
+test('chapter targeting skips media-only regions in both directions',()=>{
+ const marked=original().tokens.map((t)=>({...t,mediaOnly:t.kind==='word'}))
+ assert.equal(targetWord(marked,0),-1)
+ marked[1].mediaOnly=false
+ assert.equal(targetWord(marked,0),1)
+ assert.equal(targetWord(marked,marked.length-1),1)
+})

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { RenderSession, type BrowserBinding, type Socket } from '../cloud/browser'
 import worker from '../cloud/worker'
 
-test('an old tab load cannot select the renderer, and user text is a CDP argument only', async () => {
+test('charging starts after the allowance check, old tab loads are ignored and CDP uses arguments', async () => {
   const output: string[] = []
   const requests: any[] = []
   let loaded = false
@@ -44,8 +44,10 @@ test('an old tab load cannot select the renderer, and user text is a CDP argumen
       message({ id, result: result[method] ?? {} })
     },
   }) as unknown as Socket
+  const stages: string[] = []
   const api: BrowserBinding = {
     async fetch(url, init) {
+      stages.push(url.endsWith('/limits') ? 'limits' : init?.method === 'POST' ? 'create' : 'connect')
       if (url.endsWith('/limits'))
         return Response.json({
           activeSessions: [],
@@ -57,7 +59,8 @@ test('an old tab load cannot select the renderer, and user text is a CDP argumen
     },
   }
   const browser = new RenderSession(api)
-  await browser.open('https://work.test', 70)
+  await browser.open('https://work.test', 70, undefined, () => stages.push('start'))
+  assert.deepEqual(stages, ['limits', 'start', 'create', 'connect'])
   const script = 'malicious test label <script>'
   assert.equal(await browser.invoke('init', { script }), 13)
   const call = requests.at(-1)!

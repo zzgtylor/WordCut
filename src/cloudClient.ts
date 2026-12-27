@@ -1,6 +1,9 @@
 import {
   BLOCK,
   MAX_OUTPUT,
+  MAX_DOCUMENT,
+  MAX_SOURCES,
+  LIMIT,
   JOB_SECONDS,
   MEDIA_SECONDS,
   fileSpec,
@@ -11,7 +14,6 @@ import {
 } from './cloudProtocol'
 import { type Token, type Word } from './edl'
 import { projectData, type Track } from './project'
-import { usedRecordings } from './projectPackage'
 
 export type VoiceLanguage = 'zh' | 'en' | 'auto'
 export type CloudProgress = {
@@ -22,6 +24,7 @@ export type CloudProgress = {
 export type CloudResult = { file: Blob } | { transcript: { hash: string; words: Word[]; duration: number } }
 type Input = { request: JobRequest; files: Blob[] }
 export function cloudInput(file: File, lang: VoiceLanguage): Input {
+  if (file.size > LIMIT) throw Error('limit')
   const request = jobRequest({ task: 'transcribe', lang, files: [fileSpec(file)] })
   return { request, files: [file] }
 }
@@ -34,8 +37,16 @@ export function remoteEdit(
   format: RenderType,
   resolution: 480 | 720 | 1080,
 ): Input {
-  const originals = usedRecordings(track)
-  if (track.partial || track.pendingHash || originals.some((t) => t.pendingHash || !t.hash))
+  // A restorable backup needs the base. A render only needs spans on the timeline.
+  const order = track.sequence ? [...new Set(track.sequence.map((s) => s.asset))] : [0]
+  if (order.length > MAX_SOURCES) throw Error('sources')
+  const index = new Map(order.map((asset, i) => [asset, i]))
+  const originals = track.sequence ? order.map((i) => track.assets?.[i]) : [track]
+  if (
+    !originals.length ||
+    track.partial ||
+    !originals.every((t): t is Track => !!t && !t.pendingHash && !!t.hash)
+  )
     throw Error('source')
   if (originals.some((t) => t.duration > MEDIA_SECONDS)) throw Error('duration')
   const clean = tokens.map((t): Token => ({
@@ -47,7 +58,6 @@ export function remoteEdit(
     end: t.end,
     protected: t.protected,
     reviewBefore: t.reviewBefore,
-    reviewAfter: t.reviewAfter,
     audible: t.audible,
     keep: t.keep,
     keepSide: t.keepSide,
@@ -57,7 +67,7 @@ export function remoteEdit(
     waveCut: t.waveCut,
     trim: t.trim && { left: t.trim.left, right: t.trim.right, keep: t.trim.keep },
   }))
-  const assets = (track.assets ?? [track]).map((t) => ({
+  const assets = originals.map((t) => ({
     title: '',
     name: 'source',
     hash: t.hash,
@@ -66,11 +76,13 @@ export function remoteEdit(
   const sequence = track.sequence?.map(({ start, end, asset, noBorrow }) => ({
     start,
     end,
-    asset,
+    asset: index.get(asset)!,
     noBorrow,
   })) ?? [{ asset: 0, start: 0, end: track.duration }]
   const doc = new Blob([projectData({ ...assets[0], assets, sequence }, clean)])
+  if (doc.size > MAX_DOCUMENT) throw Error('document')
   const media = originals.map((t) => t.file)
+  if (media.reduce((n, f) => n + f.size, doc.size) > LIMIT) throw Error('limit')
   const request = jobRequest({
     task: 'render',
     files: [{ ext: 'json', bytes: doc.size }, ...media.map(fileSpec)],

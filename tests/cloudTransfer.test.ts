@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
 import { Transfer } from '../cloud/session'
 import { checkQuota, type Socket } from '../cloud/browser'
-import { BLOCK, jobRequest } from '../src/cloudProtocol'
+import { BLOCK, JOB_SECONDS, jobRequest } from '../src/cloudProtocol'
 
 const descriptor = { ext: 'wav', bytes: 3 }
 const speech = JSON.stringify({ task: 'transcribe', files: [descriptor], lang: 'auto' })
@@ -11,7 +11,7 @@ const render = JSON.stringify({
   files: [{ ext: 'json', bytes: 2 }, descriptor],
   format: 'wav',
 })
-function wire(fail?: string) {
+function wire(fail?: string, gate?: Promise<void>) {
   const events: any[] = []
   const ops: string[] = []
   let closed = false
@@ -31,7 +31,9 @@ function wire(fail?: string) {
   const transfer = new Transfer(
     ws,
     {
-      async open() {
+      async open(_origin, _reserve, _waiting, starting) {
+        starting?.()
+        if (gate) await gate
         if (fail === 'open') throw Error('busy')
       },
       async invoke<T>(name: string, data?: unknown): Promise<T> {
@@ -61,6 +63,31 @@ function wire(fail?: string) {
   )
   return { run: (item: unknown) => transfer.receive(item), events, ops, closed: () => closed, handler }
 }
+test('the charged interval includes remote startup and never restarts when the page becomes ready', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const blocked of [true, false]) {
+    let release!: () => void
+    const w = wire(
+      undefined,
+      new Promise<void>((ok) => {
+        release = ok
+      }),
+    )
+    const pending = w.run(render)
+    t.mock.timers.tick(JOB_SECONDS * 1000 - 1)
+    assert.equal(w.closed(), false)
+    if (!blocked) {
+      release()
+      await pending
+    }
+    t.mock.timers.tick(1)
+    assert.equal(w.closed(), true)
+    release()
+    await pending
+    assert.deepEqual(w.events.at(-1), { kind: 'error', code: 'timeout' })
+    assert.deepEqual(w.ops, blocked ? ['close'] : ['init', 'close'])
+  }
+})
 test('a cloud job checks the shared free allowance before opening the browser', () => {
   const ok = { usedBrowserTimeSeconds: 30, activeSessions: [], allowedBrowserAcquisitions: 1 }
   checkQuota(ok, 125)

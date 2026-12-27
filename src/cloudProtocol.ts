@@ -1,5 +1,7 @@
 import type { Chunk } from './localAsrAudio'
 
+export const MAX_SOURCES = 8
+export const MAX_DOCUMENT = 8 * 1024 * 1024
 export const LIMIT = 64 * 1024 * 1024
 export const BLOCK = 256 * 1024
 export const JOB_SECONDS = 120
@@ -24,7 +26,7 @@ function spec(ext: unknown, bytes: unknown, document = false): CloudFile {
     typeof bytes !== 'number' ||
     !Number.isSafeInteger(bytes) ||
     bytes <= 0 ||
-    bytes > (document ? 8 * 1024 * 1024 : LIMIT)
+    bytes > (document ? MAX_DOCUMENT : LIMIT)
   )
     throw new Error('media')
   return { ext, bytes }
@@ -36,7 +38,7 @@ export function fileSpec(file: File): CloudFile {
 
 export function jobRequest(input: unknown): JobRequest {
   const obj = input as Record<string, unknown>
-  if (!obj || !Array.isArray(obj.files) || !obj.files.length || obj.files.length > 9)
+  if (!obj || !Array.isArray(obj.files) || !obj.files.length || obj.files.length > MAX_SOURCES + 1)
     throw new Error('media')
   const { task, lang, format, resolution = 720 } = obj
   const files = obj.files.map((f, i) => spec(f?.ext, f?.bytes, task === 'render' && i === 0))

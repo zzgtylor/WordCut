@@ -92,11 +92,17 @@ export class Transfer {
         if (typeof msg !== 'string' || msg.length > 2048) throw Error('protocol')
         this.task = jobRequest(JSON.parse(msg))
         this.remaining = this.task.files.reduce((n, f) => n + f.bytes, 0)
-        await this.remote.open(this.origin, JOB_SECONDS + 5, (seconds) =>
-          this.send({ kind: 'waiting', seconds }),
+        await this.remote.open(
+          this.origin,
+          JOB_SECONDS + 5,
+          (seconds) => this.send({ kind: 'waiting', seconds }),
+          () => {
+            // Resource allocation and page startup count against today's allowance.
+            if (this.stopped) throw Error('closed')
+            clearTimeout(this.timeout)
+            this.timeout = setTimeout(() => this.stop('timeout'), JOB_SECONDS * 1000)
+          },
         )
-        clearTimeout(this.timeout)
-        if (!this.stopped) this.timeout = setTimeout(() => this.stop('timeout'), JOB_SECONDS * 1000)
         if (this.stopped) return
         await this.remote.invoke('init', this.task)
         if (this.stopped) return

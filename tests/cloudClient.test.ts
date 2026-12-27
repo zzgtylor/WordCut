@@ -46,10 +46,20 @@ test('the EDL sent for rendering is anonymous, reopens, and preserves every cut'
   const first = edited.tokens.find((t) => t.kind === 'word')!
   first.originalText = 'a private correction'
   first.chapter = 'My chapter'
+  first.reviewAfter = true
   const input = remoteEdit(track, edited.tokens, 'wav', 480)
   const text = await input.files[0].text()
   const clean = JSON.parse(text)
-  for (const secret of ['John Rose', 'private', 'family', 'chapter', 'my name', 'LibriSpeech', 'said'])
+  for (const secret of [
+    'John Rose',
+    'private',
+    'family',
+    'chapter',
+    'my name',
+    'LibriSpeech',
+    'said',
+    'reviewAfter',
+  ])
     assert.ok(!text.includes(secret))
   assert.equal(input.files[1], voice)
   assert.deepEqual(
@@ -62,6 +72,54 @@ test('the EDL sent for rendering is anonymous, reopens, and preserves every cut'
   )
   assert.throws(() => remoteEdit({ ...track, duration: 301 }, edited.tokens, 'wav', 480), /duration/)
   assert.throws(() => cloudInput(new File(['x'], 'test.txt'), 'en'), /media/)
+})
+test('render skips unreferenced originals, reindexes the timeline and rejects unsafe inputs locally', async () => {
+  const doc = JSON.parse(await readFile('public/voice/edit.json', 'utf8'))
+  const track = {
+    title: 'take',
+    file: voice,
+    name: voice.name,
+    hash: doc.audio.sha256,
+    duration: doc.audio.duration,
+  } as Track
+  const { tokens } = openDocument(doc, track)
+  const old = { ...track, file: new File(['private'], 'unused.wav'), hash: 'a'.repeat(64), duration: 310 }
+  const sequence = [{ asset: 1, start: 0, end: track.duration }]
+  const edited = { ...old, duration: track.duration, sequence, assets: [old, track] }
+  const input = remoteEdit(edited, tokens, 'wav', 480)
+  assert.deepEqual(input.files.slice(1), [voice])
+  assert.equal(input.files[1], voice)
+  const text = await input.files[0].text()
+  assert.ok(!text.includes(old.hash))
+  const clean = JSON.parse(text)
+  assert.deepEqual(clean.sequence, [{ asset: 0, start: 0, end: track.duration }])
+  assert.deepEqual(
+    buildPlan(openDocument(clean, track).tokens, track.duration).clips,
+    buildPlan(tokens, track.duration).clips,
+  )
+  assert.throws(() => remoteEdit({ ...edited, assets: [track] }, tokens, 'wav', 480), /source/)
+  assert.throws(
+    () =>
+      remoteEdit(
+        {
+          ...edited,
+          assets: Array(9).fill(track),
+          sequence: Array.from({ length: 9 }, (_, asset) => ({ asset, start: 0, end: 1 })),
+        },
+        tokens,
+        'wav',
+        480,
+      ),
+    /sources/,
+  )
+  assert.throws(
+    () =>
+      remoteEdit({ ...track, file: { size: 64 * 1024 ** 2, name: 'x.wav' } as File }, tokens, 'wav', 480),
+    /limit/,
+  )
+  assert.throws(() => cloudInput({ name: 'test.wav', size: 64 * 1024 ** 2 + 1 } as File, 'auto'), /limit/)
+  clean.tokens[0].reviewAfter = 'opaque metadata'
+  assert.throws(() => openDocument(clean, track))
 })
 test('the client waits for the remote before any upload, checks acknowledgements and bounds its reads', async () => {
   const input = cloudInput(new File([new Uint8Array(BLOCK + 1)], 'private.mp3'), 'auto')

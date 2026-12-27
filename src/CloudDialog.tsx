@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Cloud,
   CloudCheck,
@@ -19,9 +19,9 @@ import { Modal } from './Modal'
 import { safeName, saveAs, type Project } from './Dialogs'
 import { type Track, openDocument } from './project'
 import { type useCloud } from './useCloud'
-import type { CloudProgress, VoiceLanguage } from './cloudClient'
-import type { Allowance, RenderType } from './cloudProtocol'
-import { usedRecordings } from './projectPackage'
+import { cloudInput, remoteEdit, runCloud, type CloudProgress, type VoiceLanguage } from './cloudClient'
+import { MEDIA_SECONDS, type Allowance, type RenderType } from './cloudProtocol'
+import { DECODER_DRIFT } from './mp3Recovery'
 import { DeliveryButton } from './DeliveryButton'
 
 type Link = ReturnType<typeof useCloud>
@@ -219,6 +219,16 @@ function explanation(code: string) {
         '上传限 64 MiB，成片限 96 MiB。请缩短片段或降低画质。',
         '64 MiB upload and 96 MiB output limit. Try a shorter clip or a lower resolution.',
       )
+    case 'sources':
+      return tr(
+        '最多可上传 8 个原片，请分段导出或使用本机导出。',
+        'Use up to 8 sources. Split the cut or export on your device.',
+      )
+    case 'document':
+      return tr(
+        '时间线超过 8 MiB，请分段导出或使用本机导出。',
+        'The timeline exceeds 8 MiB. Split the cut or export on your device.',
+      )
     case 'duration':
       return tr(
         '每个原片和最终成片最长 5 分钟。',
@@ -306,25 +316,30 @@ export function CloudJob({
   const [checking, setChecking] = useState(false)
   const running = useRef<AbortController | null>(null)
   const busy = !!progress
-  const recordings = usedRecordings(track)
-  const bytes = importing ? (file?.size ?? 0) : recordings.reduce((sum, t) => sum + t.file.size, 0)
-  const over = bytes > 64 * 1024 * 1024
-  const tooLong = !importing && (plan.total > 300 || recordings.some((t) => t.duration > 300))
+  const { input, problem } = useMemo(() => {
+    if (importing && !file) return {}
+    try {
+      if (!importing && plan.total > MEDIA_SECONDS) throw Error('duration')
+      const input = importing ? cloudInput(file!, lang) : remoteEdit(track, tokens, format, resolution)
+      return { input }
+    } catch (e) {
+      return { problem: explanation(e instanceof Error ? e.message : '') }
+    }
+  }, [file, format, importing, lang, plan.total, resolution, tokens, track])
+  const bytes = input?.files.reduce((sum, f) => sum + f.size, 0) ?? (importing ? (file?.size ?? 0) : 0)
   useEffect(() => () => running.current?.abort(), [])
   const cancel = () => {
     running.current?.abort()
     close()
   }
   async function run() {
-    if (running.current || (importing && !file)) return
+    if (running.current || !input) return
     setError('')
     setProgress({ stage: 'connecting' })
     const ac = (running.current = new AbortController())
     const { signal } = ac
     let media: Track | undefined
     try {
-      const { cloudInput, remoteEdit, runCloud } = await import('./cloudClient')
-      const input = importing ? cloudInput(file!, lang) : remoteEdit(track, tokens, format, resolution)
       signal.throwIfAborted()
       if ((await cloud.access()) !== 'connected') throw Error('locked')
       const result = await runCloud(input, signal, setProgress)
@@ -334,7 +349,8 @@ export function CloudJob({
         const { makeTrack } = await import('./media')
         media = await makeTrack(file, false, signal)
         const { hash, duration, words } = result.transcript
-        if (hash !== media.hash || Math.abs(duration - media.duration) > 0.25) throw Error('source')
+        if (hash !== media.hash || Math.abs(duration - media.duration) > DECODER_DRIFT)
+          throw Error('source')
         const { tokens } = openDocument(words, media)
         signal.throwIfAborted()
         load(
@@ -401,7 +417,8 @@ export function CloudJob({
           <div className="wc-file">
             <strong>{track.title}</strong>
             <span>
-              {fmt(plan.total, true)} · {size(bytes)}
+              {fmt(plan.total, true)}
+              {input ? ' · ' + size(bytes) : ''}
             </span>
           </div>
           <div className="wc-choice">
@@ -440,9 +457,9 @@ export function CloudJob({
               'Send originals, including cut material, and timings to Cloudflare. WordCut releases the processing session after rendering.',
             )}
       </p>
-      {(error || over || tooLong) && (
+      {(error || problem) && (
         <p role="alert" className="wc-error">
-          {error || explanation(over ? 'limit' : 'duration')}
+          {error || problem}
         </p>
       )}
       {progress ? (
@@ -466,11 +483,7 @@ export function CloudJob({
               ? tr('本机或打开工程', 'Device or project')
               : tr('更多导出选项', 'More export options')}
           </button>
-          <button
-            className="btn primary"
-            disabled={over || tooLong || (importing ? !file : !plan.total)}
-            onClick={run}
-          >
+          <button className="btn primary" disabled={!input || (!importing && !plan.total)} onClick={run}>
             <CloudUpload size={16} />
             {importing ? tr('上传并转写', 'Upload & transcribe') : tr('上传并生成', 'Upload & render')}
           </button>
