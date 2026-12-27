@@ -2,6 +2,9 @@ import { test, expect } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { button } from './studioHelpers'
+import { remoteEdit } from '../src/cloudClient'
+import { openDocument, type Track } from '../src/project'
+import { buildPlan, edit, initial } from '../src/edl'
 
 test('cloud engine renders the exact public human speech edit and rejects different source bytes', async ({
   page,
@@ -69,6 +72,110 @@ test('cloud engine renders the exact public human speech edit and rejects differ
   expect(hash(got)).toEqual(hash(reference))
   expect(body.mismatch).toBe('source')
   expect(errors).toEqual([])
+})
+
+test('the cloud MP4 follows the text cut on both sides of a retake', async ({ page }) => {
+  test.skip(process.env.WORDCUT_CLOUD !== '1', 'Only the cloud build includes the renderer.')
+  const bytes = await readFile('public/examples/before.mp4')
+  const file = new File([bytes], 'before.mp4', { type: 'video/mp4' })
+  const source = {
+    file,
+    name: file.name,
+    title: 'Do not send the title',
+    hash: createHash('sha256').update(bytes).digest('hex'),
+    duration: 30,
+    video: { width: 960, height: 540, fps: 25 },
+  } as Track
+  const words = JSON.parse(await readFile('public/examples/words.json', 'utf8'))
+  const { tokens } = openDocument(words, source)
+  const first = tokens.findIndex((t) => t.text === 'Well,')
+  const last = tokens.findIndex((t) => t.text === 'over.')
+  expect(first).toBeGreaterThan(0)
+  expect(last).toBeGreaterThan(first)
+  const indices = Array.from({ length: last - first + 1 }, (_, i) => first + i)
+  const cut = edit(initial(tokens), { type: 'toggle', indices })
+  const plan = buildPlan(cut.tokens, source.duration)
+  expect(plan.total).toBeCloseTo(25.0717, 3)
+  const input = remoteEdit(source, cut.tokens, 'mp4', 720)
+  const documentText = await input.files[0].text()
+  for (const privateText of [file.name, source.title, 'bakery', 'Well,'])
+    expect(documentText).not.toContain(privateText)
+
+  await page.goto('./render.html')
+  const result = await page.evaluate(async ({ request, documentText, removed }) => {
+    const renderer = (window as any).wordcutRender
+    const call = async (method: string, arg?: unknown) => {
+      const result = await renderer[method](arg)
+      if (result.error) throw Error(method + ' ' + result.error)
+      return result.data
+    }
+    const source = new Uint8Array(await (await fetch('./examples/before.mp4')).arrayBuffer())
+    await call('init', request)
+    const block = 256 * 1024
+    for (const item of [new TextEncoder().encode(documentText), source])
+      for (let i = 0; i < item.length; i += block)
+        await call('write', (item.subarray(i, i + block) as any).toBase64())
+    await call('prepare')
+    const size: number = await call('finish')
+    if (!size || size > 96 * 1024 * 1024) throw Error('MP4 size outside the transfer limits')
+    const chunks: Uint8Array<ArrayBuffer>[] = []
+    for (let i = 0; i < size; i += block) chunks.push((Uint8Array as any).fromBase64(await call('read')))
+    const movie = new Blob(chunks, { type: 'video/mp4' })
+    if (movie.size !== size) throw Error('Incomplete MP4 transfer')
+    const video = document.createElement('video')
+    const url = URL.createObjectURL(movie)
+    try {
+      await new Promise<void>((resolve, reject) => {
+        video.onloadedmetadata = () => resolve()
+        video.onerror = () => reject(Error('Browser could not read the rendered MP4'))
+        video.preload = 'metadata'
+        video.src = url
+      })
+      // Compare the loudness contour of four two-second passages, allowing
+      // for AAC priming. A file with the right duration but a tail cut fails.
+      const context = new OfflineAudioContext(1, 1, 16000)
+      const envelope = async (bytes: ArrayBuffer) => {
+        const pcm = (await context.decodeAudioData(bytes)).getChannelData(0)
+        return Array.from({ length: Math.floor(pcm.length / 160) }, (_, i) => {
+          let square = 0
+          for (let j = 160 * i; j < 160 * (i + 1); j++) square += pcm[j] ** 2
+          return Math.sqrt(square / 160)
+        })
+      }
+      const before = await envelope(source.buffer)
+      const after = await envelope(await movie.arrayBuffer())
+      const scores = [110, 890, 1420, 2080].map((at) => {
+        const x = after.slice(at, at + 200)
+        const best = (offset: number) =>
+          Math.max(...Array.from({ length: 13 }, (_, i) => {
+            const start = at + offset + i - 6
+            const y = before.slice(start, start + x.length)
+            const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length
+            const a = mean(x), b = mean(y)
+            const xy = x.reduce((n, v, j) => n + (v - a) * (y[j] - b), 0)
+            const power = (xs: number[], m: number) => xs.reduce((n, v) => n + (v - m) ** 2, 0)
+            return xy / Math.sqrt(power(x, a) * power(y, b))
+          }))
+        return { aligned: best(at === 110 ? 0 : removed), wrong: best(at === 110 ? removed : 0) }
+      })
+      return { scores, width: video.videoWidth, height: video.videoHeight, seconds: video.duration }
+    } finally {
+      video.removeAttribute('src')
+      video.load()
+      URL.revokeObjectURL(url)
+    }
+  }, {
+    request: input.request,
+    documentText,
+    removed: Math.round(100 * (source.duration - plan.total)),
+  })
+  expect(result.width).toBe(960)
+  expect(result.height).toBe(540)
+  expect(Math.abs(result.seconds - plan.total)).toBeLessThan(0.05)
+  for (const { aligned, wrong } of result.scores) {
+    expect(aligned).toBeGreaterThan(0.8)
+    expect(aligned - wrong).toBeGreaterThan(0.15)
+  }
 })
 
 test('the cloud speech window is mono 16k audio and the response applies real timestamps', async ({
