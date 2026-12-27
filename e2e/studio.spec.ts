@@ -214,6 +214,7 @@ test('video preview, dialogs and commands fit the studio at desktop and phone wi
   await page.setViewportSize({ width: 1440, height: 900 })
   await capture(page, info.outputPath('movie-desktop.png'))
   await button(page, 'Commands').click()
+  await expect(page.getByRole('searchbox')).toBeFocused()
   await capture(page, info.outputPath('commands.png'))
   await page.keyboard.press('Escape')
   await page.setViewportSize({ width: 390, height: 844 })
@@ -301,6 +302,7 @@ test('the installed shell works offline under a project path without caching pri
 }, info) => {
   await page.goto('./')
   await button(page, 'Install WordCut').click()
+  await expect(button(page, 'Enable offline editing')).toBeVisible()
   await capture(page, info.outputPath('install.png'))
   await button(page, 'Enable offline editing').click()
   await expect(page.getByRole('dialog')).toContainText('Offline editing is ready', { timeout: 60000 })
@@ -328,11 +330,20 @@ test('the installed shell works offline under a project path without caching pri
   })
   expect(state.icons).toEqual(expect.arrayContaining([192, 512]))
   expect(state.scope).toBe(state.start)
-  expect(state.scope).toMatch(/\/WordCut\/$/)
+  expect(new URL(state.scope).pathname).toBe(process.env.WORDCUT_ROOT === '1' ? '/' : '/WordCut/')
   expect(state.urls).toContain(state.start)
   expect(
     state.urls.filter((s) => /\/api\/|\/models\/|\/ort\/|\.wasm|render\.html|\.wav$|\.zip$/.test(s)),
   ).toEqual([])
+  // Safari and mobile storage pressure can evict only the CacheStorage data.
+  await page.evaluate(async () => {
+    for (const key of await caches.keys()) if (key.startsWith('wordcut-shell:')) await caches.delete(key)
+  })
+  await button(page, 'Install WordCut').click()
+  await expect(button(page, 'Enable offline editing')).toBeEnabled()
+  await button(page, 'Enable offline editing').click()
+  await expect(page.getByRole('dialog')).toContainText('Offline editing is ready', { timeout: 60000 })
+  await page.keyboard.press('Escape')
   await context.setOffline(true)
   try {
     await page.reload()

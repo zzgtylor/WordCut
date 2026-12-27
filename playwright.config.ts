@@ -1,7 +1,8 @@
 import { defineConfig, devices } from '@playwright/test'
 
 const executablePath = process.env.WORDCUT_CHROME
-const url = 'http://127.0.0.1:4198/WordCut/'
+const base = process.env.WORDCUT_ROOT === '1' ? '/' : '/WordCut/'
+const url = 'http://127.0.0.1:4198' + base
 
 // Safari's engine runs the core path and the rules for background tasks.
 const safari = ['compat.spec.ts', 'backgroundRules.spec.ts', 'wordDoc.spec.ts']
@@ -40,7 +41,7 @@ export default defineConfig({
     { name: 'phone', testMatch: safari, use: { ...devices['iPhone 15'], locale: 'en-US' } },
   ],
   webServer: {
-    command: 'npm run preview -- --base /WordCut/ --host 127.0.0.1 --port 4198 --strictPort',
+    command: 'npm run preview -- --base ' + base + ' --host 127.0.0.1 --port 4198 --strictPort',
     url,
     reuseExistingServer: false,
   },
