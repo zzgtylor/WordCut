@@ -24,6 +24,7 @@ import { qualityFor } from './exportAudio'
 import { wavBytes } from './wav'
 import { videoBudget, videoSettings } from './videoSettings'
 import { MAX_OUTPUT, MEDIA_SECONDS, type Allowance, type RenderType } from './cloudProtocol'
+import { mediaDuration } from './mediaDuration'
 import { DECODER_DRIFT } from './mp3Recovery'
 import { DeliveryButton } from './DeliveryButton'
 
@@ -324,7 +325,7 @@ export function CloudJob({
   const [checking, setChecking] = useState(false)
   const running = useRef<AbortController | null>(null)
   const busy = !!progress
-  const { input, problem, estimate } = useMemo(() => {
+  const { input, problem: invalid, estimate } = useMemo(() => {
     if (importing && !file) return {}
     try {
       if (!importing && plan.total > MEDIA_SECONDS) throw Error('duration')
@@ -343,6 +344,27 @@ export function CloudJob({
       return { problem: explanation(e instanceof Error ? e.message : '') }
     }
   }, [file, format, importing, lang, plan.total, resolution, tokens, track])
+  const candidate = importing && input ? file : undefined
+  const [metadata, setMetadata] = useState<{ file: File; seconds?: number }>()
+  // Guard even the render before the effect starts. A replacement can have the same filename.
+  const probing = !!candidate && metadata?.file !== candidate
+  const seconds = candidate && !probing ? metadata?.seconds : undefined
+  const tooLong = seconds !== undefined && seconds > MEDIA_SECONDS
+  const problem = tooLong
+    ? tr(
+        '原片超过 5 分钟，未上传。请先截短素材，或选择本机处理。',
+        'Longer than 5 minutes. Nothing was uploaded. Trim the source or use this device.',
+      )
+    : invalid
+  useEffect(() => {
+    if (!candidate) return
+    const ac = new AbortController()
+    const finish = (seconds?: number) => {
+      if (!ac.signal.aborted) setMetadata({ file: candidate, seconds })
+    }
+    void mediaDuration(candidate, ac.signal).then(finish, () => finish())
+    return () => ac.abort()
+  }, [candidate])
   const bytes = input?.files.reduce((sum, f) => sum + f.size, 0) ?? (importing ? (file?.size ?? 0) : 0)
   useEffect(() => () => running.current?.abort(), [])
   const cancel = () => {
@@ -350,7 +372,7 @@ export function CloudJob({
     close()
   }
   async function run() {
-    if (running.current || !input) return
+    if (running.current || !input || probing || problem) return
     setError('')
     setProgress({ stage: 'connecting' })
     const ac = (running.current = new AbortController())
@@ -433,7 +455,15 @@ export function CloudJob({
             />
             {file ? <FileAudio2 /> : <CloudUpload />}
             <strong>{file?.name || tr('选择录音或视频', 'Choose audio or video')}</strong>
-            <span>{file ? size(bytes) : tr('最长 5 分钟 · 最大 64 MiB', 'Up to 5 minutes · 64 MiB')}</span>
+            <span aria-live="polite">
+              {!file
+                ? tr('最长 5 分钟 · 最大 64 MiB', 'Up to 5 minutes · 64 MiB')
+                : (probing
+                    ? tr('正在读取时长…', 'Checking duration…')
+                    : seconds !== undefined
+                      ? fmt(seconds, true)
+                      : tr('最长 5 分钟', 'Up to 5 minutes')) + ' · ' + size(bytes)}
+            </span>
           </label>
           <label className="wc-setting">
             {tr('录音语言', 'Spoken language')}
@@ -533,7 +563,11 @@ export function CloudJob({
               ? tr('本机或打开工程', 'Device or project')
               : tr('更多导出选项', 'More export options')}
           </button>
-          <button className="btn primary" disabled={!input || (!importing && !plan.total)} onClick={run}>
+          <button
+            className="btn primary"
+            disabled={!input || probing || !!problem || (!importing && !plan.total)}
+            onClick={run}
+          >
             <CloudUpload size={16} />
             {importing ? tr('上传并转写', 'Upload & transcribe') : tr('上传并生成', 'Upload & render')}
           </button>

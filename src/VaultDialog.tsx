@@ -383,19 +383,25 @@ export function VaultDialog({ track, tokens, connected, unavailable, close, open
             </div>
           )}
           {connected && valid && !busy && !leaving && (
-            <div className="wc-bottom">
-              <button
-                className="text-btn wc-danger"
-                onClick={() => (confirm ? void start('delete') : ask(true))}
-              >
-                <Trash2 size={15} />
-                {confirm
-                  ? tr('确认删除云端副本', 'Confirm deletion')
-                  : tr('删除云端副本', 'Delete cloud copy')}
-              </button>
-              {confirm && (
-                <button className="text-btn" onClick={() => ask(false)}>
-                  {tr('取消', 'Cancel')}
+            <div className="wc-delete-grid">
+              {confirm ? (
+                <>
+                  <button key="cancel" autoFocus className="text-btn" onClick={() => ask(false)}>
+                    {tr('取消', 'Cancel')}
+                  </button>
+                  <button
+                    key="confirm"
+                    className="text-btn wc-danger"
+                    onClick={() => void start('delete')}
+                  >
+                    <Trash2 size={15} />
+                    {tr('确认删除云端副本', 'Confirm deletion')}
+                  </button>
+                </>
+              ) : (
+                <button key="request" className="text-btn wc-danger" onClick={() => ask(true)}>
+                  <Trash2 size={15} />
+                  {tr('删除云端副本', 'Delete cloud copy')}
                 </button>
               )}
             </div>

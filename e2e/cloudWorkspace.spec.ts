@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { button } from './studioHelpers'
+import { button, silence } from './studioHelpers'
 import { cloudGateway, type Bindings } from '../cloud/worker'
 
 test.skip(process.env.WORDCUT_CLOUD !== '1', 'Isolated cloud build only')
@@ -330,6 +330,44 @@ test('explicit cloud transcription, encrypted handoff and deletion preserve the 
   const output = await readFile(await (await pending).path())
   expect(output.equals(publicAudio)).toBe(true)
   expect(tasks).toEqual(['transcribe', 'render'])
+})
+
+test('a known long source is blocked locally before the transfer and replacing it clears the warning', async ({
+  page,
+}) => {
+  const jobs: string[] = []
+  await page.route('**/api/cloud/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/session'))
+      return route.fulfill({ json: { ok: true, ready: true, drafts: true } })
+    if (path.endsWith('/quota'))
+      return route.fulfill({ json: { state: 'available', remaining: 300, reserve: 125 } })
+    jobs.push(path)
+    return route.abort()
+  })
+  await page.routeWebSocket('**/api/cloud/run', (socket) => {
+    jobs.push('render')
+    void socket.close()
+  })
+  await page.goto('./')
+  await expect(page.locator('.rail-cloud.active')).toBeAttached()
+  await button(page, 'Import').click()
+  const dialog = page.getByRole('dialog')
+  const picker = dialog.locator('input[type=file]')
+  const upload = button(page, 'Upload & transcribe')
+  await picker.setInputFiles({ name: 'speech.wav', mimeType: 'audio/wav', buffer: silence(301) })
+  await expect(dialog.getByRole('alert')).toContainText('5 minutes')
+  await expect(dialog).toContainText('05:01')
+  await expect(upload).toBeDisabled()
+  await picker.setInputFiles({ name: 'speech.wav', mimeType: 'audio/wav', buffer: silence(300) })
+  await expect(upload).toBeEnabled()
+  await expect(dialog).toContainText('05:00')
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
+  await picker.setInputFiles('public/voice/before.wav')
+  await expect(upload).toBeEnabled()
+  await expect(dialog).toContainText('00:09')
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
+  expect(jobs).toEqual([])
 })
 
 test('cloud workspaces start focused, remember the edits panel and keep mobile tools available', async ({
