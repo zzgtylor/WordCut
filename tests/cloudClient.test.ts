@@ -1,9 +1,22 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { remoteEdit, cloudInput, runCloud, type CloudProgress } from '../src/cloudClient'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import {
+  remoteEdit,
+  cloudInput,
+  runCloud,
+  openCloudTranscript,
+  type CloudProgress,
+} from '../src/cloudClient'
+import { CloudJob } from '../src/CloudDialog'
 import { type Track, openDocument } from '../src/project'
-import { buildPlan } from '../src/edl'
+import { buildPlan, edit, gapStatus, initial, tokenize } from '../src/edl'
+import { roughAction, roughItems, selectRows } from '../src/rough'
+import { encodeWav } from '../src/wav'
+import { setLanguage, withLanguage } from '../src/i18n'
 import { BLOCK } from '../src/cloudProtocol'
 
 class Peer extends EventTarget {
@@ -227,6 +240,21 @@ test('a cloud backup is reopenable before encryption and excludes abandoned asse
     assets: [old, track],
     sequence: [{ asset: 1, start: 0, end: track.duration }],
   }
+  const { saveVersion, versionFor } = await import('../src/studio')
+  const h = { ...initial(tokens), sequence: edited.sequence }
+  const version = saveVersion(h, edited, 'NamedPrivate').versions![0]
+  assert.deepEqual(version.hashes, [old.hash, track.hash])
+  const withVersions = { ...edited, versions: [version] }
+  assert.equal(JSON.parse(checkedDraft(withVersions, tokens, undefined).document).versions, undefined)
+  const optIn = checkedDraft(withVersions, tokens, [version])
+  assert.deepEqual(optIn.assets, [track])
+  assert.equal(optIn.document.includes(old.hash), false)
+  assert.equal(optIn.omitted.length, 0)
+  const reopened = openDocument(JSON.parse(optIn.document), track).versions![0]
+  assert.equal(reopened.name, 'NamedPrivate')
+  assert.deepEqual(versionFor(reopened, [track]).sequence.map(s => s.asset), [0])
+  const foreign = saveVersion(initial(tokens), old, 'Old only').versions![0]
+  assert.deepEqual(checkedDraft(edited, tokens, [foreign]).omitted, [foreign])
   const { document, assets } = checkedDraft(edited, tokens)
   assert.deepEqual(assets, [track])
   const saved = JSON.parse(document)
@@ -277,3 +305,464 @@ test('cloud transfers accept exact waveforms, dropping malformed overviews witho
     assert.equal(result.transcript.words[0].text, 'Go')
   }
 })
+
+test('cloud transcription inspects gaps on real speech so default rough cut and gap shortening preserve missed words, while silent gaps still tighten and undo', async () => {
+  const bytes = await readFile('public/voice/before.wav')
+  const hash = createHash('sha256').update(bytes).digest('hex')
+  const allWords = JSON.parse(await readFile('public/voice/words.json', 'utf8')) as {
+    text: string
+    start: number
+    end: number
+    speaker: string
+  }[]
+  const missed = allWords.filter((w) => !(w.start >= 2.18 && w.end <= 3.57))
+  assert.equal(allWords.length - missed.length, 4)
+  const file = new File([new Uint8Array(bytes)], 'before.wav', { type: 'audio/wav' })
+  const project = await openCloudTranscript(
+    file,
+    { hash, duration: 9.9, words: missed },
+    new AbortController().signal,
+  )
+  try {
+    assert.equal(project.unsaved, true)
+    assert.equal(project.tokens.filter((t) => t.kind === 'word').length, missed.length)
+    const gapIndex = project.tokens.findIndex(
+      (t) => t.kind === 'pause' && Math.abs(t.start - 2.18) < 1e-6 && Math.abs(t.end - 3.57) < 1e-6,
+    )
+    assert.ok(gapIndex > 0)
+    const gap = project.tokens[gapIndex]
+    assert.equal(gap.audible, true)
+    assert.equal(gap.reviewBefore, true)
+    assert.equal(gapStatus(gap, 0.8, 0.3), 'review')
+
+    const shortened = edit(initial(project.tokens), {
+      type: 'shorten',
+      indices: project.tokens.map((_, i) => i),
+      threshold: 0.8,
+      keep: 0.3,
+    })
+    assert.ok(Math.abs(buildPlan(shortened.tokens, project.track.duration).total - 9.9) < 1e-6)
+
+    const items = roughItems(project.tokens)
+    const defaults = selectRows(new Set(), items, true)
+    assert.equal(defaults.size, 0)
+    const defaultCut = edit(
+      initial(project.tokens),
+      roughAction(
+        items.filter((r) => defaults.has(r.id)),
+        0.3,
+        { threshold: 0.8 },
+      ),
+    )
+    const defaultPlan = buildPlan(defaultCut.tokens, project.track.duration)
+    assert.ok(Math.abs(defaultPlan.total - 9.9) < 1e-6)
+    const wav = await encodeWav(project.track.buffer, defaultPlan.clips)
+    const seconds =
+      (wav.size - 44) / (project.track.buffer.sampleRate * project.track.buffer.numberOfChannels * 2)
+    assert.ok(Math.abs(seconds - 9.9) < 0.01)
+
+    const explicit = selectRows(defaults, items, true, true)
+    assert.equal(explicit.size, 1)
+    const explicitCut = edit(
+      initial(project.tokens),
+      roughAction(items, 0.3, {
+        threshold: 0.8,
+        confirmedGaps: items.filter((r) => explicit.has(r.id)).map((r) => r.start),
+      }),
+    )
+    assert.ok(Math.abs(buildPlan(explicitCut.tokens, project.track.duration).total - 8.81) < 1e-6)
+    assert.deepEqual(edit(explicitCut, { type: 'undo' }).tokens, project.tokens)
+  } finally {
+    project.track.buffer.dispose?.()
+  }
+
+  // Silent control: a true silent gap remains shortenable by default and undoable.
+  const silentSource = {
+    sampleRate: 8000,
+    numberOfChannels: 1,
+    length: 32000,
+    duration: 4,
+    peaks: new Float32Array(800),
+    read: async (a: number, b: number) => [new Float32Array(b - a)],
+  }
+  const silentWav = await encodeWav(silentSource, [{ start: 0, end: 4 }])
+  const silentBytes = new Uint8Array(await silentWav.arrayBuffer())
+  const silentHash = createHash('sha256').update(silentBytes).digest('hex')
+  const silentWords = [
+    { text: 'Start', start: 0, end: 1, speaker: 'A' },
+    { text: 'End', start: 3, end: 4, speaker: 'A' },
+  ]
+  const silentProject = await openCloudTranscript(
+    new File([silentBytes], 'silent.wav', { type: 'audio/wav' }),
+    { hash: silentHash, duration: 4, words: silentWords },
+    new AbortController().signal,
+  )
+  try {
+    assert.equal(gapStatus(silentProject.tokens[1], 0.8, 0.3), 'ready')
+    const rows = roughItems(silentProject.tokens)
+    const picked = selectRows(new Set(), rows, true)
+    assert.equal(picked.size, 1)
+    const cut = edit(
+      initial(silentProject.tokens),
+      roughAction(
+        rows.filter((r) => picked.has(r.id)),
+        0.3,
+        { threshold: 0.8 },
+      ),
+    )
+    assert.ok(Math.abs(buildPlan(cut.tokens, 4).total - 2.3) < 1e-6)
+    assert.deepEqual(edit(cut, { type: 'undo' }).tokens, silentProject.tokens)
+  } finally {
+    silentProject.track.buffer.dispose?.()
+  }
+
+  // Unreadable audio marks the gap conservatively for review; cancellation aborts and disposes.
+  const unreadable = await openCloudTranscript(
+    voice,
+    { hash: 'b'.repeat(64), duration: 4, words: silentWords },
+    new AbortController().signal,
+    async () =>
+      ({
+        title: 'Unreadable',
+        name: 'unreadable.wav',
+        hash: 'b'.repeat(64),
+        duration: 4,
+        demo: false,
+        file: voice,
+        buffer: {
+          ...silentSource,
+          async read() {
+            throw new Error('decode failed')
+          },
+        },
+      }) as Track,
+  )
+  assert.equal(unreadable.tokens[1].reviewBefore, true)
+  assert.equal(gapStatus(unreadable.tokens[1], 0.8, 0.3), 'review')
+
+  const cancelAc = new AbortController()
+  let disposed = false
+  await assert.rejects(
+    openCloudTranscript(voice, { hash: 'c'.repeat(64), duration: 4, words: silentWords }, cancelAc.signal, async () =>
+      ({
+        title: 'Cancel',
+        name: 'cancel.wav',
+        hash: 'c'.repeat(64),
+        duration: 4,
+        demo: false,
+        file: voice,
+        buffer: {
+          ...silentSource,
+          async read() {
+            cancelAc.abort()
+            throw cancelAc.signal.reason
+          },
+          dispose() {
+            disposed = true
+          },
+        },
+      }) as Track),
+    { name: 'AbortError' },
+  )
+  assert.equal(disposed, true)
+})
+
+test('cloud transcription dialog clearly explains that auto-detect preserves original script while Chinese converts to simplified', () => {
+  const tokens = tokenize([{ text: 'Hi', start: 0, end: 1, speaker: 'A' }], 2)
+  const plan = buildPlan(tokens, 2)
+  const track = {
+    title: 'Test',
+    name: 'test.wav',
+    hash: 'a'.repeat(64),
+    duration: 2,
+    demo: false,
+    file: voice,
+    buffer: {
+      sampleRate: 8000,
+      numberOfChannels: 1,
+      length: 16000,
+      duration: 2,
+      peaks: new Float32Array(16),
+      read: async () => [new Float32Array(0)],
+    },
+  } as Track
+  const renderDialog = () =>
+    renderToStaticMarkup(
+      createElement(CloudJob, {
+        cloud: { state: 'connected', drafts: true, access: async () => 'connected' as const },
+        importing: true,
+        track,
+        tokens,
+        plan,
+        close: noop,
+        load: noop,
+        local: noop,
+        done: noop,
+      }),
+    )
+  const zhHtml = withLanguage('zh', renderDialog)
+  assert.match(zhHtml, /中文 · 简体/)
+  assert.match(zhHtml, /自动识别.*字形/)
+  const enHtml = withLanguage('en', renderDialog)
+  assert.match(enHtml, /Chinese · Simplified/)
+  assert.match(enHtml, /original script/i)
+  setLanguage('en', false)
+})
+
+test('remoteEdit requires explicit captionConsent for burn-in and scrubs deleted words, speaker names, chapters, corrections and filenames', async () => {
+  const videoFile = new File(['mp4bytes'], 'my-private-client.mp4', { type: 'video/mp4' })
+  const rawTokens = tokenize(
+    [
+      { text: 'Keep', start: 0, end: 0.6, speaker: 'Dr. Jane' },
+      { text: 'this', start: 0.6, end: 1.2, speaker: 'Dr. Jane' },
+      { text: 'CutSecretPhrase', start: 1.8, end: 2.6, speaker: 'Dr. Jane' },
+      { text: 'Final.', start: 3.2, end: 4.0, speaker: 'Host Bob' },
+    ],
+    4.5,
+  )
+  const edited = edit(initial(rawTokens), { type: 'toggle', indices: [3] })
+  edited.tokens[0].originalText = 'OriginalTypo'
+  edited.tokens[0].chapter = 'Confidential Chapter'
+  edited.tokens[1].spaceBefore = true
+  edited.tokens[3].spaceBefore = true
+  const track = {
+    title: 'Confidential Session',
+    name: 'secret-session.mp4',
+    hash: 'd'.repeat(64),
+    duration: 4.5,
+    demo: false,
+    file: videoFile,
+    video: { width: 1920, height: 1080, fps: 30 },
+  } as Track
+
+  const style = {
+    theme: 'outline' as const,
+    size: 'large' as const,
+    position: 'top' as const,
+    names: true,
+    safe: true,
+  }
+  assert.throws(() => remoteEdit(track, edited.tokens, 'mp4', 720, { burn: style }), /consent/)
+  assert.throws(
+    () => remoteEdit(track, edited.tokens, 'mp4', 720, { burn: style, captionConsent: false }),
+    /consent/,
+  )
+  assert.throws(
+    () => remoteEdit(track, edited.tokens, 'wav', 720, { burn: style, captionConsent: true }),
+    /media/,
+  )
+
+  const defaultOut = remoteEdit(track, edited.tokens, 'mp4', 720, {
+    framing: { shape: '1:1', focus: 0.4 },
+    cleanup: { noise: true, loudness: false },
+  })
+  const defaultJson = await defaultOut.files[0].text()
+  for (const forbidden of [
+    'Keep',
+    'this',
+    'Final',
+    'CutSecretPhrase',
+    'Dr. Jane',
+    'Host Bob',
+    'OriginalTypo',
+    'Confidential',
+    'my-private-client',
+    'secret-session',
+    'spaceBefore',
+  ]) {
+    assert.ok(!defaultJson.includes(forbidden), `default export leaked ${forbidden}`)
+  }
+
+  const consented = remoteEdit(track, edited.tokens, 'mp4', 720, {
+    framing: { shape: '9:16', focus: 0.3 },
+    cleanup: { noise: true, loudness: true },
+    burn: style,
+    captionConsent: true,
+  })
+  assert.equal(consented.request.task, 'render')
+  assert.deepEqual(consented.request.burn, {
+    theme: 'outline',
+    size: 'large',
+    position: 'top',
+    names: false,
+    safe: true,
+  })
+  const consentedJson = await consented.files[0].text()
+  assert.ok(consentedJson.includes('"Keep"'))
+  assert.ok(consentedJson.includes('"this"'))
+  assert.ok(consentedJson.includes('"Final."'))
+  for (const forbidden of [
+    'CutSecretPhrase',
+    'Dr. Jane',
+    'Host Bob',
+    'OriginalTypo',
+    'Confidential',
+    'my-private-client',
+    'secret-session',
+  ]) {
+    assert.ok(!consentedJson.includes(forbidden), `consented export leaked ${forbidden}`)
+    assert.ok(!JSON.stringify(consented.request).includes(forbidden))
+  }
+  const parsed = JSON.parse(consentedJson)
+  const deletedWords = parsed.tokens.filter((t: { kind: string; deleted: boolean }) => t.kind === 'word' && t.deleted)
+  assert.equal(deletedWords.length, 1)
+  assert.equal(deletedWords[0].text, 'x')
+  assert.equal(deletedWords[0].spaceBefore, undefined)
+  assert.ok(parsed.tokens.every((t: { speaker: string }) => t.speaker === '1'))
+  assert.deepEqual(
+    buildPlan(openDocument(parsed, track).tokens, track.duration).clips,
+    buildPlan(edited.tokens, track.duration).clips,
+  )
+})
+
+test('CloudJob export UI gates burned-in captions on informed consent, reflects framing dimensions and documents local-only options', () => {
+  const videoFile = new File([new Uint8Array(2048)], 'clip.mp4', { type: 'video/mp4' })
+  const tokens = tokenize(
+    [
+      { text: 'Hello', start: 0, end: 1, speaker: 'Speaker A' },
+      { text: 'world.', start: 1.1, end: 2, speaker: 'Speaker A' },
+    ],
+    2.5,
+  )
+  const plan = buildPlan(tokens, 2.5)
+  const track = {
+    title: 'Demo Video',
+    name: 'clip.mp4',
+    hash: 'e'.repeat(64),
+    duration: 2.5,
+    demo: false,
+    file: videoFile,
+    video: { width: 1920, height: 1080, fps: 30 },
+    buffer: {
+      sampleRate: 16000,
+      numberOfChannels: 1,
+      length: 40000,
+      duration: 2.5,
+      peaks: new Float32Array(25),
+      read: async () => [new Float32Array(0)],
+    },
+  } as Track
+
+  const renderExport = (
+    initialOptions?: Parameters<typeof CloudJob>[0]['initialOptions'],
+  ) =>
+    renderToStaticMarkup(
+      createElement(CloudJob, {
+        cloud: { state: 'connected', drafts: true, access: async () => 'connected' as const },
+        importing: false,
+        track,
+        tokens,
+        plan,
+        close: noop,
+        load: noop,
+        local: noop,
+        done: noop,
+        initialOptions,
+      }),
+    )
+
+  const defaultEn = withLanguage('en', () => renderExport())
+  assert.match(defaultEn, /1280 × 720/)
+  assert.match(defaultEn, /Picture shape/)
+  assert.match(defaultEn, /Reduce steady background noise/)
+  assert.match(defaultEn, /−16 LUFS/)
+  assert.match(defaultEn, /Burn captions into MP4/)
+  assert.match(defaultEn, /HDR/)
+  assert.match(defaultEn, /XML/)
+  assert.match(defaultEn, /More export options/)
+  assert.match(defaultEn, /<button[^>]*class="btn primary"(?![^>]*disabled)[^>]*>.*Upload &amp; render<\/button>/)
+
+  const unconsentedEn = withLanguage('en', () => renderExport({ burn: true }))
+  assert.match(unconsentedEn, /private cloud worker/i)
+  assert.match(unconsentedEn, /excludes deleted words and speaker names/i)
+  assert.doesNotMatch(unconsentedEn, /Show speaker names/)
+  assert.match(unconsentedEn, /<button[^>]*class="btn primary"[^>]*disabled[^>]*>.*Upload &amp; render<\/button>/)
+
+  const consentedVerticalEn = withLanguage('en', () =>
+    renderExport({
+      burn: true,
+      captionConsent: true,
+      framing: { shape: '9:16', focus: 0.25 },
+    }),
+  )
+  assert.match(consentedVerticalEn, /720 × 1280/)
+  assert.match(consentedVerticalEn, /Visible part/)
+  assert.match(consentedVerticalEn, /Keep clear of short-video buttons/)
+  assert.match(
+    consentedVerticalEn,
+    /<button[^>]*class="btn primary"(?![^>]*disabled)[^>]*>.*Upload &amp; render<\/button>/,
+  )
+
+  const unconsentedZh = withLanguage('zh', () => renderExport({ burn: true }))
+  assert.match(unconsentedZh, /私人云工作台/)
+  assert.match(unconsentedZh, /HDR/)
+  assert.match(unconsentedZh, /更多导出选项/)
+  assert.match(unconsentedZh, /<button[^>]*class="btn primary"[^>]*disabled[^>]*>.*上传并生成<\/button>/)
+  setLanguage('en', false)
+})
+
+for (const [first, last] of [
+  [13, 13],
+  [14, 15],
+  [5, 5],
+])
+  test('missed speech at word ' + first, async () => {
+    const bytes = await readFile('public/voice/before.wav')
+    const all: import('../src/edl').Word[] = JSON.parse(await readFile('public/voice/words.json', 'utf8'))
+    const pad = first === 5 ? 0.5 : 0
+    const offset = bytes.indexOf('data') + 8
+    const sample = (time: number) => offset + Math.round(time * 24000) * 2
+    const start = all[first].start,
+      end = all[last].end
+    const silence = Buffer.alloc(pad * 48000)
+    const data = Buffer.concat([
+      bytes.subarray(0, sample(start)),
+      silence,
+      bytes.subarray(sample(start), sample(end)),
+      silence,
+      bytes.subarray(sample(end)),
+    ])
+    data.writeUInt32LE(data.length - 8, 4)
+    data.writeUInt32LE(data.length - offset, offset - 4)
+    const file = new File([data], 'voice.wav', { type: 'audio/wav' })
+    const words = all
+      .filter((_, i) => i < first || i > last)
+      .map((w) => (w.start >= end ? { ...w, start: w.start + 2 * pad, end: w.end + 2 * pad } : w))
+    const { tokens, track } = await openCloudTranscript(
+      file,
+      { hash: createHash('sha256').update(data).digest('hex'), duration: 9.9 + 2 * pad, words },
+      new AbortController().signal,
+    )
+    try {
+      const rows = roughItems(tokens)
+      const selected = selectRows(new Set(), rows, true)
+      for (const result of [
+        edit(
+          initial(tokens),
+          roughAction(
+            rows.filter((r) => selected.has(r.id)),
+            0.3,
+            { threshold: 0.8 },
+          ),
+        ),
+        edit(initial(tokens), {
+          type: 'shorten',
+          indices: tokens.map((_, i) => i),
+          keep: 0.3,
+          threshold: 0.8,
+        }),
+      ])
+        for (const cut of buildPlan(result.tokens, track.duration).cuts)
+          assert.ok(cut.end <= start + pad || cut.start >= end + pad)
+      assert.equal(
+        gapStatus(
+          tokens.find((t) => t.kind === 'pause' && t.start <= start && t.end >= end + pad)!,
+          0.8,
+          0.3,
+        ),
+        'review',
+      )
+    } finally {
+      track.buffer.dispose?.()
+    }
+  })

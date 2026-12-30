@@ -37,13 +37,65 @@ test('video follows transcript seeks, the local rough-cut player and skipped edi
   await click('Apply all')
   await expect(audition).toHaveCount(0)
 
-  // The text remains selectable with Show cuts enabled, but its picture is
-  // skipped in Edited. Switch to Original to restore this source frame.
+  // Paused inspection keeps the selected source frame in both modes.
+  const source = page.locator('.workspace .video-preview .vp-meta time')
+  async function inspect(label: RegExp) {
+    await expect(source).toHaveText(label)
+    await expect(video).toHaveJSProperty('paused', true)
+    await expect.poll(() => position(video)).toBeCloseTo(10.2368, 2)
+    await expect(video).toHaveJSProperty('seeking', false)
+  }
   await page.locator('.token.deleted', { hasText: 'Wait,' }).click()
-  await expect.poll(() => position(video)).toBeCloseTo(11.9015, 2)
+  await inspect(/^Cut source /)
   await click('Original')
-  await expect.poll(() => position(video)).toBeCloseTo(10.2368, 2)
+  await inspect(/^Source /)
   await click('Edited')
+  await inspect(/^Cut source /)
+
+  // Arm before Play so even a brief start inside the cut is observable.
+  const playback = await video.evaluateHandle((element: HTMLVideoElement) => {
+    let firstSeek: number | undefined
+    const events: number[] = []
+    const frames: number[] = []
+    const listeners = new AbortController()
+    function sample(event: Event) {
+      if (event.type === 'seeking') firstSeek ??= element.currentTime
+      if (!element.paused && !element.seeking) events.push(element.currentTime)
+    }
+    for (const name of ['seeking', 'play', 'playing', 'seeked', 'timeupdate']) {
+      element.addEventListener(name, sample, { signal: listeners.signal })
+    }
+    function frame(_: number, metadata: VideoFrameCallbackMetadata) {
+      if (!element.paused && !element.seeking) frames.push(metadata.mediaTime)
+      callback = element.requestVideoFrameCallback(frame)
+    }
+    let callback = element.requestVideoFrameCallback(frame)
+    return {
+      frames,
+      stop() {
+        listeners.abort()
+        element.cancelVideoFrameCallback(callback)
+        return { firstSeek, events, frames }
+      },
+    }
+  })
+  await click('Play')
+  await expect(source).toHaveText(/^Source /)
+  await expect
+    .poll(() => playback.evaluate(({ frames }) => frames.length))
+    .toBeGreaterThan(2)
+  await click('Pause')
+  const { firstSeek, events, frames } = await playback.evaluate((recording) => recording.stop())
+  await playback.dispose()
+  const cutEnd = 11.9015
+  // The seek targets the first full 25 fps frame after the cut. The media
+  // clock may already have advanced through the shortened gap when it settles.
+  expect(firstSeek).toBeCloseTo(Math.ceil(cutEnd * 25) / 25, 2)
+  expect(events[0]).toBeGreaterThanOrEqual(cutEnd)
+  expect(Math.min(...events, ...frames)).toBeGreaterThanOrEqual(cutEnd)
+  expect(frames.at(-1)!).toBeGreaterThan(frames[0])
+
+  // Normal continuous playback from the preceding kept word still crosses the cut.
   await well.click()
   await click('Play')
   await expect.poll(() => position(video)).toBeGreaterThan(12.75)

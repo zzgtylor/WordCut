@@ -63,7 +63,10 @@ export function cutDetails(tokens: readonly Token[], duration: number) {
       // Leave a consonant/breath pad only where unlabelled audio exists.
       // The end of a removed word is the lower bound, even if timestamps touch.
       if (next?.kind === 'word' && !next.deleted && !next.breakBefore && !next.leadIn) {
-        end = Math.max(previousSpeechEnd, end - PRE_ROLL)
+        end =
+          next.reviewBefore && token.kind === 'word'
+            ? previousSpeechEnd
+            : Math.max(previousSpeechEnd, end - PRE_ROLL)
       }
       cut(start, end, i)
     } else if (token.kind === 'pause' && token.keep !== undefined) {
@@ -103,7 +106,9 @@ export function cutDetails(tokens: readonly Token[], duration: number) {
           ? duration
           : next.protected || needsGapReview(next)
             ? mediaStart(next)
-            : next.end - Math.min(0.012, (next.end - next.start) / 2)
+            : next.reviewBefore && b.kind === 'word'
+              ? b.end
+              : next.end - Math.min(0.012, (next.end - next.start) / 2)
     const lo = i ? Math.max(leftLimit, (start + cuts[i - 1].end) / 2 + 0.001) : leftLimit
     const hi =
       i + 1 < cuts.length ? Math.min(rightLimit, (end + cuts[i + 1].start) / 2 - 0.001) : rightLimit

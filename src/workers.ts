@@ -22,3 +22,5 @@ export const voiceWorker = () =>
 export const hashWorker = () =>
   new Worker(new URL('./mediaHash.worker.ts', import.meta.url), { type: 'module' })
 export const mp3Worker = () => new Worker(new URL('./mp3.worker.ts', import.meta.url), { type: 'module' })
+export const guardWorker = () =>
+  new Worker(new URL('./guard.worker.ts', import.meta.url), { type: 'module' })

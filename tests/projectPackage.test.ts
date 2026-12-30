@@ -372,3 +372,188 @@ test('a valid stored file with a data descriptor and archive comment can still b
   const [project] = await unpackProject(file)
   assert.equal(await project.text(), json)
 })
+
+test('projectData, packProject, edlSchema and openDocument round-trip portable named versions while omitting versions referencing unbundled media', async () => {
+  const { edit, initial, tokenize } = await import('../src/edl')
+  const { fromTrack } = await import('../src/sequence')
+  const { openDocument, partitionPortableVersions, projectData, versionScopeNote } = await import(
+    '../src/project'
+  )
+  const { edlSchema } = await import('../src/job')
+  const { versionFor } = await import('../src/studio')
+  const { withLanguage } = await import('../src/i18n')
+
+  const makeAsset = (name: string, char: string, duration: number) =>
+    ({
+      title: name,
+      name,
+      hash: char.repeat(64),
+      duration,
+      demo: false,
+      file: file(name, 'bytes:' + name),
+      buffer: {
+        sampleRate: 8000,
+        numberOfChannels: 1,
+        length: 8000 * duration,
+        duration,
+        peaks: new Float32Array(8),
+        read: async () => [new Float32Array(0)],
+      },
+    }) as Track
+
+  const a = makeAsset('intro.wav', 'a', 5)
+  const b = makeAsset('unused-broll.wav', 'b', 4)
+  const c = makeAsset('outro.wav', 'c', 3)
+
+  const tokensA = tokenize(
+    [
+      { text: 'First', start: 0, end: 2, speaker: 'Host' },
+      { text: 'part', start: 2.5, end: 5, speaker: 'Host' },
+    ],
+    5,
+  )
+  const tokensAB = tokenize(
+    [
+      { text: 'First', start: 0, end: 4, speaker: 'Host' },
+      { text: 'Broll', start: 5, end: 8.5, speaker: 'Guest' },
+    ],
+    9,
+  )
+  const tokensAC = tokenize(
+    [
+      { text: 'First', start: 0, end: 2, speaker: 'Host' },
+      { text: 'Outro', start: 5, end: 7.5, speaker: 'Host' },
+    ],
+    8,
+  )
+  const currentTokens = edit(initial(tokensAC), { type: 'toggle', indices: [0] }).tokens
+
+  const v1 = {
+    name: 'Intro only',
+    createdAt: 100,
+    hashes: [a.hash],
+    document: fromTrack(tokensA, 5),
+  }
+  const v2 = {
+    name: 'With abandoned B-roll',
+    createdAt: 200,
+    hashes: [a.hash, b.hash],
+    document: {
+      tokens: tokensAB,
+      sequence: [
+        { asset: 0, start: 0, end: 5 },
+        { asset: 1, start: 0, end: 4 },
+      ],
+    },
+  }
+  const v3 = {
+    name: 'Intro plus outro',
+    createdAt: 300,
+    hashes: [a.hash, c.hash],
+    document: {
+      tokens: tokensAC,
+      sequence: [
+        { asset: 0, start: 0, end: 5 },
+        { asset: 1, start: 0, end: 3 },
+      ],
+    },
+  }
+
+  const activeTrack = {
+    ...a,
+    title: 'Episode 12',
+    assets: [a, b, c],
+    sequence: [
+      { asset: 0, start: 0, end: 5 },
+      { asset: 2, start: 0, end: 3 },
+    ],
+  } as Track
+
+  const partitioned = partitionPortableVersions(activeTrack, [v1, v2, v3])
+  assert.deepEqual(
+    partitioned.portable.map((v) => v.name),
+    ['Intro only', 'Intro plus outro'],
+  )
+  assert.deepEqual(
+    partitioned.omitted.map((v) => v.name),
+    ['With abandoned B-roll'],
+  )
+  assert.match(withLanguage('zh', () => versionScopeNote(2, 1)), /包含 2 个历史版本.*1 个版本.*仅留在本机/)
+  assert.match(
+    withLanguage('en', () => versionScopeNote(2, 1)),
+    /Includes 2 saved versions.*1 referencing other unbundled media stays on this device/,
+  )
+
+  const serialized = projectData(activeTrack, currentTokens, [v1, v2, v3])
+  const parsed = JSON.parse(serialized)
+  assert.equal(edlSchema.safeParse(parsed).success, true)
+
+  const recordings = usedRecordings(activeTrack)
+  assert.deepEqual(
+    recordings.map((t) => t.name),
+    ['intro.wav', 'outro.wav'],
+  )
+  const zipBlob = await packProject(
+    serialized,
+    recordings.map((t) => t.file),
+  )
+  const unpacked = await unpackProject(new File([zipBlob], 'episode-12.wordcut.zip'))
+  assert.deepEqual(
+    unpacked.map((f) => f.name),
+    ['project.wordcut.json', 'intro.wav', 'outro.wav'],
+  )
+
+  const reopened = openDocument(JSON.parse(await unpacked[0].text()), a, [c])
+  assert.equal(reopened.versions?.length, 2)
+  assert.deepEqual(versionFor(reopened.versions![0], [a, c]).tokens, tokensA)
+  assert.deepEqual(versionFor(reopened.versions![1], [a, c]).tokens, tokensAC)
+
+  // Single-source v2 round-trip also preserves portable named versions.
+  const singleJson = JSON.parse(projectData(a, tokensA, [v1, v2]))
+  assert.equal(singleJson.version, 2)
+  assert.equal(singleJson.versions.length, 1)
+  const singleReopened = openDocument(singleJson, a)
+  assert.equal(singleReopened.versions?.length, 1)
+  assert.deepEqual(versionFor(singleReopened.versions![0], [a]).tokens, tokensA)
+
+  // Partial transcripts omit all named versions and reject versions on import.
+  const partialTrack = { ...a, partial: { seconds: 2, language: 'en' as const, model: 'tiny' as const } }
+  const partialPartition = partitionPortableVersions(partialTrack, [v1])
+  assert.equal(partialPartition.portable.length, 0)
+  assert.equal(partialPartition.omitted.length, 1)
+  const partialTokens = tokenize([{ text: 'First', start: 0, end: 1.5, speaker: 'Host' }], 2)
+  partialTokens.push({
+    kind: 'pause',
+    text: '',
+    start: 1.5,
+    end: 5,
+    speaker: 'Host',
+    deleted: false,
+    protected: true,
+  })
+  const partialDoc = JSON.parse(projectData(partialTrack, partialTokens, [v1]))
+  assert.equal(partialDoc.versions, undefined)
+  assert.throws(() => openDocument({ ...partialDoc, versions: [v1] }, a))
+
+  // Tampered version hashes, unlocked >120s tails, or >10 versions are strictly rejected.
+  assert.throws(() =>
+    openDocument({ ...singleJson, versions: [{ ...v1, hashes: ['f'.repeat(64)] }] }, a),
+  )
+  const longAsset = makeAsset('long.wav', 'd', 200)
+  const longTokens = tokenize([{ text: 'Opening', start: 0, end: 1, speaker: 'Host' }], 200)
+  const longJson = JSON.parse(
+    projectData(longAsset, longTokens, [
+      { name: 'Protected tail', createdAt: 1, hashes: [longAsset.hash], document: fromTrack(longTokens, 200) },
+    ]),
+  )
+  assert.equal(openDocument(longJson, longAsset).versions?.length, 1)
+  const unlockedTail = structuredClone(longJson)
+  unlockedTail.versions[0].document.tokens[1].protected = false
+  assert.throws(() => openDocument(unlockedTail, longAsset))
+  assert.throws(() =>
+    openDocument(
+      { ...singleJson, versions: Array.from({ length: 11 }, (_, i) => ({ ...v1, createdAt: i })) },
+      a,
+    ),
+  )
+})

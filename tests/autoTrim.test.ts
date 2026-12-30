@@ -118,3 +118,39 @@ test('cancel pending reads and never consume audio outside the window', async ()
   ctrl.abort()
   await assert.rejects(pending, { name: 'AbortError' })
 })
+
+test('readEnvelope rejects truncated reader.length instead of leaving trailing zero peaks', async () => {
+  const rate = 16000
+  const truncated: AudioSource = {
+    numberOfChannels: 2,
+    sampleRate: rate,
+    duration: 3,
+    length: Math.round(1.03 * rate), // covers start (0.975s) + >=41 samples, but NOT end (1.18s)
+    peaks: new Float32Array(),
+    read: async (a, b) => [new Float32Array(b - a).fill(0.2), new Float32Array(b - a).fill(0.2)],
+  }
+  assert.equal(await readEnvelope(truncated, 0.975, 1.18, 5), undefined)
+
+  let disposed = 0
+  const downmixedTruncated: AudioSource = {
+    ...truncated,
+    numberOfChannels: 1,
+    downmixed: true,
+    length: 3 * rate,
+    original: {
+      sampleRate: rate,
+      numberOfChannels: 2,
+      open: () => ({
+        ...truncated,
+        dispose() {
+          disposed++
+        },
+      }),
+    },
+  }
+  assert.equal(await readEnvelope(downmixedTruncated, 0.975, 1.18, 5), undefined)
+  assert.equal(disposed, 1)
+
+  const { doc, cut } = material(rate, 'voice')
+  assert.deepEqual(await suggestEdges(doc, truncated, cut), { left: 0, right: 0 })
+})

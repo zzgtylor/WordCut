@@ -1,3 +1,4 @@
+import { videoSaveError } from './videoSave'
 import { DeliveryButton } from './DeliveryButton'
 import { Fragment, useLayoutEffect, useRef, useState, useMemo } from 'react'
 import {
@@ -11,6 +12,7 @@ import {
   Film,
   ListMusic,
   Download,
+  Copy,
   Check,
 } from 'lucide-react'
 import { tr } from './i18n'
@@ -27,7 +29,8 @@ import { audioSaveHint, canStageAudio, stageAudio, wavParts } from './audioDownl
 import { encodeWav } from './wav'
 import { finishedAudio, qualityFor } from './exportAudio'
 import { noPause, SoundOptions } from './SoundOptions'
-import { timelineXml, cues, captions, timelineRates } from './exports'
+import { timelineXml, cues, captions, markdownShowNotes, pacingStats, timelineRates } from './exports'
+import { markers } from './studio'
 import { videoSettings, DOWNLOAD_LIMIT_MB, AUDIO_BITRATE, type Resolution } from './videoSettings'
 import { diskAvailable, exportVideoFiles, mediaNote, movieAdvice, useVideoCheck } from './videoCheck'
 import type { HdrFormat } from './hdr'
@@ -51,6 +54,7 @@ export function ExportDialog({
   openNotes,
   openWord,
   backup = false,
+  initialKind,
 }: {
   track: Track
   tokens: Token[]
@@ -61,8 +65,11 @@ export function ExportDialog({
   openNotes?: () => void
   openWord?: () => void
   backup?: boolean
+  initialKind?: string
 }) {
-  const [kind, setKind] = useState(!backup && plan.total ? (track.video ? 'mp4' : 'wav') : 'json')
+  const [kind, setKind] = useState(
+    initialKind ?? (!backup && plan.total ? (track.video ? 'mp4' : 'wav') : 'json'),
+  )
   const [progress, setProgress] = useState<number | null>(null)
   const [error, setError] = useState('')
   const [section, setSection] = useState(0)
@@ -70,7 +77,13 @@ export function ExportDialog({
   const [fps, setFps] = useState(nearest(track.video?.fps))
   const [burn, setBurn] = useState(false)
   const [chosenStyle, setStyle] = useState(defaultStyle)
+  const [compactCaptions, setCompactCaptions] = useState(false)
+  const [karaokeVtt, setKaraokeVtt] = useState(false)
+  const [includeXmlMarkers, setIncludeXmlMarkers] = useState(true)
+  const [copiedMd, setCopiedMd] = useState(false)
   const timed = useMemo(() => cues(tokens, plan), [tokens, plan])
+  const chapterCount = useMemo(() => markers(tokens, plan).length, [tokens, plan])
+  const stats = useMemo(() => pacingStats(tokens, plan, track.duration), [tokens, plan, track.duration])
   const movieFiles = useMemo(() => exportVideoFiles(track, plan), [track, plan])
   const [chosenFraming, setFraming] = useState<Framing>(wholePicture)
   const { shape } = chosenFraming
@@ -115,6 +128,10 @@ export function ExportDialog({
   const xml = kind === 'fcpxml' || kind === 'xml'
   const audio = kind === 'wav' || kind === 'mp3'
   const text = useMemo(() => transcript(tokens), [tokens])
+  const mdText = useMemo(
+    () => (text ? markdownShowNotes(track.title, tokens, plan, track.duration) : ''),
+    [track.title, tokens, plan, track.duration, text],
+  )
   const movie = kind === 'mp4' && framed
   const settings = movie && videoSettings(hdr ?? movie, resolution)
   const framing = hdr ? wholePicture : chosenFraming
@@ -171,6 +188,7 @@ export function ExportDialog({
     ['vtt', Captions, 'WebVTT', tr('网页字幕', 'Web captions')],
     ['fcpxml', Clapperboard, 'FCPXML', 'Final Cut Pro · Resolve'],
     ['xml', Film, 'XML', 'Premiere · FCP 7'],
+    ['md', FileText, 'Markdown', tr('文稿与章节 (.md)', 'Show notes (.md)')],
     ['txt', FileText, 'TXT', tr('纯文字稿', 'Transcript')],
     ['json', FileJson, 'JSON', tr('剪辑项目', 'EDL project')],
     [
@@ -220,8 +238,10 @@ export function ExportDialog({
               'For a file this large, open in a standalone Chrome tab with direct file saving.',
             ),
           )
-        const handle = streamLarge
-          ? await streamLarge.call(window, {
+        let handle: FileSystemFileHandle | undefined
+        if (streamLarge) {
+          try {
+            handle = await streamLarge.call(window, {
               suggestedName: filename,
               types: [
                 {
@@ -232,7 +252,10 @@ export function ExportDialog({
                 },
               ],
             })
-          : null
+          } catch (error) {
+            throw movie ? videoSaveError('open', error) : error
+          }
+        }
         if (
           handle &&
           (track.assets ?? [track]).some(
@@ -251,12 +274,18 @@ export function ExportDialog({
         if (movie) {
           const { encodeMp4 } = await import('./videoExport')
           ac.signal.throwIfAborted()
+          let stream: FileSystemWritableFileStream | undefined
+          try {
+            stream = await handle?.createWritable()
+          } catch (error) {
+            throw videoSaveError('create', error)
+          }
           blob = await encodeMp4(
             { ...track, buffer },
             plan,
             setProgress,
             ac.signal,
-            await handle?.createWritable(),
+            stream,
             resolution,
             burn && timed.length ? { rows: timed, style } : undefined,
             format || undefined,
@@ -287,13 +316,20 @@ export function ExportDialog({
           fps,
           paths,
           hdr: check?.transfer,
+          tokens,
+          includeMarkers: includeXmlMarkers,
         })
         blob = new Blob([out], { type: 'application/xml;charset=utf-8' })
       } else if (kind === 'srt' || kind === 'vtt') {
-        const out = captions(tokens, plan, kind)
+        const out = captions(tokens, plan, kind, {
+          ...(compactCaptions ? { maxColumns: 28 } : {}),
+          ...(kind === 'vtt' && karaokeVtt ? { karaoke: true } : {}),
+        })
         blob = new Blob([out], {
           type: kind === 'srt' ? 'application/x-subrip;charset=utf-8' : 'text/vtt;charset=utf-8',
         })
+      } else if (kind === 'md') {
+        blob = new Blob([mdText], { type: 'text/markdown;charset=utf-8' })
       } else if (kind === 'json') {
         const project = projectData(track, tokens)
         blob = packed
@@ -318,14 +354,54 @@ export function ExportDialog({
       rendered?.close()
     }
   }
+  async function copyMarkdown() {
+    if (!mdText) return
+    try {
+      await navigator.clipboard.writeText(mdText)
+      setCopiedMd(true)
+      setError('')
+    } catch {
+      setError(tr('浏览器未允许访问剪贴板。', 'Clipboard permission denied.'))
+    }
+  }
   const disabled = (v: string) =>
-    busy || (!plan.total && v !== 'json') || (!text && ['srt', 'vtt', 'txt', 'notes'].includes(v))
+    busy || (!plan.total && v !== 'json') || (!text && ['srt', 'vtt', 'txt', 'md', 'notes'].includes(v))
   return (
     <Modal title={tr('导出', 'Export')} close={cancel} className="export-panel">
       <div className="export-info">
         <span>{track.title}</span>
         <time>{fmt(plan.total, true)}</time>
       </div>
+      {!backup && plan.total > 0 && (
+        <div className="pacing-card" aria-label={tr('成片节奏与说话人占比', 'Pacing & speaker summary')}>
+          <div className="pacing-metrics">
+            {stats.wordsPerMinute > 0 && (
+              <span>
+                <strong>{stats.wordsPerMinute}</strong> {tr('字/分', 'WPM')}
+              </span>
+            )}
+            <span>
+              {tr('已精简 ', 'Saved ')}
+              <strong>{Math.round(stats.savedRatio * 100)}%</strong>
+              {stats.savedSeconds >= 0.5 ? ` (${fmt(stats.savedSeconds)})` : ''}
+            </span>
+            <span>
+              {tr('停顿 ', 'Pauses ')}
+              <strong>{Math.round(stats.pauseRatio * 100)}%</strong>
+            </span>
+          </div>
+          {stats.speakers.length > 1 && (
+            <div className="speaker-pills">
+              {stats.speakers.map((s, idx) => (
+                <span key={s.speaker} className={'speaker-pill speaker-tone-' + ((idx % 3) + 1)}>
+                  <strong>{s.speaker}</strong>
+                  <em>{Math.round(s.share * 100)}%</em>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       {track.partial && (
         <p className="warning export-partial">
           {tr(
@@ -355,6 +431,7 @@ export function ExportDialog({
               onClick={() => {
                 setKind(type)
                 setSection(0)
+                setCopiedMd(false)
                 setError('')
               }}
             >
@@ -609,6 +686,17 @@ export function ExportDialog({
               ))}
             </select>
           </div>
+          {chapterCount > 0 && (
+            <label className="remember-key">
+              <input
+                type="checkbox"
+                checked={includeXmlMarkers}
+                disabled={busy}
+                onChange={(e) => setIncludeXmlMarkers(e.target.checked)}
+              />
+              {tr(`包含章节标记（${chapterCount} 处）`, `Include chapter markers (${chapterCount})`)}
+            </label>
+          )}
           {xmlSources.map((i) => {
             const source = track.assets?.[i] ?? track
             const id = 'source-path-' + i
@@ -671,6 +759,63 @@ export function ExportDialog({
                       )
                   : tr('按说话人分段，使用剪辑后的时间轴。', 'Uses speaker names and the edited timeline.')}
         </p>
+      )}
+      {(kind === 'srt' || kind === 'vtt') && (
+        <div className="audio-choice caption-format-card">
+          <div className="caption-width-row">
+            <span>{tr('字幕行宽', 'Caption width')}</span>
+            <div className="caption-templates" role="group" aria-label={tr('字幕行宽', 'Caption width')}>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                aria-pressed={!compactCaptions}
+                onClick={() => setCompactCaptions(false)}
+              >
+                {tr('标准宽行', 'Standard')}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                aria-pressed={compactCaptions}
+                onClick={() => setCompactCaptions(true)}
+              >
+                {tr('竖屏短句', 'Short-video compact')}
+              </button>
+            </div>
+          </div>
+          {kind === 'vtt' && (
+            <label>
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={karaokeVtt}
+                onChange={(e) => setKaraokeVtt(e.target.checked)}
+              />
+              {tr('逐词卡拉 OK 时间标签 (<00:00.000>)', 'Karaoke word timing (<00:00.000>)')}
+            </label>
+          )}
+        </div>
+      )}
+      {kind === 'md' && (
+        <div className="audio-choice md-export-card">
+          <span>
+            {tr(
+              '生成适合 YouTube、小宇宙、Apple Podcasts、Notion 与 GitHub 的时间轴章节与完整文稿。',
+              'Publication-ready chapters, speaker breakdown and transcript for YouTube, podcasts, Notion and GitHub.',
+            )}
+          </span>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy || !mdText}
+            onClick={() => void copyMarkdown()}
+          >
+            {copiedMd ? <Check size={15} /> : <Copy size={15} />}
+            {copiedMd ? tr('已复制 Markdown', 'Copied Markdown') : tr('复制 Markdown', 'Copy Markdown')}
+          </button>
+        </div>
       )}
       {kind === 'json' && (
         <div className="audio-choice">

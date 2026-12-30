@@ -1,18 +1,44 @@
+import { memo } from 'react'
 import {
   Bookmark,
-  History,
+  CircleAlert,
   Cloud,
   CloudCheck,
-  MonitorDown,
-  Keyboard,
   Command,
+  Download,
+  FolderClock,
+  Globe2,
+  HardDrive,
+  History,
+  Keyboard,
+  KeyRound,
+  LoaderCircle,
+  MonitorDown,
+  Pencil,
   ShieldCheck,
+  Upload,
 } from 'lucide-react'
-import { type DialogName } from './Dialogs'
-import { tr } from './i18n'
+import { RepositoryLink, type DialogName } from './Dialogs'
+import { tr, type Language } from './i18n'
 import { cloudEnabled, type Connection } from './useCloud'
 
-export function StudioRail({ open, state }: { open: (view: DialogName) => void; state: Connection }) {
+export function Logo() {
+  return (
+    <div className="logo">
+      <img src="./brand.svg" width={34} height={34} alt="" />
+      WordCut
+    </div>
+  )
+}
+
+export const StudioRail = memo(function StudioRail({
+  open,
+  state,
+}: {
+  open: (view: DialogName) => void
+  state: Connection
+  locale?: Language
+}) {
   const active = state === 'connected'
   const action = (Icon: typeof Bookmark, label: string, view: DialogName, aria = label, hint = '') => (
     <button
@@ -48,4 +74,101 @@ export function StudioRail({ open, state }: { open: (view: DialogName) => void; 
       {action(Keyboard, tr('快捷键', 'Shortcuts'), 'help', tr('快捷键', 'Keyboard shortcuts'), ' (?)')}
     </div>
   )
+})
+
+export interface StudioHeaderProps {
+  title: string
+  demo?: boolean
+  locale: Language
+  loadingDemo: boolean
+  draftStatus: string
+  draftError?: string
+  statusText: string
+  hasKey: boolean
+  open: (view: DialogName) => void
+  switchLanguage: (next: Language) => void
 }
+
+export const StudioHeader = memo(function StudioHeader({
+  title,
+  demo,
+  locale,
+  loadingDemo,
+  draftStatus,
+  draftError,
+  statusText,
+  hasKey,
+  open,
+  switchLanguage,
+}: StudioHeaderProps) {
+  return (
+    <header>
+      <div className="identity">
+        <Logo />
+        <i className="sep" />
+        <button
+          className="project-title"
+          aria-label={tr('重命名项目', 'Rename project')}
+          title={title + tr(' · 点击重命名', ' · Click to rename')}
+          onClick={() => open('rename')}
+        >
+          <span>{title}</span>
+          <Pencil size={14} />
+        </button>
+        {demo && (
+          <span className="example" title={tr('双人合成语音示例', 'Synthetic dialogue sample')}>
+            {tr('示例', 'Demo')}
+          </span>
+        )}
+      </div>
+      <nav>
+        <button
+          className="lang"
+          aria-label={tr('切换至英语', 'Switch to Chinese')}
+          disabled={loadingDemo}
+          onClick={() => switchLanguage(locale === 'en' ? 'zh' : 'en')}
+        >
+          <Globe2 size={16} />
+          <span className={locale === 'en' ? 'chosen' : ''}>EN</span>
+          <i>/</i>
+          <span className={locale === 'zh' ? 'chosen' : ''}>中文</span>
+        </button>
+        <button
+          className={'text-btn draft-btn ' + draftStatus}
+          aria-label={tr('草稿箱', 'Drafts')}
+          title={draftError || tr('打开本机草稿箱', 'Open local drafts')}
+          onClick={() => open('drafts')}
+        >
+          {draftStatus === 'error' ? (
+            <CircleAlert size={17} />
+          ) : draftStatus === 'saved' ? (
+            <HardDrive size={17} />
+          ) : draftStatus === 'saving' ? (
+            <LoaderCircle className="spin" size={17} />
+          ) : (
+            <FolderClock size={17} />
+          )}
+          <span>{statusText}</span>
+        </button>
+        <button
+          className={'text-btn key-btn' + (hasKey ? ' configured' : '')}
+          aria-label={tr('API 密钥', 'API key')}
+          onClick={() => open('key')}
+        >
+          <KeyRound size={17} />
+          <span>{tr('API 密钥', 'API key')}</span>
+        </button>
+        <RepositoryLink inHeader />
+        <i className="sep" />
+        <button className="btn" aria-label={tr('导入', 'Import')} onClick={() => open('import')}>
+          <Upload size={17} />
+          <span>{tr('导入', 'Import')}</span>
+        </button>
+        <button className="btn primary" onClick={() => open('export')}>
+          <Download size={17} />
+          {tr('导出', 'Export')}
+        </button>
+      </nav>
+    </header>
+  )
+})

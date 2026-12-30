@@ -1,5 +1,5 @@
-import { projectData, openDocument, type Track } from './project'
-import type { Token } from './edl'
+import { partitionPortableVersions, projectData, openDocument, type Track } from './project'
+import type { SavedCut, Token } from './edl'
 
 /** Local undo can retain the old base. Never include it in a transfer unless a span uses it. */
 export function activeSources(track: Track) {
@@ -20,14 +20,32 @@ export function canArchive(track: Track, assets: Track[]) {
   return !track.partial && assets.every((t) => !t.pendingHash && !!t.hash)
 }
 
-export function checkedDraft(track: Track, tokens: Token[]) {
+export function cloudVersionScope(track: Track, versions: readonly SavedCut[] | undefined = track.versions) {
+  if (!versions?.length) return { portable: [] as SavedCut[], omitted: [] as SavedCut[] }
+  if (track.partial) return { portable: [] as SavedCut[], omitted: [...versions] }
+  try {
+    const { assets, sequence } = activeSources(track)
+    if (!canArchive(track, assets)) return { portable: [] as SavedCut[], omitted: [...versions] }
+    return partitionPortableVersions({ ...assets[0], title: track.title, assets, sequence }, versions)
+  } catch {
+    return { portable: [] as SavedCut[], omitted: [...versions] }
+  }
+}
+
+export function checkedDraft(
+  track: Track,
+  tokens: Token[],
+  versions: readonly SavedCut[] = [],
+) {
   try {
     const { assets, sequence } = activeSources(track)
     if (!canArchive(track, assets)) throw Error()
+    const source = { ...assets[0], title: track.title, assets, sequence }
+    const { portable, omitted } = partitionPortableVersions(source, versions)
     // Match the package reader's metadata, including the decoder clock of each recording.
-    const document = projectData({ ...assets[0], title: track.title, assets, sequence }, tokens)
+    const document = projectData(source, tokens, portable)
     openDocument(JSON.parse(document), assets[0], assets.slice(1))
-    return { document, assets }
+    return { document, assets, portable, omitted }
   } catch {
     throw Error('invalid')
   }

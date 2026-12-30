@@ -17,15 +17,32 @@ import { type Plan, type Token, fmt } from './edl'
 import { tr } from './i18n'
 import { Modal } from './Modal'
 import { safeName, saveAs, type Project } from './Dialogs'
-import { type Track, openDocument } from './project'
+import { type Track } from './project'
 import { type useCloud } from './useCloud'
-import { cloudInput, remoteEdit, runCloud, type CloudProgress, type VoiceLanguage } from './cloudClient'
+import {
+  cloudInput,
+  openCloudTranscript,
+  remoteEdit,
+  runCloud,
+  type CloudProgress,
+  type VoiceLanguage,
+} from './cloudClient'
 import { qualityFor } from './exportAudio'
 import { wavBytes } from './wav'
 import { videoBudget, videoSettings } from './videoSettings'
-import { MAX_OUTPUT, MEDIA_SECONDS, type Allowance, type RenderType } from './cloudProtocol'
+import {
+  MAX_OUTPUT,
+  MEDIA_SECONDS,
+  type Allowance,
+  type CloudCaptionStyle,
+  type RenderType,
+} from './cloudProtocol'
+import { cropAxis, framedVideo, wholePicture, type Framing, type Shape } from './framing'
+import type { Cleanup } from './cleanTrack'
+import { defaultStyle, type CaptionStyle } from './captionStyle'
+import { cues } from './exports'
+import { SoundOptions } from './SoundOptions'
 import { mediaDuration } from './mediaDuration'
-import { DECODER_DRIFT } from './mp3Recovery'
 import { DeliveryButton } from './DeliveryButton'
 
 type Link = ReturnType<typeof useCloud>
@@ -267,6 +284,11 @@ function explanation(code: string) {
       )
     case 'timeout':
       return tr('任务超时，请缩短片段或降低分辨率。', 'Timed out. Try a shorter clip or lower resolution.')
+    case 'consent':
+      return tr(
+        '请先勾选确认上传保留的字幕文字，或关闭烧录字幕。',
+        'Confirm uploading retained caption text first, or turn off burned-in captions.',
+      )
     case 'locked':
       return tr('请重新连接私人工作台。', 'Reconnect to your private workspace.')
     default:
@@ -294,6 +316,15 @@ function stageLabel(step: CloudProgress, upload: boolean) {
       return tr('正在接收成片', 'Receiving export')
   }
 }
+export type CloudJobInitialOptions = {
+  format?: RenderType
+  resolution?: 480 | 720 | 1080
+  framing?: Framing
+  cleanup?: Cleanup
+  burn?: boolean
+  style?: Partial<CloudCaptionStyle>
+  captionConsent?: boolean
+}
 type JobProps = Sound & {
   cloud: Link
   source?: File
@@ -302,6 +333,7 @@ type JobProps = Sound & {
   load: (p: Project, note?: string) => void
   local: (file?: File) => void
   done: () => void
+  initialOptions?: CloudJobInitialOptions
 }
 export function CloudJob({
   cloud,
@@ -314,10 +346,26 @@ export function CloudJob({
   load,
   local,
   done,
+  initialOptions,
 }: JobProps) {
   const [file, choose] = useState<File | undefined>(source)
-  const [format, setFormat] = useState<RenderType>(track.video ? 'mp4' : 'wav')
-  const [resolution, setResolution] = useState<480 | 720 | 1080>(720)
+  const [format, setFormat] = useState<RenderType>(
+    initialOptions?.format ?? (track.video ? 'mp4' : 'wav'),
+  )
+  const [resolution, setResolution] = useState<480 | 720 | 1080>(initialOptions?.resolution ?? 720)
+  const [framing, setFraming] = useState<Framing>(initialOptions?.framing ?? wholePicture)
+  const [cleanup, setCleanup] = useState<Cleanup>(
+    initialOptions?.cleanup ?? { noise: false, loudness: false },
+  )
+  const [burn, setBurn] = useState(initialOptions?.burn ?? false)
+  const [chosenStyle, setStyle] = useState<CloudCaptionStyle>({
+    theme: initialOptions?.style?.theme ?? defaultStyle.theme,
+    size: initialOptions?.style?.size ?? defaultStyle.size,
+    position: initialOptions?.style?.position ?? defaultStyle.position,
+    names: false,
+    ...(initialOptions?.style?.safe !== undefined ? { safe: initialOptions.style.safe } : {}),
+  })
+  const [captionConsent, setCaptionConsent] = useState(initialOptions?.captionConsent ?? false)
   const [lang, setLang] = useState<VoiceLanguage>('auto')
   const [error, setError] = useState('')
   const [progress, setProgress] = useState<CloudProgress>()
@@ -325,25 +373,82 @@ export function CloudJob({
   const [checking, setChecking] = useState(false)
   const running = useRef<AbortController | null>(null)
   const busy = !!progress
-  const { input, problem: invalid, estimate } = useMemo(() => {
+  const timed = useMemo(() => (importing ? [] : cues(tokens, plan)), [importing, tokens, plan])
+  const framed = useMemo(
+    () => (track.video ? framedVideo(track.video, framing) : undefined),
+    [track.video, framing],
+  )
+  const mp4Settings = useMemo(
+    () => (!importing && format === 'mp4' && framed ? videoSettings(framed, resolution) : undefined),
+    [importing, format, framed, resolution],
+  )
+  const axis = !importing && format === 'mp4' && track.video ? cropAxis(track.video, framing.shape) : undefined
+  const upright = !!mp4Settings && mp4Settings.height > 1.6 * mp4Settings.width
+  const style = useMemo(
+    (): CloudCaptionStyle => ({
+      ...chosenStyle,
+      names: false,
+      safe: upright && (chosenStyle.safe ?? true),
+    }),
+    [chosenStyle, upright],
+  )
+  const wantBurn = !importing && format === 'mp4' && !!track.video && burn && timed.length > 0
+  const needsConsent = wantBurn && !captionConsent
+  const hasOriginalAudio = useMemo(() => !!qualityFor(track), [track])
+  const { input, previewBytes, problem: invalid, estimate } = useMemo(() => {
     if (importing && !file) return {}
     try {
       if (!importing && plan.total > MEDIA_SECONDS) throw Error('duration')
-      const input = importing ? cloudInput(file!, lang) : remoteEdit(track, tokens, format, resolution)
+      const baseOptions = {
+        ...(format === 'mp4' && framing.shape !== 'source' ? { framing } : {}),
+        ...(cleanup.noise || cleanup.loudness ? { cleanup } : {}),
+      }
+      const prepared = importing
+        ? cloudInput(file!, lang)
+        : remoteEdit(
+            track,
+            tokens,
+            format,
+            resolution,
+            wantBurn && captionConsent
+              ? { ...baseOptions, burn: style, captionConsent: true }
+              : baseOptions,
+          )
+      const totalBytes = prepared.files.reduce((sum, f) => sum + f.size, 0)
+      const readyInput = needsConsent ? undefined : prepared
       if (!importing && format === 'wav') {
         const quality = qualityFor(track) ?? track.buffer
         const bytes = wavBytes(Math.round(plan.total * quality.sampleRate), quality.numberOfChannels)
         if (bytes > MAX_OUTPUT) throw Error('wav-limit')
       }
-      if (!importing && format === 'mp4' && track.video && plan.total > 0) {
-        const settings = videoSettings(track.video, resolution)
-        return { input, estimate: { ...settings, ...videoBudget(settings, plan.total, MAX_OUTPUT) } }
+      if (!importing && format === 'mp4' && mp4Settings && plan.total > 0) {
+        return {
+          input: readyInput,
+          previewBytes: totalBytes,
+          estimate: { ...mp4Settings, ...videoBudget(mp4Settings, plan.total, MAX_OUTPUT) },
+        }
       }
-      return { input }
+      return { input: readyInput, previewBytes: totalBytes }
     } catch (e) {
       return { problem: explanation(e instanceof Error ? e.message : '') }
     }
-  }, [file, format, importing, lang, plan.total, resolution, tokens, track])
+  }, [
+    captionConsent,
+    cleanup,
+    file,
+    format,
+    framing,
+    importing,
+    lang,
+    mp4Settings,
+    needsConsent,
+    plan.total,
+    resolution,
+    style,
+    tokens,
+    track,
+    wantBurn,
+  ])
   const candidate = importing && input ? file : undefined
   const [metadata, setMetadata] = useState<{ file: File; seconds?: number }>()
   // Guard even the render before the effect starts. A replacement can have the same filename.
@@ -365,19 +470,22 @@ export function CloudJob({
     void mediaDuration(candidate, ac.signal).then(finish, () => finish())
     return () => ac.abort()
   }, [candidate])
-  const bytes = input?.files.reduce((sum, f) => sum + f.size, 0) ?? (importing ? (file?.size ?? 0) : 0)
+  const bytes =
+    input?.files.reduce((sum, f) => sum + f.size, 0) ??
+    previewBytes ??
+    (importing ? (file?.size ?? 0) : 0)
   useEffect(() => () => running.current?.abort(), [])
   const cancel = () => {
     running.current?.abort()
     close()
   }
   async function run() {
-    if (running.current || !input || probing || problem) return
+    if (running.current || !input || probing || problem || needsConsent) return
     setError('')
     setProgress({ stage: 'connecting' })
     const ac = (running.current = new AbortController())
     const { signal } = ac
-    let media: Track | undefined
+    let project: Awaited<ReturnType<typeof openCloudTranscript>> | undefined
     try {
       signal.throwIfAborted()
       if ((await cloud.access()) !== 'connected') throw Error('locked')
@@ -385,26 +493,12 @@ export function CloudJob({
       signal.throwIfAborted()
       if ('transcript' in result && file) {
         setChecking(true)
-        const { makeTrack } = await import('./media')
-        const { hash, duration, words, peaks } = result.transcript
-        media = await makeTrack(
-          file,
-          false,
-          signal,
-          undefined,
-          undefined,
-          false,
-          peaks ? { duration, peaks } : undefined,
-        )
-        if (hash !== media.hash || Math.abs(duration - media.duration) > DECODER_DRIFT)
-          throw Error('source')
-        const { tokens } = openDocument(words, media)
-        signal.throwIfAborted()
+        project = await openCloudTranscript(file, result.transcript, signal)
         load(
-          { track: media, tokens, unsaved: true },
+          project,
           tr('云端转写完成，请试听并核对人名。', 'Cloud transcript ready. Check names while listening.'),
         )
-        media = undefined
+        project = undefined
       } else if ('file' in result && !importing) {
         saveAs(result.file, safeName(track.title) + '.' + format)
         done()
@@ -417,7 +511,7 @@ export function CloudJob({
         recheck((n) => n + 1)
       }
     } finally {
-      media?.buffer.dispose?.()
+      project?.track.buffer.dispose?.()
       running.current = null
     }
   }
@@ -469,10 +563,16 @@ export function CloudJob({
             {tr('录音语言', 'Spoken language')}
             <select value={lang} disabled={busy} onChange={(e) => setLang(e.target.value as VoiceLanguage)}>
               <option value="auto">{tr('自动识别', 'Detect automatically')}</option>
-              <option value="zh">中文</option>
+              <option value="zh">{tr('中文 · 简体', 'Chinese · Simplified')}</option>
               <option value="en">English</option>
             </select>
           </label>
+          <p className="wc-note">
+            {tr(
+              '自动识别保留模型原始字形；需要转为简体字请选择「中文 · 简体」。',
+              'Automatic detection keeps the model’s original script. Choose Chinese · Simplified to convert to simplified characters.',
+            )}
+          </p>
         </div>
       ) : (
         <>
@@ -480,7 +580,7 @@ export function CloudJob({
             <strong>{track.title}</strong>
             <span>
               {fmt(plan.total, true)}
-              {input ? ' · ' + size(bytes) : ''}
+              {bytes > 0 ? ' · ' + size(bytes) : ''}
             </span>
           </div>
           <div className="wc-choice">
@@ -488,24 +588,178 @@ export function CloudJob({
             {choice('WAV', <AudioLines size={18} />, 'wav')}
             {choice('MP3', <AudioLines size={18} />, 'mp3')}
           </div>
-          {format === 'mp4' && (
-            <label className="wc-setting">
-              {tr('分辨率', 'Resolution')}
-              <select
-                disabled={busy}
-                value={resolution}
-                onChange={(e) => {
-                  setError('')
-                  setResolution(Number(e.target.value) as 480 | 720 | 1080)
-                }}
-              >
-                {[480, 720, 1080].map((h) => (
-                  <option key={h} value={h}>
-                    {h}p
-                  </option>
-                ))}
-              </select>
-            </label>
+          {format === 'mp4' && track.video && (
+            <>
+              <label className="wc-setting">
+                {tr('分辨率', 'Resolution')}
+                <select
+                  disabled={busy}
+                  value={resolution}
+                  onChange={(e) => {
+                    setError('')
+                    setResolution(Number(e.target.value) as 480 | 720 | 1080)
+                  }}
+                >
+                  {[480, 720, 1080].map((h) => (
+                    <option key={h} value={h}>
+                      {h}p
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="wc-setting">
+                {tr('画面比例', 'Picture shape')}
+                <select
+                  disabled={busy}
+                  value={framing.shape}
+                  onChange={(e) => {
+                    setError('')
+                    setFraming({ ...framing, shape: e.target.value as Shape })
+                  }}
+                >
+                  <option value="source">{tr('原片比例', 'As recorded')}</option>
+                  <option value="9:16">{tr('9:16 竖屏', '9:16 vertical')}</option>
+                  <option value="4:5">4:5</option>
+                  <option value="1:1">{tr('1:1 方形', '1:1 square')}</option>
+                  <option value="16:9">{tr('16:9 横屏', '16:9 landscape')}</option>
+                </select>
+              </label>
+              {axis && (
+                <label className="wc-setting">
+                  <span>{tr('保留的部分', 'Visible part')}</span>
+                  <span aria-hidden="true">{axis === 'x' ? tr('左', 'Left') : tr('上', 'Top')}</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    disabled={busy}
+                    aria-label={tr('保留的部分', 'Visible part')}
+                    value={Math.round(framing.focus * 100)}
+                    onChange={(e) => {
+                      setError('')
+                      setFraming({ shape: framing.shape, focus: Number(e.target.value) / 100 })
+                    }}
+                  />
+                  <span aria-hidden="true">{axis === 'x' ? tr('右', 'Right') : tr('下', 'Bottom')}</span>
+                </label>
+              )}
+            </>
+          )}
+          <div className="audio-choice">
+            <div className="audio-summary">
+              <span>{tr('音频精处理', 'Audio cleanup')}</span>
+            </div>
+            <SoundOptions
+              track={track}
+              tokens={tokens}
+              plan={plan}
+              original={hasOriginalAudio}
+              how={cleanup}
+              change={(next) => {
+                setError('')
+                setCleanup(next)
+              }}
+              busy={busy}
+            />
+          </div>
+          {format === 'mp4' && track.video && timed.length > 0 && (
+            <div className="audio-choice">
+              <label>
+                <input
+                  type="checkbox"
+                  disabled={busy}
+                  checked={burn}
+                  onChange={(e) => {
+                    const checked = e.target.checked
+                    setError('')
+                    setBurn(checked)
+                    if (!checked) setCaptionConsent(false)
+                  }}
+                />
+                {tr('将字幕烧录到 MP4', 'Burn captions into MP4')}
+              </label>
+              {burn && (
+                <>
+                  <label className="wc-setting">
+                    {tr('字幕样式', 'Caption style')}
+                    <select
+                      disabled={busy}
+                      aria-label={tr('字幕样式', 'Caption style')}
+                      value={style.theme}
+                      onChange={(e) =>
+                        setStyle((s) => ({ ...s, theme: e.target.value as CaptionStyle['theme'] }))
+                      }
+                    >
+                      <option value="ink">{tr('半透明底', 'Soft box')}</option>
+                      <option value="outline">{tr('白字描边', 'Outline')}</option>
+                      <option value="gold">{tr('金色描边', 'Gold')}</option>
+                    </select>
+                  </label>
+                  <label className="wc-setting">
+                    {tr('字号', 'Caption size')}
+                    <select
+                      disabled={busy}
+                      aria-label={tr('字号', 'Caption size')}
+                      value={style.size}
+                      onChange={(e) =>
+                        setStyle((s) => ({ ...s, size: e.target.value as CaptionStyle['size'] }))
+                      }
+                    >
+                      <option value="small">{tr('小', 'Small')}</option>
+                      <option value="medium">{tr('中', 'Medium')}</option>
+                      <option value="large">{tr('大', 'Large')}</option>
+                    </select>
+                  </label>
+                  <label className="wc-setting">
+                    {tr('位置', 'Caption position')}
+                    <select
+                      disabled={busy}
+                      aria-label={tr('位置', 'Caption position')}
+                      value={style.position}
+                      onChange={(e) =>
+                        setStyle((s) => ({ ...s, position: e.target.value as CaptionStyle['position'] }))
+                      }
+                    >
+                      <option value="top">{tr('上方', 'Top')}</option>
+                      <option value="middle">{tr('中央', 'Middle')}</option>
+                      <option value="bottom">{tr('下方', 'Bottom')}</option>
+                    </select>
+                  </label>
+                  {upright && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        disabled={busy}
+                        checked={!!style.safe}
+                        onChange={(e) => setStyle((s) => ({ ...s, safe: e.target.checked }))}
+                      />
+                      {tr('避开短视频平台的按钮', 'Keep clear of short-video buttons')}
+                    </label>
+                  )}
+                  <small>
+                    {tr(
+                      '开启云端烧录会把保留的字幕文字发送到你的私人云工作台用于渲染画面；已删字词、说话人姓名、校正原词、章节标题、原文件名、密钥和历史记录绝不上传。',
+                      'Cloud burn-in uploads retained caption text to your private cloud worker for video rendering. Deleted words, speaker names, original corrections, chapters, filenames, keys and history are never uploaded.',
+                    )}
+                  </small>
+                  <label>
+                    <input
+                      type="checkbox"
+                      disabled={busy}
+                      checked={captionConsent}
+                      onChange={(e) => {
+                        setError('')
+                        setCaptionConsent(e.target.checked)
+                      }}
+                    />
+                    {tr(
+                      '我了解并同意将保留的字幕文字上传至私人云工作台用于烧录（不含已删字词与说话人姓名）',
+                      'I understand and agree to upload retained caption text to my private cloud worker for video burn-in (excludes deleted words and speaker names)',
+                    )}
+                  </label>
+                </>
+              )}
+            </div>
           )}
           {estimate && (
             <p className="wc-note" aria-live="polite">
@@ -523,6 +777,12 @@ export function CloudJob({
             </p>
           )}
           <DeliveryButton track={track} tokens={tokens} plan={plan} disabled={busy} onError={setError} />
+          <p className="wc-note">
+            {tr(
+              'HDR 10 位硬件编码、烧录说话人姓名、FCPXML / Premiere XML 时间轴、Word 文档及超 5 分钟或 64 MiB 的素材需使用本机硬件或本地路径，可点下方「更多导出选项」一键切回本机导出。',
+              'HDR 10-bit hardware encoding, speaker-name caption burn-in, FCPXML / Premiere XML timelines, Word (.docx) files, and clips over 5 min or 64 MiB use local hardware or local file paths — click More export options below to switch to device export in one click.',
+            )}
+          </p>
         </>
       )}
       <p className="wc-note">
@@ -532,10 +792,15 @@ export function CloudJob({
               '将原片发送至 Cloudflare 转写。处理会话结束即释放，工程保存在此设备。',
               'Send the original to Cloudflare for transcription. WordCut releases the session after processing and keeps your draft on this device.',
             )
-          : tr(
-              '上传所需原片（含已剪内容）和剪辑时间。Cloudflare 生成成片后释放会话。',
-              'Send originals, including cut material, and timings to Cloudflare. WordCut releases the processing session after rendering.',
-            )}
+          : wantBurn && captionConsent
+            ? tr(
+                '上传所需原片（含已剪内容）、剪辑时间和已确认保留的字幕文字（不含已删内容与姓名）。Cloudflare 生成成片后释放会话。',
+                'Send originals (including cut material), timings, and consented retained caption text (without deleted words or speaker names) to Cloudflare. WordCut releases the processing session after rendering.',
+              )
+            : tr(
+                '上传所需原片（含已剪内容）和剪辑时间，默认剥离全部文字与姓名。Cloudflare 生成成片后释放会话。',
+                'Send originals, including cut material, and timings to Cloudflare with all transcript text and speaker names stripped by default. WordCut releases the processing session after rendering.',
+              )}
       </p>
       {(error || problem) && (
         <p role="alert" className="wc-error">
@@ -557,7 +822,7 @@ export function CloudJob({
         </>
       ) : (
         <div className="wc-bottom">
-          <button className="text-btn" onClick={() => local(file)}>
+          <button type="button" className="text-btn" onClick={() => local(file)}>
             <HardDrive size={16} />
             {importing
               ? tr('本机或打开工程', 'Device or project')
@@ -565,7 +830,7 @@ export function CloudJob({
           </button>
           <button
             className="btn primary"
-            disabled={!input || probing || !!problem || (!importing && !plan.total)}
+            disabled={!input || probing || !!problem || (!importing && !plan.total) || needsConsent}
             onClick={run}
           >
             <CloudUpload size={16} />

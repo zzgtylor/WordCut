@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import {
   Clapperboard,
   Ear,
@@ -18,15 +18,23 @@ import {
   AudioLines,
 } from 'lucide-react'
 import { defaultFillers, fillerWords, fillerKey, gapStatus, type Token, type Plan, fmt } from './edl'
-import { tr } from './i18n'
+import { tr, type Language } from './i18n'
 import type { PauseSettings } from './autoPause'
 import { nextDoubt } from './doubt'
 import { editSummary } from './editSummary'
-import { selectedFiller, quickEditGuards } from './rough'
+import {
+  cachedQuickEditGuards,
+  quickEditGuards,
+  scheduleQuickEditGuards,
+  selectedFiller,
+  type CleanupGuards,
+} from './rough'
 import type { RoughOptions } from './RoughDialog'
 import { slider } from './Timeline'
 import type { Suggestion } from './ai'
 interface Props {
+  active?: boolean
+  locale?: Language
   toolsLocked: boolean
   pauses: PauseSettings
   setPauses: (settings: PauseSettings) => void
@@ -50,7 +58,8 @@ interface Props {
   suggestions: Suggestion[]
   review: (s: Suggestion, action: 'jump' | 'apply' | 'dismiss') => void
 }
-export function Tools({
+export const Tools = memo(function Tools({
+  active = true,
   pauses: settings,
   setPauses,
   studio,
@@ -72,19 +81,40 @@ export function Tools({
   suggestions,
   review,
 }: Props) {
-  const doubts = useMemo(() => nextDoubt(tokens, -1)?.count ?? 0, [tokens])
-  const summary = editSummary(duration, edited.total)
-  const { threshold, keep } = settings
   const [enabled, setEnabled] = useState<string[]>([...defaultFillers])
-  const guards = useMemo(() => quickEditGuards(tokens), [tokens])
+  const [asyncGuards, setAsyncGuards] = useState<{
+    tokens: readonly Token[]
+    guards: CleanupGuards
+  } | null>(null)
+  const syncGuards = useMemo(() => {
+    if (!active) return undefined
+    return cachedQuickEditGuards(tokens) ?? (tokens.length < 1600 ? quickEditGuards(tokens) : undefined)
+  }, [active, tokens])
+  const guards = syncGuards ?? (asyncGuards?.tokens === tokens ? asyncGuards.guards : undefined)
+  useEffect(() => {
+    if (!active || guards) return
+    return scheduleQuickEditGuards(tokens, (resolvedTokens, computed) => {
+      setAsyncGuards({ tokens: resolvedTokens, guards: computed })
+    })
+  }, [active, guards, tokens])
+  const doubts = useMemo(() => (active ? (nextDoubt(tokens, -1)?.count ?? 0) : 0), [active, tokens])
+  const summary = active ? editSummary(duration, edited.total) : { original: '', removed: '', precise: '', edited: '' }
+  const { threshold, keep } = settings
   const gaps = useMemo(
-    () => tokens.flatMap((t, i) => (t.kind === 'pause' && !t.protected && !t.deleted ? [i] : [])),
-    [tokens],
+    () =>
+      active
+        ? tokens.flatMap((t, i) => (t.kind === 'pause' && !t.protected && !t.deleted ? [i] : []))
+        : [],
+    [active, tokens],
   )
-  const shortened = useMemo(() => gaps.filter((i) => tokens[i].keep != null), [gaps, tokens])
+  const shortened = useMemo(
+    () => (active ? gaps.filter((i) => tokens[i].keep != null) : []),
+    [active, gaps, tokens],
+  )
   const { pauses, reviewGaps } = useMemo(() => {
     const pauses: number[] = [],
       reviewGaps: number[] = []
+    if (!active || !guards) return { pauses, reviewGaps }
     for (const i of gaps) {
       if (guards.reserved[i]) continue
       const status = gapStatus(tokens[i], threshold, keep)
@@ -92,9 +122,10 @@ export function Tools({
       if (status === 'review') reviewGaps.push(i)
     }
     return { pauses, reviewGaps }
-  }, [gaps, guards, tokens, threshold, keep])
+  }, [active, gaps, guards, tokens, threshold, keep])
   const uncertain = reviewGaps.some((i) => tokens[i].reviewBefore)
   const list = useMemo(() => {
+    if (!active || !guards) return [] as [string, number[]][]
     const map = new Map<string, number[]>()
     const allowed = new Set(fillerWords)
     tokens.forEach((t, i) => {
@@ -107,8 +138,9 @@ export function Tools({
     return [...map.entries()].sort(
       ([a], [b]) => Number(defaultFillers.includes(b)) - Number(defaultFillers.includes(a)),
     )
-  }, [tokens, guards])
+  }, [active, tokens, guards])
   const words = useMemo(() => {
+    if (!active || !guards) return []
     const ids = list.filter(([k]) => enabled.includes(k)).flatMap(([, entries]) => entries)
     if (!ids.length) return ids
     // Match Rough Cut's last-word safeguard even in an all-filler transcript.
@@ -121,7 +153,13 @@ export function Tools({
       last = i
     }
     return ids.filter((i) => i !== last)
-  }, [list, enabled, tokens])
+  }, [active, guards, list, enabled, tokens])
+  const hasWords = useMemo(
+    () => (active ? tokens.some((t) => t.kind === 'word' && !t.deleted && !t.mediaOnly) : false),
+    [active, tokens],
+  )
+  if (!active)
+    return <aside id="quick-edits" aria-label={tr('快捷剪辑', 'Quick edits')} />
   const mark = (indices: number[]) => ({
     onMouseEnter: () => preview(new Set(indices)),
     onMouseLeave: () => preview(null),
@@ -142,10 +180,6 @@ export function Tools({
   )
   const optional = list.filter(([k]) => !defaultFillers.includes(k))
   const basic = list.filter(([k]) => defaultFillers.includes(k))
-  const hasWords = useMemo(
-    () => tokens.some((t) => t.kind === 'word' && !t.deleted && !t.mediaOnly),
-    [tokens],
-  )
   return (
     <>
       {opened && (
@@ -158,7 +192,7 @@ export function Tools({
       <aside id="quick-edits" className={opened ? 'opened' : ''} aria-label={tr('快捷剪辑', 'Quick edits')}>
         <div className="tools-in">
           <div className="side-title">
-            <button className="rough-start" onClick={() => rough({ threshold, keep, fillers: enabled })}>
+            <button className="rough-start" disabled={!guards} onClick={() => rough({ threshold, keep, fillers: enabled })}>
               <Sparkles size={17} /> {tr('一键智能粗剪', 'AI Rough Cut')}
               <ArrowUpRight size={17} />
             </button>
@@ -457,4 +491,4 @@ export function Tools({
       </aside>
     </>
   )
-}
+})

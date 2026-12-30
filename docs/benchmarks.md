@@ -172,7 +172,18 @@ node --import tsx scripts/benchmark.mjs 8
 
 Allow at least 1 GiB, 3 GiB or 5 GiB of free temporary disk space, respectively. On Linux or macOS, set `TMPDIR` to an existing local disk directory if the default temporary volume is small or memory-backed. On Windows, use `TEMP`. Keep large files out of your checkout.
 
-## Measured runs
+## R6 measurements
+
+Linux x86-64, Node.js 24.22.3, with separate checks for each join category. These are streamed 24 kHz mono WAV outputs. The original single-hour check failed at 0.22978372595948174 with the uniform reference.
+
+| Input | Edited seconds | Output bytes | Protected joins | Soft joins | Max absolute error |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 h | 3208.8 | 154022444 | 360 | 359 | 0.00074285 |
+| 3 h | 9626.4 | 462067244 | 1080 | 1079 | 0.00071234 |
+
+## Historical measurements with the 15 ms reference
+
+These tables record earlier runs with a uniform equal-power reference across all joins. The current benchmark uses separate references for protected word cuts and shortened pauses.
 
 Each row is one run on Linux x86-64, Node.js 24.24.0, Intel Xeon Platinum 8573C. Jobs overlapped on shared hardware. Device performance will vary.
 
@@ -196,7 +207,9 @@ Preparation includes opening, hashing, five seeks, project serialization, reopen
 2. [Media import](../src/media.ts) uses a disk-backed Blob, the paged PCM decoder and 24 kHz mono output. The streaming SHA-256 must match an independent hash computed while generating the input. Five out-of-order reads, including page boundaries, must agree with the source equations.
 3. Each ten seconds contains 27 scripted words. The [editor](../src/edl.ts) deletes one word, leaving 30 ms of available lead-in, and shortens one pause to 300 ms. [Saving and reopening](../src/project.ts) must preserve all token fields. Each cycle must contribute exactly 213,920 output frames on average.
 4. [WAV export](../src/wav.ts) must write the expected byte count and header to a file stream and return an empty Blob. The final gap ends at the recording boundary, so there is one fewer internal join than cuts.
-5. For every internal join, the script reads all 720 frames spanning 15 ms before and after the cut. It compares the samples with the known source tones weighted by cosine and sine. The largest absolute error must stay below 0.005 of full scale, allowing for input quantization, resampling and output quantization. The reference uses the plan’s clip positions and a separate signal calculation.
+5. At 24 kHz, each ten-second cycle has a protected word cut from source frames 96,000 to 103,280 and a pause cut beginning at 217,600. The next cycle starts with 3,600 retained pause frames from 236,400 to 240,000. The final cycle keeps both halves of its remaining pause together at the end. The script checks each planned source boundary, edited offset and fade category against this schedule.
+6. For a word cut, all 720 frames within 15 ms on each side are checked. The innermost 60 frames per side follow the 2.5 ms C¹ fade. Count retained samples outward from one and set u to the count divided by 61, capped at one. The gain is 8u²/3 below ¼, (8u−1)/6 through ¾ and 1−8(1−u)²/3 above ¾. Only the retained side contributes. The generated tones keep this protection. For quiet, steady broadband room tone the mixer can instead reflect retained samples at the seam, tested separately in the CLI and mixer suites.
+7. Each shortened internal pause uses 1,920 frames on either side (80 ms each). For frame k from 0 through 3,839, the known left and right tones are weighted by cosine and sine of πk/(2 × 3,839). Both checks calculate the signal directly from the fixture. The largest absolute error must stay below 0.005 of full scale, including input quantization, resampling and output quantization.
 
 ## Local rough-cut stress check
 

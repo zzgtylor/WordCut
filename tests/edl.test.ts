@@ -14,6 +14,7 @@ import {
   fillerWords,
 } from '../src/edl'
 import { projectData, openDocument, type Track } from '../src/project'
+import { alignedWords, windows } from '../src/localAsrAudio'
 const words = [
   { text: '甲', start: 0.1, end: 1, speaker: 'A' },
   { text: '乙', start: 1.4, end: 2, speaker: 'A' },
@@ -183,4 +184,67 @@ test('Korean words are separated, while Chinese, Japanese and counted units are 
   assert.equal(needsSpace('3', '개'), false)
   assert.equal(needsSpace('你好。', '世界'), false)
   assert.equal(needsSpace('私は', '学生'), false)
+})
+
+test('sub-threshold head and tail review gaps become review pauses, survive deletion and V2 reopen, and alignedWords keeps reviewAfter', () => {
+  for (const gap of [0.2, 0.3, 0.4]) {
+    const duration = 1.8 + gap
+    const [win] = windows(0, duration)
+    const headWords = alignedWords(
+      [
+        { text: 'stop', timestamp: [gap, 0.8 + gap], reviewBefore: true },
+        { text: 'here', timestamp: [0.8 + gap, duration] },
+      ],
+      win,
+      'A',
+    )
+    assert.equal(headWords[0].reviewBefore, true)
+    const headTokens = tokenize(headWords, duration)
+    assert.equal(headTokens[0].kind, 'pause')
+    assert.equal(headTokens[0].start, 0)
+    assert.ok(Math.abs(headTokens[0].end - gap) < 1e-7)
+    assert.equal(headTokens[0].reviewBefore, true)
+    const headDeleted = edit(initial(headTokens), toggle(1)).tokens
+    const headPlan = buildPlan(headDeleted, duration)
+    assert.equal(headPlan.cuts.length, 1)
+    assert.ok(Math.abs(headPlan.cuts[0].start - gap) < 1e-7)
+    assert.ok(Math.abs(headPlan.cuts[0].end - (0.8 + gap)) < 1e-7)
+    const headTrack = { name: 'h.wav', duration, title: 'h', hash: 'a'.repeat(64) } as Track
+    const headReopened = openDocument(JSON.parse(projectData(headTrack, headDeleted)), headTrack)
+    assert.deepEqual(buildPlan(headReopened.tokens, duration).cuts, headPlan.cuts)
+
+    const tailWords = alignedWords(
+      [
+        { text: 'keep', timestamp: [0, 1] },
+        { text: 'stop', timestamp: [1, 1.8], reviewAfter: true },
+      ],
+      win,
+      'A',
+    )
+    assert.equal(tailWords[1].reviewAfter, true)
+    const tailTokens = tokenize(tailWords, duration)
+    const tailPause = tailTokens.at(-1)!
+    assert.equal(tailPause.kind, 'pause')
+    assert.equal(tailPause.start, 1.8)
+    assert.ok(Math.abs(tailPause.end - duration) < 1e-7)
+    assert.equal(tailPause.reviewBefore, true)
+    const tailDeleted = edit(initial(tailTokens), toggle(1)).tokens
+    const tailPlan = buildPlan(tailDeleted, duration)
+    assert.deepEqual(tailPlan.cuts, [{ start: 1, end: 1.8 }])
+    const tailTrack = { name: 't.wav', duration, title: 't', hash: 'b'.repeat(64) } as Track
+    const tailReopened = openDocument(JSON.parse(projectData(tailTrack, tailDeleted)), tailTrack)
+    assert.deepEqual(buildPlan(tailReopened.tokens, duration).cuts, tailPlan.cuts)
+  }
+
+  const plain = tokenize(
+    [
+      { text: 'one', start: 0.2, end: 1, speaker: 'A' },
+      { text: 'two', start: 1, end: 1.8, speaker: 'A' },
+    ],
+    2,
+  )
+  assert.deepEqual(
+    plain.map((t) => t.kind),
+    ['word', 'word'],
+  )
 })

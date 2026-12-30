@@ -552,6 +552,9 @@ test('the room noise continues through every cut and moved paragraph of a render
     }
     return 10 * Math.log10(sum / (2 * half * (clips.length - 1)))
   }
+  t.diagnostic(`${clips.length - 1} joins, reference ${level(120).toFixed(4)} dBFS`)
+  for (const ms of [-8, -2, 0, 2, 8])
+    t.diagnostic(`${ms} ms: ${(level(ms) - level(120)).toFixed(4)} dB relative to room tone`)
   for (const ms of [-8, -2, 0, 2, 8]) assert.ok(Math.abs(level(ms) - level(120)) < 1, ms + ': ' + level(ms))
 })
 

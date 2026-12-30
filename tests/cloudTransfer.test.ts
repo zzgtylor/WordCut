@@ -169,3 +169,49 @@ test('a non-aligned binary block survives a complete base64 round trip and a Blo
   await w.run('cancel')
   assert.equal(w.closed(), true)
 })
+
+test('cloud session validates render framing, cleanup and anonymous caption options before acquiring a browser', async () => {
+  for (const rejected of [
+    {
+      task: 'render',
+      format: 'mp4',
+      files: [{ ext: 'json', bytes: 2 }, { ext: 'mp4', bytes: 3 }],
+      burn: { theme: 'ink', size: 'medium', position: 'bottom', names: true },
+    },
+    {
+      task: 'render',
+      format: 'mp4',
+      files: [{ ext: 'json', bytes: 2 }, { ext: 'mp4', bytes: 3 }],
+      framing: { shape: '9:16', focus: 1.5 },
+    },
+    {
+      task: 'render',
+      format: 'wav',
+      files: [{ ext: 'json', bytes: 2 }, descriptor],
+      extra: 'unexpected',
+    },
+  ]) {
+    const w = wire()
+    await w.run(JSON.stringify(rejected))
+    assert.deepEqual(w.events, [{ kind: 'error', code: 'media' }])
+    assert.deepEqual(w.ops, ['close'])
+    assert.equal(w.closed(), true)
+  }
+
+  const validMp4 = wire()
+  await validMp4.run(
+    JSON.stringify({
+      task: 'render',
+      format: 'mp4',
+      resolution: 720,
+      files: [{ ext: 'json', bytes: 2 }, { ext: 'mp4', bytes: 3 }],
+      framing: { shape: '9:16', focus: 0.4 },
+      cleanup: { noise: true, loudness: true },
+      burn: { theme: 'outline', size: 'large', position: 'bottom', names: false, safe: true },
+    }),
+  )
+  assert.deepEqual(validMp4.events, [{ kind: 'ready' }])
+  assert.deepEqual(validMp4.ops, ['init'])
+  await validMp4.run('cancel')
+  assert.equal(validMp4.closed(), true)
+})

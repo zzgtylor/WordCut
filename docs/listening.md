@@ -18,9 +18,9 @@ John Rose reads Oscar Wilde’s *A 'Jolly' Art Critic*. In this sentence, try re
 
 ## What we measured
 
-The edit removes source time 4.750–5.580 s. WordCut mixes 15 ms on each side of the splice into a 720-frame overlap. The exported samples in that window peak at −30.93 dBFS. Neither file contains a sample at full scale. No extra gain, denoising or compression was applied.
+The edit removes source time 4.750–5.580 s. The noBorrow join fades out the last 60 retained frames and fades in the next 60 (2.5 ms per side), using only retained samples. These 120 frames peak at −36.89 dBFS. Neither file contains a sample at full scale. No extra gain, denoising or compression was applied.
 
-We checked the exported WAV against an independent calculation of the overlapping cosine and sine gains. The maximum difference was below one 16-bit quantization step. The saved project reproduced the same clip plan, and undo restored the starting tokens. These checks cover one human reading and one manual edit. Listener judgments, live Gemini transcription and multi-speaker recording conditions remain separate tests.
+We checked the exported WAV against an independent calculation of the two independent, smooth fade envelopes. The maximum difference was below one 16-bit quantization step. The saved project reproduced the same clip plan, and undo restored the starting tokens. These checks cover one human reading and one manual edit. Listener judgments, live Gemini transcription and multi-speaker recording conditions remain separate tests.
 
 To repeat the export and the independent sample check, run this from the repository root after `npm ci` with Node.js 24. The script reads the supplied WAVs and leaves them unchanged.
 
@@ -45,21 +45,37 @@ assert.deepEqual(plan, buildPlan(open('edit.json'), track.duration))
 assert.deepEqual(edit(cut, { type: 'undo' }).tokens, words)
 const wav = await encodeWav(track.buffer, plan.clips)
 const bytes = Buffer.from(await wav.arrayBuffer())
-assert.deepEqual(bytes, read('after.wav'))
 assert.equal(bytes.length, 44 + 217680 * 2)
+assert.equal(plan.clips[1].noBorrow, true)
+const seam = 114000, right = 133920, h = 60
+const original = read('before.wav')
+const pcm = original.indexOf('data') + 8
+const muted = Buffer.from(original)
+muted.fill(0, pcm + seam * 2, pcm + right * 2)
+const control = await makeTrack(new File([muted], 'muted.wav', { type: 'audio/wav' }))
+const silent = await encodeWav(control.buffer, plan.clips)
+assert.ok(bytes.equals(Buffer.from(await silent.arrayBuffer())))
+control.buffer.dispose?.()
 
-const [x] = await track.buffer.read(0, track.buffer.length)
-const seam = 114000, right = 133920, h = 360
+// Integrate a ramp / plateau / ramp velocity profile over the retained frames.
 let error = 0, peak = 0
-for (let i = -h; i < h; i++) {
-  const angle = (i + h) * Math.PI / (2 * (2 * h - 1))
-  const expected = x[seam + i] * Math.cos(angle) + x[right + i] * Math.sin(angle)
-  const actual = bytes.readInt16LE(44 + (seam + i) * 2)
-  error = Math.max(error, Math.abs(actual - expected * 32768))
-  peak = Math.max(peak, Math.abs(actual))
+for (let i = 0; i < 217680; i++) {
+  const distance = i < seam ? seam - i : i - seam + 1
+  const u = Math.min(1, distance / (h + 1))
+  const gain = u < 0.25 ? 8*u*u/3 : u > 0.75 ? 1 - 8*(1-u)**2/3 : (8*u-1)/6
+  const frame = i < seam ? i : right + i - seam
+  const sample = original.readInt16LE(pcm + frame * 2) / 32768
+  const expected = sample * gain * (sample < 0 ? 32768 : 32767)
+  const actual = bytes.readInt16LE(44 + i * 2)
+  assert.equal(actual, Math.round(expected) || 0)
+  error = Math.max(error, Math.abs(actual - expected))
+  if (distance <= h) peak = Math.max(peak, Math.abs(actual))
 }
 assert.ok(error < 1)
-console.log({ seconds: plan.total, error, peakDbFS: 20 * Math.log10(peak / 32768) })
+const peakDbFS = 20 * Math.log10(peak / 32768)
+assert.equal(peakDbFS.toFixed(2), '-36.89')
+assert.ok(bytes.equals(read('after.wav')))
+console.log({ seconds: plan.total, error, peakDbFS })
 track.buffer.dispose?.()
 JS
 ```
@@ -70,11 +86,11 @@ The audio and accompanying timing data in this example are available under [Crea
 
 - **Reading** by John Rose for [LibriVox, Oscar Wilde’s *Reviews*, chapter 35](https://librivox.org/reviews-by-oscar-wilde/).
 - **Corpus** by Vassil Panayotov with the assistance of Daniel Povey, [LibriSpeech ASR corpus, OpenSLR 12](https://www.openslr.org/12), clean development set, utterance `1272-128104-0003`. The [individual FLAC](https://huggingface.co/kehanlu/interspeech-tutorial/blob/main/samples/1272-128104-0003.flac) and [transcription](https://huggingface.co/kehanlu/interspeech-tutorial/blob/main/samples/samples.json) were retrieved from Kehan Lu’s tutorial mirror. FLAC SHA-256 is `60d72657439cd3092fc2313efe0fabd31f0cd2f28f8ca46a21380c290b2e031d`.
-- **Changes** by WordCut contributors. The original 16 kHz FLAC was resampled to 24 kHz mono PCM for the player. PocketSphinx 5.0.4 aligned the reference transcript at 10 ms resolution. We normalized punctuation, added a pronunciation for “Leighton’s” and moved the boundary before “after” from 4.77 to 4.75 s after examining the waveform. B removes two words and mixes the join with WordCut. The timestamps are estimates.
+- **Changes** by WordCut contributors. The original 16 kHz FLAC was resampled to 24 kHz mono PCM for the player. PocketSphinx 5.0.4 aligned the reference transcript at 10 ms resolution. We normalized punctuation, added a pronunciation for “Leighton’s” and moved the boundary before “after” from 4.77 to 4.75 s after examining the waveform. B removes two words and fades the retained audio at the join. The timestamps are estimates.
 
 ## 中文试听说明
 
-[点此对听真人朗读](https://zzgtylor.github.io/WordCut/voice/)。先听 A，再听 B，注意 “Greek” 的尾音与 “and” 前的呼吸。手动删除 “after all” 后，原录音从 9.90 秒缩短至 9.07 秒，保留了 0.48 秒的停顿。将原始 WAV 与逐词 JSON 一起导入可自行剪辑，换成工程 JSON 则能查看已有剪点。该样本采用本地强制对齐，未调用 Gemini。音频及配套时间数据遵循上面的 CC BY 4.0 许可。
+[点此对听真人朗读](https://zzgtylor.github.io/WordCut/voice/)。先听 A，再听 B，注意 “Greek” 的尾音与 “and” 前的呼吸。手动删除 “after all” 后，原录音从 9.90 秒缩短至 9.07 秒，保留了 0.48 秒的停顿。剪口两侧各用保留区的 60 帧（2.5 毫秒）淡出和淡入，峰值为 −36.89 dBFS。将原始 WAV 与逐词 JSON 一起导入可自行剪辑，换成工程 JSON 则能查看已有剪点。该样本采用本地强制对齐，未调用 Gemini。音频及配套时间数据遵循上面的 CC BY 4.0 许可。
 
 ## Blind listening with matched playback levels
 

@@ -9,6 +9,7 @@ import {
   type Edit,
   type Token,
 } from './edl'
+import { sequenceLength } from './sequence'
 import type { AudioSource } from './source'
 import type { WordReview } from './wordEdits'
 
@@ -94,9 +95,11 @@ async function quietGaps(
   source: AudioSource,
   keep: number,
   signal?: AbortSignal,
+  onUnverified?: () => void,
 ) {
   const margin = Math.max(0, keep / 2 - LONG_FADE)
   const verified: number[] = []
+  let unverified = false
   next: for (const [n, group] of groups.entries()) {
     // Yield periodically even if all PCM is already in memory.
     if (n && n % 16 === 0) await new Promise((resolve) => setTimeout(resolve, 0))
@@ -107,7 +110,10 @@ async function quietGaps(
       const from = t.start + (left ? 0 : margin)
       const to = t.end - (right ? 0 : margin)
       const peaks = await readEnvelope(source, from, to, 1, signal)
-      if (!peaks) continue next
+      if (!peaks) {
+        unverified = true
+        continue next
+      }
       // Upsampling can produce an inter-sample peak just beyond a word.
       // Allow one isolated 1 ms bin per dropped edge. Further into the
       // pause even a single quiet syllable on another channel vetoes it.
@@ -128,6 +134,7 @@ async function quietGaps(
     }
     verified.push(...group)
   }
+  if (unverified) onUnverified?.()
   return verified
 }
 
@@ -140,6 +147,7 @@ export function planPauseEdit(
   source: AudioSource,
   settings: PauseSettings = defaultPauses,
   signal?: AbortSignal,
+  onUnverified?: () => void,
 ): DeleteEdit | Promise<DeleteEdit> {
   const plain: DeleteEdit = { type: 'toggle', indices }
   const { tokens } = doc
@@ -160,7 +168,8 @@ export function planPauseEdit(
   const dropped = new Set(indices)
   const groups = seams(doc, dropped, settings)
   if (!groups.length) return plain
-  return quietGaps(groups, tokens, dropped, source, settings.keep, signal).then((gaps): DeleteEdit => {
+  return quietGaps(groups, tokens, dropped, source, settings.keep, signal, onUnverified).then(
+    (gaps): DeleteEdit => {
     if (!gaps.length) return plain
     const next = tokens.slice()
     for (const i of dropped) next[i] = { ...tokens[i], deleted: true }
@@ -185,14 +194,26 @@ export async function withWordPauses(
   source: AudioSource,
   settings: PauseSettings = defaultPauses,
   signal?: AbortSignal,
+  onUnverified?: () => void,
 ): Promise<WordReview> {
   if (!review.removed || review.moved) return review
-  const indices = review.next.tokens.flatMap((t, i) => (t.deleted && !doc.tokens[i].deleted ? [i] : []))
-  const action = await planPauseEdit(doc, indices, source, settings, signal)
+  const indices =
+    review.dropped ??
+    review.next.tokens.flatMap((t, i) => (t.deleted && !doc.tokens[i]?.deleted ? [i] : []))
+  if (!indices.length) return review
+  const fresh = new Set(indices)
+  const extraGuards = new Set(review.mergedGuards)
+  const beforeCut: Arrangement = {
+    ...review.next,
+    tokens: review.next.tokens.map((t, i) =>
+      fresh.has(i) ? { ...t, deleted: false } : extraGuards.has(i) ? { ...t, unsure: true } : t,
+    ),
+  }
+  const action = await planPauseEdit(beforeCut, indices, source, settings, signal, onUnverified)
   if (action.type === 'toggle') return review
   const tokens = review.next.tokens.slice()
   for (const i of action.gaps) tokens[i] = action.document.tokens[i]
-  const plan = buildPlan(tokens, source.duration)
+  const plan = buildPlan(tokens, sequenceLength(review.next.sequence))
   return {
     ...review,
     next: { ...review.next, tokens },

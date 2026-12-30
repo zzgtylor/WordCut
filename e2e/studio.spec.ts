@@ -12,49 +12,68 @@ test('cloud engine renders the exact public human speech edit and rejects differ
   test.skip(process.env.WORDCUT_CLOUD !== '1', 'The isolated remote engine only ships with a cloud build.')
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
+  const bytes = await readFile('public/voice/before.wav')
+  const file = new File([bytes], 'before.wav', { type: 'audio/wav' })
+  const legacy = await readFile('public/voice/edit.json', 'utf8')
+  const project = JSON.parse(legacy)
+  expect(project.version).toBe(2)
+  const hash = (file: Buffer) => createHash('sha256').update(file).digest('hex')
+  expect(hash(bytes)).toBe(project.audio.sha256)
+  const track = { file, name: file.name, title: project.title, hash: hash(bytes), duration: 9.9 } as Track
+  const { tokens } = openDocument(project, track)
+  const input = remoteEdit(track, tokens, 'wav', 480)
+  const documentText = await input.files[0].text()
+  const clean = JSON.parse(documentText)
+  expect(clean.version).toBe(5)
+  expect(clean.title).toBe('')
+  expect(clean.tokens).toHaveLength(tokens.length)
+  for (const token of clean.tokens) {
+    expect(token.speaker).toBe('1')
+    expect(token.text).toBe(token.kind === 'word' ? 'x' : '')
+  }
+  for (const privateText of [file.name, project.title, 'John Rose', 'Greek', 'after'])
+    expect(documentText).not.toContain(privateText)
   await page.goto('./render.html')
-  const body = await page.evaluate(async () => {
-    const renderer = (window as any).wordcutRender
-    if (!renderer) throw Error('Cloud engine not published')
-    const input = await Promise.all(
-      ['./voice/edit.json', './voice/before.wav'].map(
-        async (path) => new Uint8Array(await (await fetch(path)).arrayBuffer()),
-      ),
-    )
-    const send = async (b: Uint8Array) => {
-      for (let i = 0; i < b.length; i += 256 * 1024) {
-        const data = (b.subarray(i, i + 256 * 1024) as any).toBase64()
-        const r = await renderer.write(data)
-        if (r.error) throw Error(r.error)
+  const body = await page.evaluate(
+    async ({ request, documentText, legacy }) => {
+      const renderer = (window as any).wordcutRender
+      if (!renderer) throw Error('Cloud engine not published')
+      const source = new Uint8Array(await (await fetch('./voice/before.wav')).arrayBuffer())
+      const input = [new TextEncoder().encode(documentText), source]
+      const send = async (b: Uint8Array) => {
+        for (let i = 0; i < b.length; i += 256 * 1024) {
+          const data = (b.subarray(i, i + 256 * 1024) as any).toBase64()
+          const r = await renderer.write(data)
+          if (r.error) throw Error(r.error)
+        }
       }
-    }
-    const request = {
-      task: 'render',
-      format: 'wav',
-      resolution: 480,
-      files: [
-        { bytes: input[0].length, ext: 'json' },
-        { bytes: input[1].length, ext: 'wav' },
-      ],
-    }
-    await renderer.init(request)
-    for (const bytes of input) await send(bytes)
-    const check = await renderer.prepare()
-    if (check.error) throw Error(check.error)
-    const { data: size, error } = await renderer.finish()
-    if (error) throw Error(error)
-    const parts: string[] = []
-    for (let i = 0; i < size; i += 256 * 1024) parts.push((await renderer.read()).data)
-    input[1][800] ^= 1
-    await renderer.init(request)
-    for (const bytes of input) await send(bytes)
-    const mismatch = (await renderer.prepare()).error
-    return { parts, mismatch }
-  })
+      const old = new TextEncoder().encode(legacy)
+      await renderer.init({ ...request, files: [{ ext: 'json', bytes: old.length }, request.files[1]] })
+      await send(old)
+      await send(source)
+      const rejected = (await renderer.prepare()).error
+      await renderer.init(request)
+      for (const bytes of input) await send(bytes)
+      const check = await renderer.prepare()
+      if (check.error) throw Error(check.error)
+      const { data: size, error } = await renderer.finish()
+      if (error) throw Error(error)
+      const parts: string[] = []
+      for (let i = 0; i < size; i += 256 * 1024) parts.push((await renderer.read()).data)
+      input[1][800] ^= 1
+      await renderer.init(request)
+      for (const bytes of input) await send(bytes)
+      const mismatch = (await renderer.prepare()).error
+      return { parts, mismatch, rejected }
+    },
+    { request: input.request, documentText, legacy },
+  )
+  expect(body.rejected).toBe('protocol')
   const got = Buffer.concat(body.parts.map((b: string) => Buffer.from(b, 'base64')))
   const reference = await readFile('public/voice/after.wav')
   expect(got.length).toBe(reference.length)
-  const hash = (file: Buffer) => createHash('sha256').update(file).digest('hex')
+  expect(reference.length).toBe(435404)
+  expect(hash(reference)).toBe('49655aaa91ed3c03b91fe261f83bba2e384c013a288f7ba6a627bc311df77b3c')
   // Re-open the same project through the editor, independently of the cloud API.
   await page.goto('./')
   await button(page, 'Import').click()

@@ -254,3 +254,379 @@ test('a downloaded recovery file can be imported locally without reading arbitra
   await assert.rejects(readRecoveryFile(huge), /code-file/)
   assert.equal(log.length, count)
 })
+
+test('unsaved local edits defer cloud draft download until resolved, and backing up never drops a decrypted package or bypasses ImportDialog', async () => {
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { withLanguage } = await import('../src/i18n')
+  const { tokenize } = await import('../src/edl')
+  const { VaultDialog } = await import('../src/VaultDialog')
+  const { initialSwitchGuard, stepSwitchGuard } = await import('../src/SaveGuard')
+  const { request } = await space()
+  const signal = new AbortController().signal
+  const payload = new Blob(['recovered cloud zip package'])
+  const receipt = await saveDraft(payload, signal, noop, request())
+
+  let getCount = 0
+  const countedFetch: DraftFetch = async (path, init) => {
+    if ((init.method ?? 'GET') === 'GET') getCount++
+    return request(false)(path, init)
+  }
+
+  const tokens = tokenize([{ text: 'Hello', start: 0, end: 1, speaker: 'Host' }], 2)
+  const stubTrack = {
+    title: 'Local Unsaved Cut',
+    name: 'local.wav',
+    hash: 'a'.repeat(64),
+    duration: 2,
+    demo: false,
+    file: new File(['audio'], 'local.wav', { type: 'audio/wav' }),
+    buffer: {
+      sampleRate: 8000,
+      numberOfChannels: 1,
+      length: 16000,
+      duration: 2,
+      peaks: new Float32Array(8),
+      read: async () => [new Float32Array(0)],
+    },
+  }
+
+  const zhRead = withLanguage('zh', () =>
+    renderToStaticMarkup(
+      createElement(VaultDialog, {
+        track: stubTrack,
+        tokens,
+        connected: true,
+        unavailable: false,
+        hasUnsaved: true,
+        initialMode: 'read',
+        initialCode: receipt.code,
+        close: noop,
+        open: noop,
+      }),
+    ),
+  )
+  assert.match(zhRead, /未保存/)
+  const enRead = withLanguage('en', () =>
+    renderToStaticMarkup(
+      createElement(VaultDialog, {
+        track: stubTrack,
+        tokens,
+        connected: true,
+        unavailable: false,
+        hasUnsaved: true,
+        initialMode: 'read',
+        initialCode: receipt.code,
+        close: noop,
+        open: noop,
+      }),
+    ),
+  )
+  assert.match(enRead, /unsaved/i)
+  assert.equal(getCount, 0)
+
+  // Step 1: User clicks Decrypt while local edits are unsaved -> SaveGuard opens BEFORE any cloud download.
+  let step = stepSwitchGuard(initialSwitchGuard(), {
+    type: 'request-vault-decrypt',
+    code: receipt.code,
+    pending: true,
+  })
+  assert.equal(step.modal, 'guard')
+  assert.equal(step.state.switchTo, 'vault')
+  assert.equal(step.state.vault.code, receipt.code)
+  assert.equal(getCount, 0)
+
+  // Step 2: User clicks Back up JSON in SaveGuard -> opens ExportDialog without losing recovery code or target.
+  step = stepSwitchGuard(step.state, { type: 'start-backup' })
+  assert.equal(step.modal, 'export')
+  assert.equal(step.state.backup, true)
+  assert.equal(step.state.switchTo, 'vault')
+  assert.equal(step.state.vault.code, receipt.code)
+
+  // Cancelling ExportDialog returns to SaveGuard instead of losing the pending restore.
+  const cancelledExport = stepSwitchGuard(step.state, { type: 'cancel-export' })
+  assert.equal(cancelledExport.modal, 'guard')
+  assert.equal(cancelledExport.state.switchTo, 'vault')
+  assert.equal(cancelledExport.state.vault.code, receipt.code)
+
+  // Completing the backup approves the guard and resumes VaultDialog with autoRead.
+  step = stepSwitchGuard(step.state, { type: 'finish-backup' })
+  assert.equal(step.modal, 'vault')
+  assert.equal(step.state.guardApproved, true)
+  assert.equal(step.state.vault.code, receipt.code)
+  assert.equal(step.state.vault.autoRead, true)
+
+  // VaultDialog now downloads & decrypts ONCE, then stages the file for ImportDialog user confirmation.
+  step = stepSwitchGuard(step.state, { type: 'vault-read-started' })
+  const decrypted = await readDraft(step.state.vault.code, signal, noop, countedFetch)
+  assert.equal(getCount, 1)
+  step = stepSwitchGuard(step.state, {
+    type: 'stage-import',
+    files: [decrypted],
+    device: true,
+    recovered: true,
+    pending: true,
+  })
+  assert.equal(step.modal, 'import')
+  assert.equal(step.device, true)
+  assert.equal(step.state.stagedImport?.files[0], decrypted)
+
+  // Step 3: Even if a new edit makes pending=true AFTER decryption, backing up JSON or cancelling SaveGuard never drops the decrypted package or causes a second download.
+  step = stepSwitchGuard(step.state, { type: 'edit-made' })
+  step = stepSwitchGuard(step.state, {
+    type: 'stage-import',
+    files: [decrypted],
+    device: true,
+    recovered: true,
+    pending: true,
+  })
+  assert.equal(step.modal, 'guard')
+  step = stepSwitchGuard(step.state, { type: 'start-backup' })
+  assert.equal(step.modal, 'export')
+  assert.equal(step.state.stagedImport?.files[0], decrypted)
+  assert.equal(step.state.recoveredDraft, decrypted)
+
+  const afterBackup = stepSwitchGuard(step.state, { type: 'finish-backup' })
+  assert.equal(afterBackup.modal, 'import')
+  assert.equal(afterBackup.state.stagedImport?.files[0], decrypted)
+  assert.equal(getCount, 1)
+
+  const afterCancel = stepSwitchGuard(step.state, { type: 'cancel-guard' })
+  assert.equal(afterCancel.state.recoveredDraft, decrypted)
+  const recoveredHtml = withLanguage('en', () =>
+    renderToStaticMarkup(
+      createElement(VaultDialog, {
+        track: stubTrack,
+        tokens,
+        connected: true,
+        unavailable: false,
+        initialMode: 'read',
+        recovered: afterCancel.state.recoveredDraft,
+        close: noop,
+        open: noop,
+      }),
+    ),
+  )
+  assert.match(recoveredHtml, /decrypted draft/i)
+  assert.equal(getCount, 1)
+})
+
+test('checkedDraft and VaultDialog migrate only portable named versions for active sources, never upload unused media, and surface clear scope notes', async () => {
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { withLanguage } = await import('../src/i18n')
+  const { tokenize } = await import('../src/edl')
+  const { fromTrack } = await import('../src/sequence')
+  const { openDocument, fingerprint } = await import('../src/project')
+  const { checkedDraft } = await import('../src/cloudProject')
+  const { packProject, unpackProject } = await import('../src/projectPackage')
+  const { versionFor } = await import('../src/studio')
+  const { VaultDialog } = await import('../src/VaultDialog')
+  const { request } = await space()
+  const signal = new AbortController().signal
+
+  const unusedFile = new File(['unused historical take'], 'unused.wav', { type: 'audio/wav' })
+  const activeFile = new File(['kept active interview'], 'active.wav', { type: 'audio/wav' })
+  const unusedHash = await fingerprint(unusedFile)
+  const activeHash = await fingerprint(activeFile)
+
+  const buffer = {
+    sampleRate: 8000,
+    numberOfChannels: 1,
+    length: 16000,
+    duration: 2,
+    peaks: new Float32Array(8),
+    read: async () => [new Float32Array(0)],
+  }
+  const unusedTrack = {
+    title: 'Unused',
+    name: unusedFile.name,
+    hash: unusedHash,
+    duration: 2,
+    demo: false,
+    file: unusedFile,
+    buffer,
+  }
+  const activeTrack = {
+    title: 'Active',
+    name: activeFile.name,
+    hash: activeHash,
+    duration: 2,
+    demo: false,
+    file: activeFile,
+    buffer,
+  }
+  const tokens = tokenize([{ text: 'Kept', start: 0, end: 1.5, speaker: 'Host' }], 2)
+  const editedTrack = {
+    ...unusedTrack,
+    title: 'Cloud Interview',
+    assets: [unusedTrack, activeTrack],
+    sequence: [{ asset: 1, start: 0, end: 2 }],
+  }
+  const portableVersion = {
+    name: 'Tight intro',
+    createdAt: 1000,
+    hashes: [activeHash],
+    document: fromTrack(tokens, 2),
+  }
+  const omittedVersion = {
+    name: 'With old take',
+    createdAt: 900,
+    hashes: [unusedHash, activeHash],
+    document: {
+      tokens,
+      sequence: [
+        { asset: 0, start: 0, end: 1 },
+        { asset: 1, start: 0, end: 1 },
+      ],
+    },
+  }
+
+  const checked = checkedDraft(editedTrack, tokens, [portableVersion, omittedVersion])
+  assert.deepEqual(checked.assets, [activeTrack])
+  assert.deepEqual(
+    checked.portable.map((v) => v.name),
+    ['Tight intro'],
+  )
+  assert.deepEqual(
+    checked.omitted.map((v) => v.name),
+    ['With old take'],
+  )
+
+  const zip = await packProject(
+    checked.document,
+    checked.assets.map((t) => t.file),
+    signal,
+  )
+  const receipt = await saveDraft(zip, signal, noop, request())
+  const downloaded = await readDraft(receipt.code, signal, noop, request(false))
+  const unpacked = await unpackProject(downloaded, signal)
+  assert.deepEqual(
+    unpacked.map((f) => f.name),
+    ['project.wordcut.json', 'active.wav'],
+  )
+  const reopened = openDocument(JSON.parse(await unpacked[0].text()), activeTrack)
+  assert.equal(reopened.versions?.length, 1)
+  assert.equal(reopened.versions?.[0].name, 'Tight intro')
+  assert.deepEqual(versionFor(reopened.versions![0], [activeTrack]).tokens, tokens)
+
+  const zhSave = withLanguage('zh', () =>
+    renderToStaticMarkup(
+      createElement(VaultDialog, {
+        track: editedTrack,
+        tokens,
+        versions: [portableVersion, omittedVersion],
+        connected: true,
+        unavailable: false,
+        close: noop,
+        open: noop,
+      }),
+    ),
+  )
+  assert.match(zhSave, /包含 1 个历史版本/)
+  assert.match(zhSave, /1 个版本.*仅留在本机/)
+
+  const enSave = withLanguage('en', () =>
+    renderToStaticMarkup(
+      createElement(VaultDialog, {
+        track: editedTrack,
+        tokens,
+        versions: [portableVersion, omittedVersion],
+        connected: true,
+        unavailable: false,
+        close: noop,
+        open: noop,
+      }),
+    ),
+  )
+  assert.match(enSave, /Includes 1 saved version/)
+  assert.match(enSave, /1 referencing other unbundled media stays on this device/)
+})
+
+test('closing a switch consumes consent even without a new edit', async () => {
+  const { initialSwitchGuard, stepSwitchGuard } = await import('../src/SaveGuard')
+  for (const target of ['import', 'drafts', 'vault'] as const) {
+    const guard = stepSwitchGuard(
+      initialSwitchGuard(),
+      target === 'vault'
+        ? { type: 'request-vault-decrypt', code: 'draft', pending: true }
+        : { type: 'request-switch', target, pending: true },
+    )
+    assert.equal(guard.modal, 'guard')
+    const backup = stepSwitchGuard(guard.state, { type: 'start-backup' })
+    assert.equal(stepSwitchGuard(backup.state, { type: 'cancel-export' }).modal, 'guard')
+    for (const approved of [
+      stepSwitchGuard(guard.state, { type: 'discard-unsaved' }),
+      stepSwitchGuard(backup.state, { type: 'finish-backup' }),
+    ]) {
+      assert.equal(approved.modal, target)
+      for (const type of ['close-modal', 'cancel-guard', 'cancel-export'] as const) {
+        const closed = stepSwitchGuard(approved.state, { type })
+        assert.equal(closed.modal, null)
+        assert.equal(closed.state.guardApproved, false)
+        for (const next of ['drafts', 'import'] as const) {
+          assert.equal(
+            stepSwitchGuard(closed.state, {
+              type: 'request-switch',
+              target: next,
+              pending: true,
+            }).modal,
+            'guard',
+          )
+        }
+      }
+    }
+  }
+})
+
+test('only a vault continuation can consume switch approval, exactly once', async () => {
+  const { initialSwitchGuard, stepSwitchGuard } = await import('../src/SaveGuard')
+  const request = { type: 'request-vault-decrypt', code: 'draft', pending: true } as const
+  const guard = stepSwitchGuard(initialSwitchGuard(), request)
+  const approved = stepSwitchGuard(guard.state, { type: 'discard-unsaved' }).state
+  const changed = stepSwitchGuard(approved, { type: 'set-vault-code', code: 'different' })
+  assert.equal(changed.state.guardApproved, false)
+  const stage = {
+    type: 'stage-import' as const,
+    files: [new File(['x'], 'x.json')],
+    device: true,
+    pending: true,
+  }
+  assert.equal(stepSwitchGuard(approved, stage).modal, 'guard')
+  assert.equal(stepSwitchGuard(approved, request).modal, 'guard')
+  assert.equal(
+    stepSwitchGuard(approved, { type: 'request-switch', target: 'drafts', pending: true }).modal,
+    'guard',
+  )
+  const opened = stepSwitchGuard(approved, { ...stage, recovered: true })
+  assert.equal(opened.modal, 'import')
+  assert.equal(opened.state.guardApproved, false)
+  assert.equal(stepSwitchGuard(opened.state, { ...stage, recovered: true }).modal, 'guard')
+})
+
+test('a different vault read cannot authorize a previously staged draft', async () => {
+  const { initialSwitchGuard, stepSwitchGuard } = await import('../src/SaveGuard')
+  const draft = new File(['A'], 'draft.zip')
+  const resume = { type: 'stage-import' as const, files: [draft], device: true, recovered: true, pending: true }
+  const request = { type: 'request-vault-decrypt', code: 'B', pending: true } as const
+  const guard = stepSwitchGuard({ ...initialSwitchGuard(), recoveredDraft: draft }, request)
+  const backup = stepSwitchGuard(guard.state, { type: 'start-backup' })
+  for (const approval of [
+    stepSwitchGuard(guard.state, { type: 'discard-unsaved' }),
+    stepSwitchGuard(backup.state, { type: 'finish-backup' }),
+  ]) {
+    const reading = stepSwitchGuard(approval.state, { type: 'vault-read-started' })
+    assert.equal(stepSwitchGuard(reading.state, resume).modal, 'guard')
+    for (const action of [
+      { type: 'vault-read-failed' },
+      { type: 'close-modal' },
+      { type: 'set-vault-code', code: 'C' },
+    ] as const) {
+      const stopped = stepSwitchGuard(reading.state, action).state
+      assert.equal(stopped.guardApproved, false)
+      assert.equal(stopped.recoveredDraft, draft)
+      assert.equal(stepSwitchGuard(stopped, request).modal, 'guard')
+      assert.equal(stepSwitchGuard(stopped, resume).modal, 'guard')
+    }
+  }
+})

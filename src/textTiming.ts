@@ -110,7 +110,7 @@ export function selectionIssue(doc: Arrangement, a: number, b: number) {
       t.mediaOnly ||
       t.protected ||
       t.trim ||
-      t.reviewBefore ||
+      (i > a && t.reviewBefore) ||
       t.keep !== undefined ||
       t.waveCut ||
       t.speaker !== tokens[a].speaker ||
@@ -369,6 +369,7 @@ export function applyTiming(doc: Arrangement, a: number, b: number, parts: Part[
       ...(initial[i].chapter ? { chapter:initial[i].chapter } : {}),
       ...(initial[i].unsure ? { unsure: true } : {}),
       ...(!i && first.breakBefore ? { breakBefore: true } : {}),
+      ...(!i && first.reviewBefore ? { reviewBefore: true } : {}),
       ...(!i && first.leadIn ? { leadIn: first.leadIn } : {}),
     }
   })

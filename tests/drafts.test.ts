@@ -1158,3 +1158,272 @@ test('rounding at a classification threshold cannot change a saved edit on the n
     assert.equal(twice.tokens.at(-1)?.protected, true)
   }
 })
+
+test('emergencyBackupData captures unverified edits when pendingHash is incomplete or failed, openDocument rejects it, and relinkEmergencyBackup verifies SHA-256, byte size and duration', async () => {
+  const { encodeWav } = await import('../src/wav')
+  const { emergencyBackupData, relinkEmergencyBackup } = await import('../src/project')
+
+  const makePcmSource = (duration: number, channels: number, sampleRate = 24000) => ({
+    sampleRate,
+    numberOfChannels: channels,
+    length: Math.round(duration * sampleRate),
+    duration,
+    peaks: new Float32Array(),
+    read: async (from: number, to: number) =>
+      Array.from({ length: channels }, () => new Float32Array(to - from).fill(0.15)),
+  })
+
+  const wavBlob = await encodeWav(makePcmSource(5, 1, 24000), [{ start: 0, end: 5 }])
+  const originalFile = new File([wavBlob], 'field-recording.wav', { type: 'audio/wav' })
+  const failedPending = Promise.reject(new Error('digest worker crashed'))
+  void failedPending.catch(() => {})
+
+  const unverifiedTrack: Track = {
+    file: originalFile,
+    name: originalFile.name,
+    title: 'Emergency Interview',
+    hash: '',
+    pendingHash: failedPending,
+    duration: 5,
+    demo: false,
+    buffer: makePcmSource(5, 1, 24000),
+  }
+
+  const edited = edit(
+    edit(
+      edit(history(), { type: 'rename', from: 'A', to: 'Reporter' }),
+      { type: 'correct', index: 0, to: 'Confirmed' },
+    ),
+    { type: 'toggle', indices: [2] },
+  )
+
+  // Normal hash-bound backup cannot run without a verified hash.
+  assert.throws(() => projectData(unverifiedTrack, edited.tokens), /校验|verification/i)
+
+  const backupJson = emergencyBackupData(unverifiedTrack, edited)
+  const parsed = JSON.parse(backupJson)
+  assert.equal(parsed.format, 'wordcut-emergency-backup')
+  assert.equal(parsed.unverified, true)
+  assert.equal(parsed.title, 'Emergency Interview')
+  assert.deepEqual(parsed.media, {
+    name: 'field-recording.wav',
+    size: originalFile.size,
+    duration: 5,
+  })
+
+  const realHash = await fingerprint(originalFile)
+  // openDocument must NEVER accept an unverified emergency backup as a normal EDL project.
+  assert.throws(
+    () => openDocument(parsed, { ...unverifiedTrack, hash: realHash, pendingHash: undefined }),
+    /紧急备份|emergency backup/i,
+  )
+
+  // relinkEmergencyBackup requires user-selected media and verifies byte size, decodability, duration (<= 0.05s) and arrangement.
+  await assert.rejects(relinkEmergencyBackup(backupJson, []), /原始|original/i)
+  const wrongSize = new File([wavBlob, 'extra'], originalFile.name, { type: 'audio/wav' })
+  await assert.rejects(relinkEmergencyBackup(backupJson, [wrongSize]), /大小|size/i)
+  const sameSizeGarbage = new File([new Uint8Array(originalFile.size)], originalFile.name, {
+    type: 'audio/wav',
+  })
+  await assert.rejects(relinkEmergencyBackup(backupJson, [sameSizeGarbage]))
+
+  // Same byte size (2.5s stereo 24kHz 16-bit == 5.0s mono 24kHz 16-bit), valid WAV, but wrong duration!
+  const sameSizeHalfDurationBlob = await encodeWav(makePcmSource(2.5, 2, 24000), [{ start: 0, end: 2.5 }])
+  const sameSizeWrongDuration = new File([sameSizeHalfDurationBlob], originalFile.name, {
+    type: 'audio/wav',
+  })
+  assert.equal(sameSizeWrongDuration.size, originalFile.size)
+  await assert.rejects(
+    relinkEmergencyBackup(backupJson, [sameSizeWrongDuration]),
+    /时长|duration|0\.05/i,
+  )
+
+  // Tampered token timestamps outside media bounds are rejected by validateArrangement.
+  const tampered = structuredClone(parsed)
+  tampered.tokens[0].end = 99
+  await assert.rejects(relinkEmergencyBackup(tampered, [originalFile]))
+
+  const other = makePcmSource(5, 1)
+  other.read = async (from, to) => [new Float32Array(to - from).fill(-0.15)]
+  const different = new File([await encodeWav(other, [{ start: 0, end: 5 }])], originalFile.name)
+  assert.equal(different.size, originalFile.size)
+  assert.notEqual(await fingerprint(different), realHash)
+  await assert.rejects(relinkEmergencyBackup(parsed, [different]), /指纹|fingerprint/i)
+  await assert.rejects(relinkEmergencyBackup(parsed, [originalFile]), /指纹|fingerprint/i)
+
+  const { fingerprintEmergencyBackup } = await import('../src/project')
+  const verified = JSON.parse(await fingerprintEmergencyBackup(unverifiedTrack, edited))
+  assert.equal(verified.media.sha256, realHash)
+  assert.equal(verified.assets[0].sha256, realHash)
+  const conflict = structuredClone(verified)
+  conflict.media.sha256 = await fingerprint(different)
+  await assert.rejects(relinkEmergencyBackup(conflict, [originalFile]))
+  await assert.rejects(relinkEmergencyBackup(verified, [different]))
+  const renamed = new File([originalFile], 'renamed.wav', { type: 'audio/wav' })
+  const relinked = await relinkEmergencyBackup(verified, [renamed])
+  try {
+    assert.equal(relinked.track.hash, realHash)
+    assert.equal(relinked.track.pendingHash, undefined)
+    assert.equal(relinked.track.title, 'Emergency Interview')
+    assert.deepEqual(relinked.tokens, edited.tokens)
+    assert.deepEqual(relinked.history?.tokens, edited.tokens)
+    const promoted = JSON.parse(projectData(relinked.track, relinked.tokens))
+    assert.equal(promoted.format, 'wordcut-edl')
+    assert.deepEqual(openDocument(promoted, relinked.track).tokens, edited.tokens)
+  } finally {
+    relinked.track.buffer.dispose?.()
+  }
+})
+
+async function mutateScript(id: string, update: (tokens: Record<string, unknown>[]) => void) {
+  await new Promise<void>((resolve, reject) => {
+    const req = indexedDB.open('wordcut-drafts', 1)
+    req.onerror = () => reject(req.error)
+    req.onsuccess = () => {
+      const db = req.result
+      const tx = db.transaction(['scripts'], 'readwrite')
+      const store = tx.objectStore('scripts')
+      const get = store.get(id)
+      get.onsuccess = () => {
+        const tokens = get.result as Record<string, unknown>[]
+        update(tokens)
+        store.put(tokens, id)
+      }
+      tx.oncomplete = () => {
+        db.close()
+        resolve()
+      }
+      tx.onerror = () => reject(tx.error)
+      tx.onabort = () => reject(tx.error)
+    }
+  })
+}
+
+test('tail reviewAfter survives v2 and v5 draft save, reopen, resave, and JSON backup', async () => {
+  const words = [
+    { start: 0, end: 1, text: 'a', speaker: 'A' },
+    { start: 4.1, end: 4.75, text: 'b', speaker: 'A', reviewAfter: true },
+  ]
+  const h = initial(tokenize(words, 5))
+  assert.equal(h.tokens.at(-2)?.reviewAfter, true)
+  assert.equal(h.tokens.at(-1)?.kind, 'pause')
+  assert.equal(h.tokens.at(-1)?.reviewBefore, true)
+
+  await saveDraft('tail-v2', 0, movie, h)
+  const reopenedV2 = await decodeAt('tail-v2', 5)
+  assert.deepEqual(reopenedV2.history, h)
+  assert.equal(reopenedV2.tokens.at(-2)?.reviewAfter, true)
+  const editedV2 = edit(reopenedV2.history, { type: 'rename', from: 'A', to: 'Host' })
+  await saveDraft('tail-v2', 1, movie, editedV2)
+  const resavedV2 = await decodeAt('tail-v2', 5)
+  assert.deepEqual(resavedV2.history, editedV2)
+  const backupV2 = JSON.parse(projectData(movie, resavedV2.tokens))
+  assert.equal(backupV2.version, 2)
+  assert.deepEqual(openDocument(backupV2, movie).tokens, resavedV2.tokens)
+
+  const doc = fromTrack(h.tokens, 5)
+  const structured = { ...h, sequence: doc.sequence }
+  const trackV5 = { ...movie, assets: [movie], sequence: doc.sequence }
+  await saveDraft('tail-v5', 0, trackV5, structured)
+  const reopenedV5 = await decodeAt('tail-v5', 5)
+  assert.deepEqual(reopenedV5.history, structured)
+  assert.equal(reopenedV5.tokens.at(-2)?.reviewAfter, true)
+  const editedV5 = edit(reopenedV5.history, { type: 'toggle', indices: [0] })
+  await saveDraft('tail-v5', 1, trackV5, editedV5)
+  const resavedV5 = await decodeAt('tail-v5', 5)
+  assert.deepEqual(resavedV5.history, editedV5)
+  const backupV5 = JSON.parse(projectData({ ...trackV5, sequence: resavedV5.history.sequence }, resavedV5.tokens))
+  assert.equal(backupV5.version, 5)
+  assert.deepEqual(openDocument(backupV5, movie).tokens, resavedV5.tokens)
+  assert.equal(openDocument(backupV5, movie).tokens.at(-2)?.reviewAfter, true)
+})
+
+test('deleting a word before a reviewAfter tail keeps silence unshortened after draft reload', async () => {
+  const { planPauseEdit } = await import('../src/autoPause')
+  const silent = {
+    ...movie.buffer,
+    read: async (from: number, to: number) => [new Float32Array(to - from)],
+  }
+  const tokens = tokenize(
+    [
+      { start: 0, end: 1, text: 'Today', speaker: 'A' },
+      { start: 2.6, end: 2.9, text: 'um', speaker: 'A' },
+      { start: 2.9, end: 4.75, text: 'we', speaker: 'A', reviewAfter: true },
+    ],
+    5,
+  )
+  const h = initial(tokens)
+  const before = await planPauseEdit(fromTrack(h.tokens, 5), [2], silent)
+  assert.deepEqual(before, { type: 'toggle', indices: [2] })
+
+  await saveDraft('pause-v2', 0, movie, h)
+  const reopenedV2 = await decodeAt('pause-v2', 5)
+  assert.deepEqual(await planPauseEdit(fromTrack(reopenedV2.tokens, 5), [2], silent), before)
+
+  const doc = fromTrack(h.tokens, 5)
+  await saveDraft('pause-v5', 0, { ...movie, assets: [movie], sequence: doc.sequence }, { ...h, sequence: doc.sequence })
+  const reopenedV5 = await decodeAt('pause-v5', 5)
+  assert.deepEqual(
+    await planPauseEdit({ tokens: reopenedV5.tokens, sequence: reopenedV5.history.sequence! }, [2], silent),
+    before,
+  )
+})
+
+test('legacy drafts recover missing reviewAfter only for short reviewBefore tails', async () => {
+  const shortTail = initial(
+    tokenize(
+      [
+        { start: 0, end: 1, text: 'Today', speaker: 'A' },
+        { start: 2.6, end: 2.9, text: 'um', speaker: 'A' },
+        { start: 2.9, end: 4.75, text: 'we', speaker: 'A', reviewAfter: true },
+      ],
+      5,
+    ),
+  )
+  await saveDraft('legacy-short-tail', 0, movie, shortTail)
+  await mutateScript('legacy-short-tail', (tokens) => {
+    delete tokens[tokens.length - 2].reviewAfter
+  })
+  const recovered = await decodeAt('legacy-short-tail', 5)
+  assert.equal(recovered.tokens.at(-2)?.reviewAfter, true)
+  const backup = JSON.parse(projectData(movie, recovered.tokens))
+  assert.equal(backup.version, 2)
+  assert.deepEqual(openDocument(backup, movie).tokens, shortTail.tokens)
+
+  const longReviewTail = initial(
+    tokenize(
+      [
+        { start: 0, end: 1, text: 'a', speaker: 'A' },
+        { start: 3, end: 4, text: 'b', speaker: 'A', reviewAfter: true },
+      ],
+      5,
+    ),
+  )
+  assert.equal(longReviewTail.tokens.at(-2)?.reviewAfter, undefined)
+  assert.equal(longReviewTail.tokens.at(-1)?.reviewBefore, true)
+  await saveDraft('legacy-long-review', 0, movie, longReviewTail)
+  const reopenedLong = await decodeAt('legacy-long-review', 5)
+  assert.equal(reopenedLong.tokens.at(-2)?.reviewAfter, undefined)
+
+  const plainTail = initial(tokenize([{ start: 0, end: 4, text: 'a', speaker: 'A' }], 5))
+  await saveDraft('legacy-plain-tail', 0, movie, plainTail)
+  const reopenedPlain = await decodeAt('legacy-plain-tail', 5)
+  assert.equal(reopenedPlain.tokens.at(-2)?.reviewAfter, undefined)
+
+  const shortPlain = initial(
+    tokenize(
+      [
+        { start: 0, end: 1, text: 'a', speaker: 'A' },
+        { start: 4.1, end: 4.75, text: 'b', speaker: 'A', reviewAfter: true },
+      ],
+      5,
+    ),
+  )
+  await saveDraft('legacy-short-plain', 0, movie, shortPlain)
+  await mutateScript('legacy-short-plain', (tokens) => {
+    delete tokens[tokens.length - 2].reviewAfter
+    delete tokens[tokens.length - 1].reviewBefore
+  })
+  const reopenedShortPlain = await decodeAt('legacy-short-plain', 5)
+  assert.equal(reopenedShortPlain.tokens.at(-2)?.reviewAfter, undefined)
+})

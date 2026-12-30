@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import {
   Headphones,
   AudioWaveform,
@@ -9,12 +10,12 @@ import {
   ClipboardPaste,
   ClipboardPlus,
 } from 'lucide-react'
-import { tr } from './i18n'
+import { tr, type Language } from './i18n'
 import type { PauseSettings } from './autoPause'
 import { PauseSwitch } from './PauseSwitch'
 import type { DialogName } from './Dialogs'
 export type ClipOperation = 'cut' | 'copy' | 'paste' | 'after'
-export function EditBar({
+export const EditBar = memo(function EditBar({
   autoPause,
   setAutoPause,
   pauses,
@@ -25,6 +26,7 @@ export function EditBar({
   operate,
   locked,
 }: {
+  locale?: Language
   autoPause: boolean
   setAutoPause: (value: boolean) => void
   pauses: PauseSettings
@@ -118,4 +120,4 @@ export function EditBar({
       )}
     </div>
   )
-}
+})

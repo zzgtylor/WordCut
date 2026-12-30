@@ -11,9 +11,9 @@ import {
 } from 'lucide-react'
 import { Modal } from './Modal'
 import { tr } from './i18n'
-import { type Track } from './project'
-import { activeSources, canArchive, checkedDraft } from './cloudProject'
-import { type Token } from './edl'
+import { versionScopeNote, type Track } from './project'
+import { activeSources, canArchive, checkedDraft, cloudVersionScope } from './cloudProject'
+import { type SavedCut, type Token } from './edl'
 import { packProject } from './projectPackage'
 import { saveAs } from './Dialogs'
 import { DRAFT_LIMIT } from './draftProtocol'
@@ -22,8 +22,18 @@ import { readRecoveryFile, saveDraft, readDraft, deleteDraft, details } from './
 type Props = {
   track: Track
   tokens: Token[]
+  versions?: SavedCut[]
   connected: boolean
   unavailable: boolean
+  hasUnsaved?: boolean
+  requestGuard?: (code: string) => void
+  initialMode?: 'save' | 'read'
+  initialCode?: string
+  autoRead?: boolean
+  onAutoReadStart?: () => void
+  onReadFailed?: () => void
+  recovered?: File | null
+  onCodeChange?: (code: string) => void
   close: () => void
   open: (project: File) => void
 }
@@ -76,14 +86,32 @@ function errorLabel(error: unknown) {
       )
   }
 }
-export function VaultDialog({ track, tokens, connected, unavailable, close, open }: Props) {
-  const [choice, setMode] = useState<'save' | 'read'>(connected ? 'save' : 'read')
+export function VaultDialog({
+  track,
+  tokens,
+  versions,
+  connected,
+  unavailable,
+  hasUnsaved = false,
+  requestGuard,
+  initialMode,
+  initialCode = '',
+  autoRead = false,
+  onAutoReadStart,
+  onReadFailed,
+  recovered = null,
+  onCodeChange,
+  close,
+  open,
+}: Props) {
+  const [choice, setMode] = useState<'save' | 'read'>(initialMode ?? (connected ? 'save' : 'read'))
   const mode = connected ? choice : 'read'
   const [leaving, setLeaving] = useState(false)
+  const [includeVersions, setIncludeVersions] = useState(false)
   const [saved, setSaved] = useState(false)
   const copying = useRef(0)
   const picker = useRef<HTMLInputElement>(null)
-  const [code, setCode] = useState('')
+  const [code, setCode] = useState(initialCode)
   const [receipt, setReceipt] = useState<Awaited<ReturnType<typeof saveDraft>>>()
   const [notice, note] = useState('')
   const [error, warn] = useState('')
@@ -96,6 +124,12 @@ export function VaultDialog({ track, tokens, connected, unavailable, close, open
   const bytes = assets.reduce((sum, r) => sum + r.file.size, 0)
   const busy = progress !== undefined
   const locked = !canArchive(track, assets)
+  const versionScope = cloudVersionScope(track, versions)
+  const scopeNote = versionScopeNote(
+    versionScope.portable.length,
+    versionScope.omitted.length,
+    !!track.partial,
+  )
   const valid = (() => {
     try {
       return details(value)
@@ -103,6 +137,10 @@ export function VaultDialog({ track, tokens, connected, unavailable, close, open
       return null
     }
   })()
+  function changeCode(next: string) {
+    setCode(next)
+    onCodeChange?.(next)
+  }
   useEffect(
     () => () => {
       copying.current++
@@ -133,7 +171,7 @@ export function VaultDialog({ track, tokens, connected, unavailable, close, open
       if (action === 'save') {
         if (bytes > DRAFT_LIMIT) throw Error('limit')
         update(tr('整理当前剪辑', 'Packaging this cut'))
-        const checked = checkedDraft(track, tokens)
+        const checked = checkedDraft(track, tokens, includeVersions ? versionScope.portable : [])
         const zip = await packProject(
           checked.document,
           checked.assets.map((t) => t.file),
@@ -149,7 +187,7 @@ export function VaultDialog({ track, tokens, connected, unavailable, close, open
         update(tr('删除云端副本', 'Deleting cloud copy'))
         await deleteDraft(value, signal)
         setReceipt(undefined)
-        setCode('')
+        changeCode('')
         note(
           tr(
             '云端已接受删除请求，其他地区的缓存可能稍后才会更新。',
@@ -163,24 +201,40 @@ export function VaultDialog({ track, tokens, connected, unavailable, close, open
         open(file)
       }
     } catch (error) {
-      if (!signal.aborted) warn(errorLabel(error))
+      if (!signal.aborted) {
+        if (action === 'read') onReadFailed?.()
+        warn(errorLabel(error))
+      }
     } finally {
       if (!signal.aborted) show(undefined)
       op.current = null
     }
   }
+  function requestDecrypt() {
+    if (!value || op.current) return
+    if (hasUnsaved && requestGuard) {
+      requestGuard(value)
+      return
+    }
+    void start('read')
+  }
+  useEffect(() => {
+    if (!autoRead || hasUnsaved || !value || op.current) return
+    onAutoReadStart?.()
+    void start('read')
+  }, [autoRead, hasUnsaved, value])
   async function importCode(file: File) {
     if (op.current) return
     const ac = (op.current = new AbortController())
     ask(false)
     note('')
     warn('')
-    setCode('')
+    changeCode('')
     update(tr('正在读取恢复码', 'Reading recovery file'))
     show(0)
     try {
-      const value = await readRecoveryFile(file)
-      if (!ac.signal.aborted) setCode(value)
+      const loaded = await readRecoveryFile(file)
+      if (!ac.signal.aborted) changeCode(loaded)
     } catch (error) {
       if (!ac.signal.aborted) warn(errorLabel(error))
     } finally {
@@ -288,10 +342,28 @@ export function VaultDialog({ track, tokens, connected, unavailable, close, open
           <p className="wc-note">
             <LockKeyhole size={15} />{' '}
             {tr(
-              '将当前工程、文字和所需原片（含已剪片段）在此设备加密后上传至 Cloudflare。最多 64 MiB，24 小时自动过期。撤销记录和其他版本仅在本机，请另留永久备份。',
-              'Encrypt this edit, transcript and required originals including removed passages on this device, then upload to Cloudflare. Up to 64 MiB for 24 hours. History and other versions stay here. Keep a separate backup.',
+              '将当前工程、文字和所需原片（含已剪片段）在此设备加密后上传至 Cloudflare。最多 64 MiB，24 小时自动过期。撤销记录仅留在本机，请另留永久备份。',
+              'Encrypt this edit, transcript and required originals including removed passages on this device, then upload to Cloudflare. Up to 64 MiB for 24 hours. Undo history stays here. Keep a separate backup.',
             )}
           </p>
+          {versionScope.portable.length > 0 && (
+            <label className="wc-note">
+              <input
+                type="checkbox"
+                checked={includeVersions}
+                disabled={busy}
+                onChange={(event) => setIncludeVersions(event.target.checked)}
+              />{' '}
+              {tr('同时包含可迁移的命名版本', 'Also include portable named versions')}
+            </label>
+          )}
+          {scopeNote && (
+            <p className="wc-note" role="status">
+              {!includeVersions && versionScope.portable.length > 0 &&
+                tr('默认仅留本机。勾选后将', 'Versions stay here by default. If selected: ')}
+              {scopeNote}
+            </p>
+          )}
           {locked && (
             <p className="wc-error">
               {tr(
@@ -303,12 +375,37 @@ export function VaultDialog({ track, tokens, connected, unavailable, close, open
           {bytes > DRAFT_LIMIT && <p className="wc-error">{errorLabel(Error('limit'))}</p>}
         </>
       ) : (
-        <p className="wc-note">
-          {tr(
-            '请在保存时使用的同一网址恢复。解密后核对工程，再选择打开。',
-            'Use the same site on any device. Review the recovered project before opening it.',
+        <>
+          <p className="wc-note">
+            {tr(
+              '请在保存时使用的同一网址恢复。解密后核对工程，再选择打开。',
+              'Use the same site on any device. Review the recovered project before opening it.',
+            )}
+          </p>
+          {hasUnsaved && (
+            <p className="wc-note" role="status">
+              {tr(
+                '当前工程有未保存的修改。解密前会先提示备份或处理本机修改，避免重复下载。',
+                'You have unsaved local changes. Clicking Decrypt will let you back up or resolve them before downloading.',
+              )}
+            </p>
           )}
-        </p>
+          {recovered && !busy && (
+            <div className="wc-stack" role="status">
+              <p className="wc-note">
+                {tr(
+                  '已解密的云草稿仍暂存在当前页面，可直接继续核对并打开，无需重新下载。',
+                  'A decrypted draft is still staged in this tab. Continue to review and open it without downloading again.',
+                )}
+              </p>
+              <div className="wc-bottom">
+                <button className="btn primary" onClick={() => open(recovered)}>
+                  {tr('继续打开已解密草稿', 'Continue with decrypted draft')}
+                </button>
+              </div>
+            </div>
+          )}
+        </>
       )}
       {(receipt || mode === 'read') && (
         <>
@@ -321,7 +418,7 @@ export function VaultDialog({ track, tokens, connected, unavailable, close, open
               readOnly={!!receipt}
               disabled={busy}
               onChange={(e) => {
-                setCode(e.target.value)
+                changeCode(e.target.value)
                 ask(false)
                 warn('')
                 note('')
@@ -376,7 +473,7 @@ export function VaultDialog({ track, tokens, connected, unavailable, close, open
                 <FileKey2 size={16} />
                 {tr('读取恢复码文件', 'Load code file')}
               </button>
-              <button className="btn primary" disabled={!value} onClick={() => start('read')}>
+              <button className="btn primary" disabled={!value} onClick={requestDecrypt}>
                 <RotateCcw size={16} />
                 {tr('解密工程', 'Decrypt project')}
               </button>

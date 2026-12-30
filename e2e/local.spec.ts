@@ -1,3 +1,4 @@
+import { checkedOnnxRequests } from './modelRequests'
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { recordUnexpectedRequests } from './browserRequests'
 import { readFile } from 'node:fs/promises'
@@ -28,7 +29,7 @@ async function enter(page: Page) {
   page.context().on('request', (request) => {
     const url = new URL(request.url())
     if (!['http:', 'https:'].includes(url.protocol)) return
-    if (url.pathname.includes('/models/')) models.push(url.pathname)
+    if (url.pathname.includes('/models/')) models.push(url.pathname + url.search)
   })
   page.on('requestfailed', (r) =>
     console.log('Network error', r.url().slice(0, 170), r.failure()?.errorText),
@@ -122,7 +123,8 @@ for (const model of ['base', 'tiny', 'sense'] as const) {
       models.filter((url) => url.includes('/silero-vad/') === small),
     )
     expect(detector).toHaveLength(1)
-    expect(recognizer.filter((url) => url.endsWith('.onnx'))).toHaveLength(model === 'sense' ? 1 : 2)
+    expect(checkedOnnxRequests(detector, 'speech')).toHaveLength(1)
+    expect(checkedOnnxRequests(recognizer, model)).toHaveLength(model === 'sense' ? 1 : 2)
     expect(recognizer.every((url) => url.includes(sample.folder))).toBe(true)
     const dir = new URL(runtimeDir, info.project.use.baseURL)
     expect(runtimeRequests.filter((url) => url.endsWith('.wasm'))).toEqual([
@@ -224,7 +226,7 @@ test('60 s local preview protects the tail, resumes after reload and preserves u
   await button(page, 'Undo').click()
   await expect(button(page, 'Redo')).toBeEnabled()
   // Encoder, decoder and the voice detector, each loaded from the network once.
-  expect(models.filter((url) => url.endsWith('.onnx'))).toHaveLength(3)
+  expect(checkedOnnxRequests(models, 'base', 'speech')).toHaveLength(3)
   expect(unexpected).toEqual([])
 })
 
@@ -312,7 +314,7 @@ test('transcribes a video, checks the suggested edits and exports it without JSO
   await expect(button(page, 'Undo')).toBeEnabled()
   await verifyExport(page, info, false)
   // Encoder, decoder and the voice detector, each loaded from the network once.
-  expect(models.filter((url) => url.endsWith('.onnx'))).toHaveLength(3)
+  expect(checkedOnnxRequests(models, 'base', 'speech')).toHaveLength(3)
   expect(unexpected).toEqual([])
 })
 
@@ -327,25 +329,34 @@ test('the model downloads while the options are open, once, and only until it is
   const early = dialog(page).locator('.early-download')
   let release = () => {}
   const hold = new Promise<void>((resolve) => (release = resolve))
-  await page.route('**/onnx/decoder_model_merged_quantized.onnx', async (route) => {
+  const decoder = /\/onnx\/decoder_model_merged_quantized\.onnx(?:\.parts\/[a-f0-9]{64})?$/
+  const held: string[] = []
+  await page.route(decoder, async (route) => {
+    held.push(new URL(route.request().url()).pathname)
     await hold
     await route.continue().catch(() => {})
   })
   await file(page).setInputFiles('public/voice/before.wav')
   await expect(early).toContainText(/Whisper Tiny · \d+%/)
+  await expect.poll(() => held.length).toBe(1)
   await button(page, 'Stop download').click()
   await expect(early).toHaveCount(0)
   await expect(dialog(page)).toContainText('65 MB')
+  // The first decoder request was deliberately cancelled. Count the complete retry separately.
+  expect(models.filter((url) => url.includes('.onnx'))).toEqual(held)
+  const retry = models.length
   release()
-  await page.unroute('**/onnx/decoder_model_merged_quantized.onnx')
+  await page.unroute(decoder)
   await button(page, 'Gemini').click()
   await button(page, 'On device').click()
   await expect(dialog(page)).toContainText('Whisper Tiny is cached', { timeout: 60000 })
   await expect(early).toHaveCount(0)
+  expect(checkedOnnxRequests(models.slice(retry), 'tiny')).toHaveLength(2)
   const before = models.length
   await button(page, 'Transcribe locally').click()
   await waitForRecognition(page, dialog(page).getByRole('heading', { name: 'AI Rough Cut' }))
   // Only the small voice detector was still missing.
+  expect(checkedOnnxRequests(models.slice(before), 'speech')).toHaveLength(1)
   expect(models.slice(before).filter((url) => !url.includes('/silero-vad/'))).toEqual([])
   expect(unexpected).toEqual([])
 })

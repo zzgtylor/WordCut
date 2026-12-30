@@ -148,6 +148,13 @@ for (const [width, height] of [
     await first.click({ timeout: 1500 })
     await expect(page.locator('.selection')).toBeVisible()
     await fits('with selection')
+    const cc = button(page, 'Live caption preview')
+    await cc.click()
+    await expect(cc).toHaveAttribute('aria-pressed', 'true')
+    const compact = button(page, 'Compact caption preview')
+    await compact.click()
+    await expect(compact).toHaveAttribute('aria-pressed', 'true')
+    await expect(first).toHaveAttribute('aria-pressed', 'true')
     await button(page, 'Hide video preview').click()
     const show = button(page, 'Show video preview')
     await expect(show).toHaveAttribute('aria-expanded', 'false')
@@ -161,6 +168,12 @@ for (const [width, height] of [
     await expect(button(page, 'Hide video preview')).toHaveAttribute('aria-expanded', 'true')
     await expect(page.locator('.workspace video')).toBeVisible()
     await fits('with search')
+    await expect(cc).toHaveAttribute('aria-pressed', 'true')
+    await expect(compact).toHaveAttribute('aria-pressed', 'true')
+    await compact.click()
+    await cc.click()
+    await expect(cc).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.getByPlaceholder('Search the transcript')).toBeVisible()
     await button(page, 'Close search').click({ timeout: 1800 })
     await button(page, 'Undo').click({ timeout: 1800 })
     await expect(first).toHaveText('Hello from Taipei!')
@@ -260,3 +273,50 @@ test('the waveform button preserves both five-second controls and fits between l
     }
   }
 })
+
+for (const width of [901, 920, 940, 960, 961]) {
+  test('preview controls stay inside the picture column at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 })
+    await openMovie(page)
+    const first = page.locator('.words .token').first()
+    await first.click()
+    await page.setViewportSize({ width, height: width < 960 ? 600 : 750 })
+    const fits = async () => {
+      const outside = await page.locator('.workspace > .video-preview').evaluate((panel) => {
+        const bounds = panel.getBoundingClientRect()
+        return [...panel.querySelectorAll('.vp-actions button')]
+          .filter((button) => {
+            const rect = button.getBoundingClientRect()
+            return (
+              rect.left < bounds.left ||
+              rect.right > bounds.right ||
+              rect.top < bounds.top ||
+              rect.bottom > bounds.bottom
+            )
+          })
+          .map((button) => button.getAttribute('aria-label'))
+      })
+      expect(outside).toEqual([])
+      await expect(first).toHaveAttribute('aria-pressed', 'true')
+    }
+    await fits()
+    const cc = button(page, 'Live caption preview')
+    const compact = button(page, 'Compact caption preview')
+    await cc.click()
+    await expect(compact).toHaveAttribute('aria-pressed', 'false')
+    await fits()
+    await compact.click()
+    await expect(compact).toHaveAttribute('aria-pressed', 'true')
+    await fits()
+    await button(page, 'Hide video preview').click()
+    await fits()
+    await button(page, 'Show video preview').click()
+    await expect(cc).toHaveAttribute('aria-pressed', 'true')
+    await expect(compact).toHaveAttribute('aria-pressed', 'true')
+    await fits()
+    await compact.click()
+    await cc.click()
+    await expect(cc).toHaveAttribute('aria-pressed', 'false')
+    await fits()
+  })
+}

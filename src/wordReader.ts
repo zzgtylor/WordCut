@@ -1,6 +1,6 @@
 import { tr } from './i18n'
 import { mainNS, type WordSheet } from './wordFile'
-import { ambiguous, mismatch, type ImportedWord, type ImportedRow, type WordPatch } from './wordEdits'
+import { ambiguous, mismatch, type ImportedWord, type ImportedRow, type WordPatch, type WordStep } from './wordEdits'
 import { wordParts } from './wordZip'
 
 const invalid = () =>
@@ -49,18 +49,44 @@ function paragraph(p: Element) {
   const changes: WordPatch[] = []
   const highlights: { start: number; end: number }[] = []
   const anchors = new Map<string, number>()
-  let pending: WordPatch | undefined
+  let pending: (WordPatch & { rawSteps: WordStep[]; hadDelBeforeIns: boolean }) | undefined
+  let currentStep: WordStep | undefined
   const finish = () => {
-    if (pending) changes.push(pending)
+    if (pending) {
+      const { rawSteps, hadDelBeforeIns: _, ...patch } = pending
+      changes.push(rawSteps.length > 1 ? { ...patch, steps: rawSteps } : patch)
+    }
     pending = undefined
+    currentStep = undefined
+  }
+  function beginStep(kind: 'del' | 'ins', id: string) {
+    currentStep = { kind, id, start: original.length, end: original.length, text: '' }
   }
   function append(value: string, mode: Mode, highlight: boolean) {
     if (!value) return
     if (mode === 'both') finish()
     else {
-      pending ??= { start: original.length, end: original.length, insert: '' }
-      if (mode === 'old') pending.end += value.length
-      else pending.insert += value
+      if (mode === 'old' && pending && pending.hadDelBeforeIns && pending.insert) finish()
+      pending ??= {
+        start: original.length,
+        end: original.length,
+        insert: '',
+        rawSteps: [],
+        hadDelBeforeIns: mode === 'old',
+      }
+      if (mode === 'old' && !pending.insert) pending.hadDelBeforeIns = true
+      const kind = mode === 'old' ? 'del' : 'ins'
+      if (!currentStep || currentStep.kind !== kind) beginStep(kind, '')
+      if (!currentStep!.text) {
+        currentStep!.start = original.length
+        currentStep!.end = original.length
+        pending.rawSteps.push(currentStep!)
+      }
+      currentStep!.text += value
+      if (mode === 'old') {
+        pending.end += value.length
+        currentStep!.end += value.length
+      } else pending.insert += value
     }
     if (mode !== 'new') original += value
     if (mode === 'old') return
@@ -78,6 +104,7 @@ function paragraph(p: Element) {
       if (all(el, 't').length) throw invalid()
       return
     }
+    let startedStep = false
     switch (el.localName) {
       case 'pPr':
       case 'rPr':
@@ -116,11 +143,19 @@ function paragraph(p: Element) {
       case 'del':
       case 'moveFrom':
         if (mode === 'new') return
+        if (mode === 'both') {
+          beginStep('del', attr(el, 'id'))
+          startedStep = true
+        }
         mode = 'old'
         break
       case 'ins':
       case 'moveTo':
         if (mode === 'old') return
+        if (mode === 'both') {
+          beginStep('ins', attr(el, 'id'))
+          startedStep = true
+        }
         mode = 'new'
         break
       case 'commentRangeStart':
@@ -138,6 +173,7 @@ function paragraph(p: Element) {
         throw invalid()
     }
     for (const child of el.children) visit(child, mode, highlight, depth + 1)
+    if (startedStep) currentStep = undefined
   }
   visit(p, 'both', false, 0)
   finish()
@@ -194,6 +230,15 @@ export function readXml(xml: string, commentsXml: string, sheet: WordSheet): Imp
         start: c.start - prefix.length,
         end: c.end - prefix.length,
         insert: c.insert,
+        ...(c.steps
+          ? {
+              steps: c.steps.map((s) => ({
+                ...s,
+                start: s.start - prefix.length,
+                end: s.end - prefix.length,
+              })),
+            }
+          : {}),
       }))
     }
     row.highlights = parsed.highlights

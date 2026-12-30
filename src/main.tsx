@@ -1,18 +1,16 @@
-import { lazy, useLayoutEffect, useEffect, useMemo, useReducer, useState, useRef } from 'react'
-import { createRoot } from 'react-dom/client'
 import {
-  KeyRound,
-  Upload,
-  Download,
-  Pencil,
-  X,
-  LoaderCircle,
-  FolderClock,
-  HardDrive,
-  CircleAlert,
-  LockKeyhole,
-  Globe2,
-} from 'lucide-react'
+  lazy,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react'
+import { createRoot } from 'react-dom/client'
+import { Upload, X, LoaderCircle, CircleAlert, LockKeyhole } from 'lucide-react'
 import { defaultPauses, planPauseEdit, type DeleteEdit } from './autoPause'
 import { hideWords, quietPassages } from './backgroundVoices'
 import { wholeOverview } from './source'
@@ -31,11 +29,13 @@ import {
 } from './sequence'
 import { doubtful, nextDoubt } from './doubt'
 import { textOf } from './terms'
-import { sourceAt, type Arrangement } from './edl'
+import { sourceAt, type Arrangement, type Token } from './edl'
+import { resolveNleKeyAction } from './nleShortcuts'
 import { Transcript, bounds, span, type Sel } from './Transcript'
 import { selectedText, copySelection, copied, noCopy } from './cleanCopy'
 import { VideoPreview } from './VideoPreview'
-import { SaveGuard } from './SaveGuard'
+import { activePreviewPlan, inDeletedCut, syncedSourceAfterCut } from './videoSync'
+import { SaveGuard, initialSwitchGuard, stepSwitchGuard, type SwitchGuardAction } from './SaveGuard'
 import { Timeline } from './Timeline'
 import { Tools } from './Tools'
 import { type RoughOptions } from './RoughDialog'
@@ -45,11 +45,12 @@ import { defaultFillers, initial, edit, buildPlan, lastBefore, needsGapReview, f
 import {
   KeyDialog,
   Help,
-  RepositoryLink,
   Rename,
   ImportDialog,
   readKey,
   loadDemo,
+  safeName,
+  saveAs,
   type Project,
   type DialogName,
 } from './Dialogs'
@@ -63,7 +64,7 @@ import './document.css'
 // SaveGuard and the warning bar can appear before the drafts dialog is loaded.
 import './drafts.css'
 import './workspace.css'
-import { StudioRail } from './StudioRail'
+import { Logo, StudioHeader, StudioRail } from './StudioRail'
 import { DialogHost } from './DialogHost'
 import { markers } from './studio'
 import { cloudEnabled, useCloud } from './useCloud'
@@ -77,7 +78,14 @@ import { canStageAudio, cleanAudioFiles } from './audioDownload'
 import { releaseOnExit } from './source'
 import { latestDraft, NeedsOriginal } from './drafts'
 import { useDrafts } from './useDrafts'
-import { fingerprint, type Track } from './project'
+import {
+  emergencyBackupData,
+  fingerprintEmergencyBackup,
+  fingerprint,
+  partitionPortableVersions,
+  versionScopeNote,
+  type Track,
+} from './project'
 const WordDialog = lazy(() => import('./WordDialog').then((m) => ({ default: m.WordDialog })))
 const HighlightsDialog = lazy(() =>
   import('./HighlightsDialog').then((m) => ({ default: m.HighlightsDialog })),
@@ -114,14 +122,14 @@ const VaultDialog = lazy(() => import('./VaultDialog').then((m) => ({ default: m
 watchInstall()
 setLanguage(language(), false)
 
-function Logo() {
-  return (
-    <div className="logo">
-      <img src="./brand.svg" width={34} height={34} alt="" />
-      WordCut
-    </div>
-  )
+function useStableCallback<Args extends unknown[], Result>(callback: (...args: Args) => Result) {
+  const latest = useRef(callback)
+  useLayoutEffect(() => {
+    latest.current = callback
+  })
+  return useCallback((...args: Args) => latest.current(...args), [])
 }
+
 function Editor({
   project,
   load,
@@ -160,12 +168,21 @@ function Editor({
     open('rough')
   }
   const [notes, setNotes] = useState<string | null>(null)
+  const [replaceSignal, setReplaceSignal] = useState(0)
   const [jump, setJump] = useState<{ idx: number; focus?: true } | null>(null)
   const lastDoubt = useRef(-1)
   const { tokens } = history
   const [sel, setSel] = useState<Sel | null>(null)
   const [show, setShow] = useState(true)
   const [original, setOriginal] = useState(false)
+  const narrow = useMemo(() => window.matchMedia('(max-width: 900px)'), [])
+  const [mobile, setMobile] = useState(narrow.matches)
+  useLayoutEffect(() => {
+    const resize = () => setMobile(narrow.matches)
+    resize()
+    narrow.addEventListener('change', resize)
+    return () => narrow.removeEventListener('change', resize)
+  }, [narrow])
   const [mobileTools, setMobileTools] = useState(false)
   const [toast, setToast] = useState(notice)
   const tail = tokens.at(-1)?.kind === 'pause' && tokens.at(-1)?.protected ? tokens.at(-1) : undefined
@@ -205,9 +222,14 @@ function Editor({
     }
   }
   const [hashError, setHashError] = useState('')
-  const [switchTo, setSwitchTo] = useState<'import' | 'drafts' | null>(null)
-  const [backup, setBackup] = useState(false)
+  const [switchGuard, setSwitchGuard] = useState(initialSwitchGuard)
   const saved = useDrafts(track, history, project.draftId, dirty)
+  const seenEdit = useRef({ history, title: track.title })
+  useEffect(() => {
+    if (seenEdit.current.history === history && seenEdit.current.title === track.title) return
+    seenEdit.current = { history, title: track.title }
+    setSwitchGuard((current) => stepSwitchGuard(current, { type: 'edit-made' }).state)
+  }, [history, track.title])
   useEffect(() => {
     const promise = track.pendingHash
     if (!promise) return
@@ -223,8 +245,8 @@ function Editor({
         if (active)
           setHashError(
             tr(
-              '原片校验未完成，请重试后再保存或备份。',
-              'File verification failed. Retry before saving or creating a backup.',
+              '原片校验未完成，可重试校验，或先导出紧急备份并保留原片。',
+              'File verification failed. Retry verification, or export an emergency edits backup and keep the original file.',
             ),
           )
       },
@@ -243,11 +265,68 @@ function Editor({
     void pendingHash.catch(() => {})
     setTrack((current) => ({ ...current, pendingHash }))
   }
+  function updateDestination(dialog: 'import' | 'export', device = false) {
+    const eligible = !device && cloudEnabled && (dialog === 'import' || !locked)
+    setDestination(
+      !eligible
+        ? 'device'
+        : cloud.state === 'checking'
+          ? 'checking'
+          : cloud.state === 'connected'
+            ? 'cloud'
+            : 'device',
+    )
+  }
+  function dispatchGuard(action: SwitchGuardAction) {
+    const step = stepSwitchGuard(switchGuard, action)
+    setSwitchGuard(step.state)
+    if (step.modal !== undefined) {
+      if (step.modal === 'import' || step.modal === 'export')
+        updateDestination(step.modal, !!step.device)
+      setModal(step.modal)
+    }
+  }
   function openBackup() {
-    setSwitchTo(null)
-    setFiles([])
-    setBackup(true)
-    open('export', true)
+    p.pause()
+    setMobileTools(false)
+    dispatchGuard({ type: 'start-backup' })
+  }
+  const emergencyTask = useRef<AbortController | null>(null)
+  useLayoutEffect(() => () => emergencyTask.current?.abort(), [history, switchGuard, track.file])
+
+  async function saveEmergencyBackup() {
+    if (emergencyTask.current) return
+    const task = (emergencyTask.current = new AbortController())
+    try {
+      let verified = true
+      const raw = await fingerprintEmergencyBackup(track, history, task.signal).catch(() => {
+        verified = false
+        return emergencyBackupData(track, history)
+      })
+      if (task.signal.aborted) return
+      saveAs(
+        new Blob([raw], { type: 'application/json' }),
+        safeName(track.title) + '.emergency.wordcut.json',
+      )
+      if (!verified) {
+        notify(tr(
+          '已保存剪辑记录，但无法读取原片指纹，备份不能自动重连。请保留原片并重试校验。',
+          'Edits saved without a source fingerprint. Automatic relinking is unavailable. Keep the original and retry verification.',
+        ))
+        return
+      }
+      dispatchGuard({ type: 'finish-backup' })
+      notify(
+        tr(
+          '已导出紧急备份，请保留原始媒体文件；恢复时需同时选择原片完成校验与重连。',
+          'Emergency edits backup saved. Keep the original media file to verify and relink when restoring.',
+        ),
+      )
+    } catch (e) {
+      notify(e instanceof Error ? e.message : tr('无法导出紧急备份。', 'Could not create emergency backup.'))
+    } finally {
+      emergencyTask.current = null
+    }
   }
   const pending = (dirty || !track.demo || !!project.draftId) && drafts.status !== 'saved'
   const saving = pending && drafts.status === 'saving'
@@ -263,11 +342,10 @@ function Editor({
     return () => window.clearTimeout(timer)
   }, [saving])
   useEffect(() => {
-    if (!pending && switchTo) {
-      setModal(switchTo)
-      setSwitchTo(null)
+    if (!pending && switchGuard.switchTo && !switchGuard.backup) {
+      dispatchGuard({ type: 'saved-automatically' })
     }
-  }, [pending, switchTo])
+  }, [pending, switchGuard.switchTo, switchGuard.backup])
   const [highlights, setHighlights] = useState<Set<number> | null>(null)
   const [hasKey, setHasKey] = useState(() => !!readKey())
   const timer = useRef<number | undefined>(undefined)
@@ -296,10 +374,11 @@ function Editor({
   }, [pending])
   const edited = useMemo(() => buildPlan(tokens, track.duration), [tokens, track.duration])
   // The volume of a long recording is read in the background, but not during an export.
-  const chapters = useMemo(
-    () => markers(tokens, edited).map((m) => tokens[m.index].start),
+  const chapterItems = useMemo(
+    () => markers(tokens, edited).map((m) => ({ ...m, source: tokens[m.index]?.start ?? 0 })),
     [tokens, edited],
   )
+  const chapters = useMemo(() => chapterItems.map((m) => m.source), [chapterItems])
   const [heard, setHeard] = useState<typeof track.buffer>()
   const exporting = modal === 'export'
   useEffect(() => {
@@ -404,21 +483,19 @@ function Editor({
       )
     }
   }
-  function open(dialog: DialogName, device = false) {
-    if (dialog === 'import' || dialog === 'export') {
-      const eligible = !device && cloudEnabled && (dialog === 'import' || !locked)
-      setDestination(
-        !eligible ? 'device' : cloud.state === 'checking' ? 'checking' :
-          cloud.state === 'connected' ? 'cloud' : 'device',
-      )
-    }
+  function stageImport(incoming: File[], device = false, recovered = false) {
     p.pause()
     setMobileTools(false)
-    if ((dialog === 'import' || dialog === 'drafts') && pending) {
-      setSwitchTo(dialog)
-      setModal('guard')
+    dispatchGuard({ type: 'stage-import', files: incoming, device, recovered, pending })
+  }
+  function open(dialog: DialogName, device = false) {
+    p.pause()
+    setMobileTools(false)
+    if (dialog === 'import' || dialog === 'drafts') {
+      dispatchGuard({ type: 'request-switch', target: dialog, device, pending })
       return
     }
+    if (dialog === 'export') updateDestination('export', device)
     if (dialog === 'retakes' && preset) {
       presentSuggestions(preset.suggestions, true)
       return
@@ -430,9 +507,7 @@ function Editor({
     setModal(dialog)
   }
   function close() {
-    setModal(null)
-    setSwitchTo(null)
-    setBackup(false)
+    dispatchGuard({ type: 'close-modal' })
     setFiles([])
     setHasKey(!!readKey())
   }
@@ -506,9 +581,12 @@ function Editor({
       return
     }
     const check = new AbortController()
+    let pauseUnverified = false
     const action: DeleteEdit | Promise<DeleteEdit> =
       autoPause && !locked
-        ? planPauseEdit(doc, indices, track.buffer, pauses, check.signal)
+        ? planPauseEdit(doc, indices, track.buffer, pauses, check.signal, () => {
+            pauseUnverified = true
+          })
         : { type: 'toggle', indices }
     const accept = (planned: DeleteEdit) => {
       if (partial) {
@@ -521,7 +599,7 @@ function Editor({
           planned,
         })
         open('selection')
-      } else commitDeletion(planned, batch, overlaps)
+      } else commitDeletion(planned, batch, overlaps, pauseUnverified)
     }
     if (!(action instanceof Promise)) return accept(action)
     p.pause()
@@ -537,12 +615,18 @@ function Editor({
       )
       .finally(() => setChecking((current) => (current === check ? undefined : current)))
   }
-  function commitDeletion(planned: DeleteEdit, batch = false, overlaps = false) {
+  function commitDeletion(planned: DeleteEdit, batch = false, overlaps = false, pauseUnverified = false) {
     // A change to the second take can invalidate the suggestion on the first.
     setSuggestions([])
     setHighlights(null)
+    const wasPaused = !p.playing
     p.pause()
+    const nextHistory = edit(history, planned)
     dispatch(planned)
+    if (!original && wasPaused && nextHistory !== history) {
+      const nextPlan = buildPlan(nextHistory.tokens, track.duration)
+      if (inDeletedCut(nextPlan, p.source)) p.seek(syncedSourceAfterCut(nextPlan, p.source, original))
+    }
     setSel(null)
     setDirty(true)
     if (overlaps) return
@@ -555,6 +639,13 @@ function Editor({
             n +
             (n === 1 ? ' pause tightened.' : ' pauses tightened.') +
             ' Undo both together.',
+        ),
+      )
+    } else if (pauseUnverified) {
+      notify(
+        tr(
+          '已剪去文字；相邻停顿因无法读取全部原始声道，已保守保留原时长。',
+          'Cut applied. Nearby pauses were kept at full length because original channels could not be verified.',
         ),
       )
     } else if (batch) {
@@ -679,135 +770,175 @@ function Editor({
     setSuggestions([])
     notify(type === 'undo' ? tr('已撤销', 'Undone') : tr('已重做', 'Redone'))
   }
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (modal || loadingDemo || checking || e.isComposing) return
-      const el = e.target as HTMLElement
-      if (e.key === 'Escape') {
-        setMobileTools(false)
-        setHighlights(null)
-        setSel(null)
-        setToast('')
-        return
-      }
-      if (
-        (el instanceof HTMLInputElement && el.type !== 'range') ||
-        el instanceof HTMLSelectElement ||
-        el instanceof HTMLTextAreaElement ||
-        el.isContentEditable
-      )
-        return
-      const mod = e.ctrlKey || e.metaKey
-      const k = e.key.toLowerCase()
-      if (mod && k === 'k') {
-        e.preventDefault()
-        open('commands')
-      } else if (!mod && !e.altKey && k === 'm' && !e.repeat) {
-        e.preventDefault()
-        open('chapters')
-      } else if (mod && k === 's') {
-        e.preventDefault()
-        open('export')
-      } else if (mod && k === 'z') {
-        e.preventDefault()
-        travel(e.shiftKey ? 'redo' : 'undo')
-      } else if (mod && k === 'y') {
-        e.preventDefault()
-        travel('redo')
-      } else if (mod && k === 'a') {
-        e.preventDefault()
-        setSel({ anchor: 0, edge: tokens.length - 1 })
-      } else if (mod && (k === 'c' || k === 'x') && sel) {
-        e.preventDefault()
-        if (!e.repeat) operate(k === 'c' ? 'copy' : 'cut')
-      } else if (mod && k === 'v' && clipboard) {
-        e.preventDefault()
-        if (!e.repeat) operate(e.shiftKey ? 'after' : 'paste')
-      } else if (e.code === 'Space' && !mod) {
-        // Preserve native Space activation when a control has keyboard focus.
-        if (el instanceof HTMLButtonElement && el.matches(':focus-visible')) return
-        e.preventDefault()
-        if (!e.repeat) {
-          setSel(null)
-          p.toggle()
-        }
-      } else if (k === 'backspace' || k === 'delete') {
-        e.preventDefault()
-        if (sel) apply()
-        else if (!e.repeat)
-          notify(tr('先在文稿中划选要剪掉的文字或停顿', 'Select words or a pause to cut first.'))
-      } else if ((k === 'arrowleft' || k === 'arrowright') && !(el instanceof HTMLInputElement)) {
-        e.preventDefault()
-        const dir = k === 'arrowleft' ? -1 : 1
-        if (e.shiftKey || (sel && !mod && !e.altKey)) {
-          p.pause()
-          const here = sel?.edge ?? current
-          let edge = here + dir
-          while (!show && tokens[edge]?.deleted) edge += dir
-          if (!tokens[edge]) return
-          setSel({ anchor: e.shiftKey ? (sel?.anchor ?? current) : edge, edge })
-          if (!e.shiftKey) p.seek(tokens[edge].start)
-        } else {
-          setSel(null)
-          p.jump(5 * dir)
-        }
-      } else if (k === '?' && !mod) {
-        open('help')
-      }
+  const handleWindowKey = useEffectEvent((e: KeyboardEvent) => {
+    if (modal || loadingDemo || checking || e.isComposing) return
+    const el = e.target as HTMLElement
+    if (e.key === 'Escape') {
+      setMobileTools(false)
+      setHighlights(null)
+      setSel(null)
+      setToast('')
+      return
     }
-    function copy(e: ClipboardEvent) {
-      if (modal || !sel || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
-        return
+    if (
+      (el instanceof HTMLInputElement && el.type !== 'range') ||
+      el instanceof HTMLSelectElement ||
+      el instanceof HTMLTextAreaElement ||
+      el.isContentEditable
+    )
+      return
+    const mod = e.ctrlKey || e.metaKey
+    const k = e.key.toLowerCase()
+    const act = resolveNleKeyAction({
+      key: e.key,
+      code: e.code,
+      mod,
+      altKey: e.altKey,
+      shiftKey: e.shiftKey,
+      repeat: e.repeat,
+      playing: p.playing,
+      rate: p.rate,
+    })
+    if (act) {
       e.preventDefault()
-      let clip: Arrangement | null = null
-      if (!locked) {
-        try {
-          clip = capture(doc, a, b)
-        } catch {
-          /* protected speech can still copy as text */
-        }
+      if (act.type === 'open-replace') setReplaceSignal((n) => n + 1)
+      else if (act.type === 'next-doubt') checkWord()
+      else if (act.type === 'rate') {
+        p.changeRate(act.rate)
+        notify(tr(`倍速 ${act.rate}×`, `Speed ${act.rate}×`))
+      } else if (act.type === 'shuttle-pause') {
+        setSel(null)
+        p.toggle()
+      } else if (act.type === 'shuttle-play') {
+        setSel(null)
+        if (!p.playing) p.toggle()
+      } else if (act.type === 'shuttle-back') {
+        setSel(null)
+        p.jump(act.seconds)
       }
-      setClipboard(clip)
-      const s = selectedText(tokens, a, b)
-      if (!s)
-        return notify(
-          clip
-            ? noCopy() + ' · ' + tr('片段可以在本工程中粘贴', 'Clip available to paste in this project.')
-            : noCopy(),
-        )
-      if (e.clipboardData) {
-        e.clipboardData.setData('text/plain', s)
-        notify(copied())
-      } else void copySelection(s, notify)
+      return
     }
+    if (mod && !e.altKey && k === 'h') {
+      e.preventDefault()
+      return
+    }
+    if (mod && k === 'k') {
+      e.preventDefault()
+      open('commands')
+    } else if (!mod && !e.altKey && k === 'm' && !e.repeat) {
+      e.preventDefault()
+      open('chapters')
+    } else if (mod && k === 's') {
+      e.preventDefault()
+      open('export')
+    } else if (mod && k === 'z') {
+      e.preventDefault()
+      travel(e.shiftKey ? 'redo' : 'undo')
+    } else if (mod && k === 'y') {
+      e.preventDefault()
+      travel('redo')
+    } else if (mod && k === 'a') {
+      e.preventDefault()
+      setSel({ anchor: 0, edge: tokens.length - 1 })
+    } else if (mod && (k === 'c' || k === 'x') && sel) {
+      e.preventDefault()
+      if (!e.repeat) operate(k === 'c' ? 'copy' : 'cut')
+    } else if (mod && k === 'v' && clipboard) {
+      e.preventDefault()
+      if (!e.repeat) operate(e.shiftKey ? 'after' : 'paste')
+    } else if (e.code === 'Space' && !mod) {
+      // Preserve native Space activation when a control has keyboard focus.
+      if (el instanceof HTMLButtonElement && el.matches(':focus-visible')) return
+      e.preventDefault()
+      if (!e.repeat) {
+        setSel(null)
+        p.toggle()
+      }
+    } else if (k === 'backspace' || k === 'delete') {
+      e.preventDefault()
+      if (sel) apply()
+      else if (!e.repeat)
+        notify(tr('先在文稿中划选要剪掉的文字或停顿', 'Select words or a pause to cut first.'))
+    } else if ((k === 'arrowleft' || k === 'arrowright') && !(el instanceof HTMLInputElement)) {
+      e.preventDefault()
+      const dir = k === 'arrowleft' ? -1 : 1
+      if (e.shiftKey || (sel && !mod && !e.altKey)) {
+        p.pause()
+        const here = sel?.edge ?? current
+        let edge = here + dir
+        while (!show && tokens[edge]?.deleted) edge += dir
+        if (!tokens[edge]) return
+        setSel({ anchor: e.shiftKey ? (sel?.anchor ?? current) : edge, edge })
+        if (!e.shiftKey) p.seek(tokens[edge].start)
+      } else {
+        setSel(null)
+        p.jump(5 * dir)
+      }
+    } else if (k === '?' && !mod) {
+      open('help')
+    }
+  })
+  const handleWindowCopy = useEffectEvent((e: ClipboardEvent) => {
+    if (modal || !sel || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
+      return
+    e.preventDefault()
+    let clip: Arrangement | null = null
+    if (!locked) {
+      try {
+        clip = capture(doc, a, b)
+      } catch {
+        /* protected speech can still copy as text */
+      }
+    }
+    setClipboard(clip)
+    const s = selectedText(tokens, a, b)
+    if (!s)
+      return notify(
+        clip
+          ? noCopy() + ' · ' + tr('片段可以在本工程中粘贴', 'Clip available to paste in this project.')
+          : noCopy(),
+      )
+    if (e.clipboardData) {
+      e.clipboardData.setData('text/plain', s)
+      notify(copied())
+    } else void copySelection(s, notify)
+  })
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => handleWindowKey(e)
+    const copy = (e: ClipboardEvent) => handleWindowCopy(e)
     window.addEventListener('keydown', key)
     window.addEventListener('copy', copy)
     return () => {
       window.removeEventListener('keydown', key)
       window.removeEventListener('copy', copy)
     }
+  }, [])
+  const handleWindowDragOver = useEffectEvent((e: DragEvent) => {
+    e.preventDefault()
+    if (!loadingDemo && e.dataTransfer?.types.includes('Files')) setDrop(true)
   })
-  useEffect(() => {
-    if (modal || checking) return
-    const over = (e: DragEvent) => {
-      e.preventDefault()
-      if (!loadingDemo && e.dataTransfer?.types.includes('Files')) setDrop(true)
-    }
-    const handle = (e: DragEvent) => {
-      e.preventDefault()
-      setDrop(false)
-      if (!loadingDemo && e.dataTransfer?.files.length) {
-        setFiles([...e.dataTransfer.files])
-        if ([...e.dataTransfer.files].some((f) => /\.docx$/i.test(f.name))) open('word')
-        else {
-          const dropped = [...e.dataTransfer.files]
-          open('import', dropped.length !== 1 || /\.(zip|json|vtt|srt)$/i.test(dropped[0].name))
-        }
+  const handleWindowDrop = useEffectEvent((e: DragEvent) => {
+    e.preventDefault()
+    setDrop(false)
+    if (!loadingDemo && e.dataTransfer?.files.length) {
+      const dropped = [...e.dataTransfer.files]
+      if (dropped.some((f) => /\.docx$/i.test(f.name))) {
+        setFiles(dropped)
+        open('word')
+      } else {
+        stageImport(dropped, dropped.length !== 1 || /\.(zip|json|vtt|srt)$/i.test(dropped[0].name))
       }
     }
-    const leave = (e: DragEvent) => {
-      if (!e.relatedTarget) setDrop(false)
-    }
+  })
+  const handleWindowDragLeave = useEffectEvent((e: DragEvent) => {
+    if (!e.relatedTarget) setDrop(false)
+  })
+  const dragBlocked = !!modal || !!checking
+  useEffect(() => {
+    if (dragBlocked) return
+    const over = (e: DragEvent) => handleWindowDragOver(e)
+    const handle = (e: DragEvent) => handleWindowDrop(e)
+    const leave = (e: DragEvent) => handleWindowDragLeave(e)
     window.addEventListener('dragover', over)
     window.addEventListener('drop', handle)
     window.addEventListener('dragleave', leave)
@@ -816,21 +947,157 @@ function Editor({
       window.removeEventListener('drop', handle)
       window.removeEventListener('dragleave', leave)
     }
+  }, [dragBlocked])
+  const onOpen = useStableCallback(open)
+  const stableOpen = useCallback((name: DialogName, device?: boolean) => onOpen(name, device), [])
+  const onOperate = useStableCallback(operate)
+  const stableOperate = useCallback((op: ClipOperation) => onOperate(op), [])
+  const onStartRough = useStableCallback(startRough)
+  const stableStartRough = useCallback((options: RoughOptions) => onStartRough(options), [])
+  const onShorten = useStableCallback(shorten)
+  const stableShorten = useCallback(
+    (indices: number[], keep: number, threshold?: number) => onShorten(indices, keep, threshold),
+    [],
+  )
+  const onReview = useStableCallback(review)
+  const stableReview = useCallback(
+    (s: Suggestion, action: 'jump' | 'apply' | 'dismiss') => onReview(s, action),
+    [],
+  )
+  const onCheckWord = useStableCallback(checkWord)
+  const stableCheckWord = useCallback(() => onCheckWord(), [])
+  const onClearFillers = useStableCallback((indices: number[]) => change(indices, true))
+  const stableClearFillers = useCallback((indices: number[]) => onClearFillers(indices), [])
+  const stableCloseTools = useCallback(() => {
+    setHighlights(null)
+    setMobileTools(false)
+  }, [])
+  const onApply = useStableCallback(apply)
+  const stableApply = useCallback(() => onApply(), [])
+  const onTravel = useStableCallback(travel)
+  const stableTravel = useCallback((type: 'undo' | 'redo') => onTravel(type), [])
+  const onTogglePanel = useStableCallback(togglePanel)
+  const stableTogglePanel = useCallback(() => onTogglePanel(), [])
+  const onSeek = useStableCallback(p.seek)
+  const stableSeek = useCallback((time: number) => onSeek(time), [])
+  const onPause = useStableCallback(p.pause)
+  const stablePause = useCallback(() => onPause(), [])
+  const stableOpenRepair = useCallback(() => onOpen('repair'), [])
+  const stableOpenCorrect = useCallback(() => onOpen('correct'), [])
+  const stableOpenCommands = useCallback(() => onOpen('commands'), [])
+  const stableOpenTools = useCallback(() => setMobileTools(true), [])
+  const stableRename = useCallback((name: string) => {
+    setSpeaker(name)
+    onOpen('speaker')
+  }, [])
+  const stableResetGap = useCallback((i: number) => onShorten([i], 0), [])
+  const onAlignSelection = useStableCallback(() => {
+    const issue = align(a, b)
+    if (issue) notify(issue)
   })
+  const stableAlignSelection = useCallback(() => onAlignSelection(), [])
+  const onMoveClip = useStableCallback((first: number, last: number, at: number) => {
+    try {
+      const result = clipMove(doc, first, last, at)
+      if (result.doc !== doc)
+        compose(
+          result.doc,
+          [],
+          result.at,
+          tr('已移动选区和对应音视频。', 'Moved the selected text and media.'),
+          first,
+        )
+    } catch (e) {
+      notify(e instanceof Error ? e.message : tr('无法移动片段。', 'Cannot move this clip.'))
+    }
+  })
+  const stableMoveClip = useCallback((first: number, last: number, at: number) => onMoveClip(first, last, at), [])
+  const onCorrectText = useStableCallback((value: string) => {
+    const next = replaceText(doc, a, b, value)
+    if (next !== doc)
+      compose(
+        next,
+        [],
+        a,
+        value.trim() === textOf(tokens, a, b)
+          ? tr('已确认，标记已去掉。', 'Confirmed. The mark is gone.')
+          : tr(
+              '已校正文稿和字幕，原声未改变。',
+              'Transcript and captions corrected. Audio unchanged.',
+            ),
+      )
+  })
+  const stableCorrectText = useCallback((value: string) => onCorrectText(value), [])
+  const onReplaceTokens = useStableCallback((nextTokens: Token[], count: number, focusIndex: number) => {
+    setNotes(null)
+    compose(
+      { ...doc, tokens: nextTokens },
+      [],
+      focusIndex,
+      tr(
+        `已替换 ${count} 处文字，原声保持不变，可撤销`,
+        `Replaced ${count} ${count === 1 ? 'match' : 'matches'}. Audio unchanged.`,
+      ),
+    )
+  })
+  const stableReplaceTokens = useCallback(
+    (nextTokens: Token[], count: number, focusIndex: number) =>
+      onReplaceTokens(nextTokens, count, focusIndex),
+    [],
+  )
+  const onChapterClick = useStableCallback((idx: number, source: number) => {
+    setSel(null)
+    p.seek(source)
+    setJump({ idx, focus: true })
+  })
+  const stableChapterClick = useCallback((idx: number, source: number) => onChapterClick(idx, source), [])
+  const onCutMatchesEvent = useStableCallback((indices: number[], _matches: number) => change(indices, true))
+  const stableCutMatches = useCallback(
+    (indices: number[], matches: number) => onCutMatchesEvent(indices, matches),
+    [],
+  )
+  const onSwitchLanguage = useStableCallback(switchLanguage)
+  const stableSwitchLanguage = useCallback((next: Language) => void onSwitchLanguage(next), [])
+  const onPreviewToggle = useStableCallback(() => {
+    setSel(null)
+    p.toggle()
+  })
+  const stablePreviewToggle = useCallback(() => onPreviewToggle(), [])
+  const onPreviewSeek = useStableCallback((x: number) => {
+    setSel(null)
+    p.seek(x)
+  })
+  const stablePreviewSeek = useCallback((x: number) => onPreviewSeek(x), [])
+  const onPreviewJump = useStableCallback((d: number) => {
+    setSel(null)
+    p.jump(d)
+  })
+  const stablePreviewJump = useCallback((d: number) => onPreviewJump(d), [])
+  const hasCuts = edited.cuts.length > 0
+  const hasSelection = !!sel
+  const hasClipboard = !!clipboard
+  const editBarNode = useMemo(
+    () => (
+      <EditBar
+        locale={locale}
+        autoPause={autoPause}
+        setAutoPause={setAutoPause}
+        pauses={pauses}
+        open={stableOpen}
+        operate={stableOperate}
+        selected={hasSelection}
+        hasCuts={hasCuts}
+        clipboard={hasClipboard}
+        locked={locked}
+      />
+    ),
+    [locale, autoPause, pauses, stableOpen, stableOperate, hasSelection, hasCuts, hasClipboard, locked],
+  )
   const preview = {
     ...p,
-    toggle: () => {
-      setSel(null)
-      p.toggle()
-    },
-    seek: (x: number) => {
-      setSel(null)
-      p.seek(x)
-    },
-    jump: (d: number) => {
-      setSel(null)
-      p.jump(d)
-    },
+    toggle: stablePreviewToggle,
+    seek: stablePreviewSeek,
+    jump: stablePreviewJump,
   }
   const statusText =
     drafts.status === 'saving'
@@ -848,82 +1115,31 @@ function Editor({
           : tr('草稿箱', 'Drafts')
   return (
     <div className="studio" data-locale={locale}>
-      <StudioRail open={open} state={cloud.state} />
-      <header>
-        <div className="identity">
-          <Logo />
-          <i className="sep" />
-          <button
-            className="project-title"
-            aria-label={tr('重命名项目', 'Rename project')}
-            title={track.title + tr(' · 点击重命名', ' · Click to rename')}
-            onClick={() => open('rename')}
-          >
-            <span>{track.title}</span>
-            <Pencil size={14} />
-          </button>
-          {track.demo && (
-            <span className="example" title={tr('双人合成语音示例', 'Synthetic dialogue sample')}>
-              {tr('示例', 'Demo')}
-            </span>
-          )}
-        </div>
-        <nav>
-          <button
-            className="lang"
-            aria-label={tr('切换至英语', 'Switch to Chinese')}
-            disabled={!!loadingDemo}
-            onClick={() => switchLanguage(locale === 'en' ? 'zh' : 'en')}
-          >
-            <Globe2 size={16} />
-            <span className={locale === 'en' ? 'chosen' : ''}>EN</span>
-            <i>/</i>
-            <span className={locale === 'zh' ? 'chosen' : ''}>中文</span>
-          </button>
-          <button
-            className={'text-btn draft-btn ' + drafts.status}
-            aria-label={tr('草稿箱', 'Drafts')}
-            title={drafts.error || tr('打开本机草稿箱', 'Open local drafts')}
-            onClick={() => open('drafts')}
-          >
-            {drafts.status === 'error' ? (
-              <CircleAlert size={17} />
-            ) : drafts.status === 'saved' ? (
-              <HardDrive size={17} />
-            ) : drafts.status === 'saving' ? (
-              <LoaderCircle className="spin" size={17} />
-            ) : (
-              <FolderClock size={17} />
-            )}
-            <span>{statusText}</span>
-          </button>
-          <button
-            className={'text-btn key-btn' + (hasKey ? ' configured' : '')}
-            aria-label={tr('API 密钥', 'API key')}
-            onClick={() => open('key')}
-          >
-            <KeyRound size={17} />
-            <span>{tr('API 密钥', 'API key')}</span>
-          </button>
-          <RepositoryLink inHeader />
-          <i className="sep" />
-          <button className="btn" aria-label={tr('导入', 'Import')} onClick={() => open('import')}>
-            <Upload size={17} />
-            <span>{tr('导入', 'Import')}</span>
-          </button>
-          <button className="btn primary" onClick={() => open('export')}>
-            <Download size={17} />
-            {tr('导出', 'Export')}
-          </button>
-        </nav>
-      </header>
+      <StudioRail open={stableOpen} state={cloud.state} locale={locale} />
+      <StudioHeader
+        title={track.title}
+        demo={track.demo}
+        locale={locale}
+        loadingDemo={!!loadingDemo}
+        draftStatus={drafts.status}
+        draftError={drafts.error}
+        statusText={statusText}
+        hasKey={hasKey}
+        open={stableOpen}
+        switchLanguage={stableSwitchLanguage}
+      />
       {saving && slowSave && (
         <div className="warning-bar save-slow" role="status">
           {track.pendingHash ? (
-            tr(
-              '仍在校验原片，请保持页面打开。校验完成后可以备份剪辑。',
-              'Still verifying the original. Keep this tab open. Backup will be available after verification.',
-            )
+            <>
+              {tr(
+                '仍在校验原片，请保持页面打开并保留原片。可先导出紧急备份。',
+                'Still verifying the original. Keep this tab open and keep the original file. You can export an emergency edits backup now.',
+              )}
+              <button onClick={saveEmergencyBackup}>
+                {tr('导出紧急备份', 'Emergency edits backup')}
+              </button>
+            </>
           ) : (
             <>
               {tr(
@@ -949,7 +1165,11 @@ function Editor({
           <CircleAlert size={16} />
           {drafts.error}
           <button onClick={retrySave}>{tr('重试保存', 'Retry save')}</button>
-          {!track.pendingHash && (
+          {track.pendingHash ? (
+            <button onClick={saveEmergencyBackup}>
+              {tr('导出紧急备份', 'Emergency edits backup')}
+            </button>
+          ) : (
             <button onClick={openBackup}>{tr('导出 JSON 备份', 'Back up JSON')}</button>
           )}
         </div>
@@ -996,114 +1216,79 @@ function Editor({
         )
       )}
       <div className={showPanel ? 'workspace' : 'workspace focused'}>
-        {track.video && <VideoPreview track={track} p={p} plan={original ? uncut : edited} />}
+        {track.video && (
+          <VideoPreview
+            track={track}
+            p={p}
+            tokens={tokens}
+            inspectingDeleted={!original && !p.playing && inDeletedCut(edited, p.source)}
+            plan={activePreviewPlan(edited, uncut, {
+              original,
+              playing: p.playing,
+              showCuts: show,
+              selectedDeleted: !!sel && !!tokens[a]?.deleted,
+              source: p.source,
+            })}
+          />
+        )}
         <Transcript
           locale={locale}
-          editBar={
-            <EditBar
-              autoPause={autoPause}
-              setAutoPause={setAutoPause}
-              pauses={pauses}
-              open={open}
-              operate={operate}
-              selected={!!sel}
-              hasCuts={edited.cuts.length > 0}
-              clipboard={!!clipboard}
-              locked={locked}
-            />
-          }
-          repair={locked ? undefined : () => open('repair')}
-          align={
-            canAlign
-              ? () => {
-                  const issue = align(a, b)
-                  if (issue) notify(issue)
-                }
-              : undefined
-          }
-          moveClip={
-            locked || sel?.partial || sel?.mixed
-              ? undefined
-              : (first, last, at) => {
-                  try {
-                    const result = clipMove(doc, first, last, at)
-                    if (result.doc !== doc)
-                      compose(
-                        result.doc,
-                        [],
-                        result.at,
-                        tr('已移动选区和对应音视频。', 'Moved the selected text and media.'),
-                        first,
-                      )
-                  } catch (e) {
-                    notify(e instanceof Error ? e.message : tr('无法移动片段。', 'Cannot move this clip.'))
-                  }
-                }
-          }
-          onCorrect={
-            canEditText
-              ? (value) => {
-                  const next = replaceText(doc, a, b, value)
-                  if (next !== doc)
-                    compose(
-                      next,
-                      [],
-                      a,
-                      value.trim() === textOf(tokens, a, b)
-                        ? tr('已确认，标记已去掉。', 'Confirmed. The mark is gone.')
-                        : tr(
-                            '已校正文稿和字幕，原声未改变。',
-                            'Transcript and captions corrected. Audio unchanged.',
-                          ),
-                    )
-                }
-              : undefined
-          }
-          correct={() => open('correct')}
-          rename={(name) => {
-            setSpeaker(name)
-            open('speaker')
-          }}
+          editBar={editBarNode}
+          repair={locked ? undefined : stableOpenRepair}
+          align={canAlign ? stableAlignSelection : undefined}
+          moveClip={locked || sel?.partial || sel?.mixed ? undefined : stableMoveClip}
+          onCorrect={canEditText ? stableCorrectText : undefined}
+          openReplaceSignal={replaceSignal}
+          onReplace={locked ? undefined : stableReplaceTokens}
+          onCutMatches={locked ? undefined : stableCutMatches}
+          correct={stableOpenCorrect}
+          rename={stableRename}
           jump={jump}
           suggestions={suggestions}
-          review={review}
-          resetGap={(i) => shorten([i], 0)}
+          review={stableReview}
+          resetGap={stableResetGap}
           preview={highlights}
-          {...{ history, current, sel, setSel, apply, travel, show, setShow }}
+          history={history}
+          current={current}
+          sel={sel}
+          setSel={setSel}
+          apply={stableApply}
+          travel={stableTravel}
+          show={show}
+          setShow={setShow}
           demo={track.demo}
           playing={p.playing}
-          seek={p.seek}
-          pause={p.pause}
+          seek={stableSeek}
+          pause={stablePause}
           mobileTools={mobileTools}
-          openTools={() => setMobileTools(true)}
+          openTools={stableOpenTools}
           showPanel={showPanel}
-          togglePanel={togglePanel}
-          openHelp={() => open('commands')}
+          togglePanel={stableTogglePanel}
+          openHelp={stableOpenCommands}
         />
         <Tools
+          active={mobile ? mobileTools : showPanel}
+          locale={locale}
           pauses={pauses}
           setPauses={setPauses}
           toolsLocked={locked}
-          studio={open}
-          rough={startRough}
+          studio={stableOpen}
+          rough={stableStartRough}
           localRetakes={!hasKey && !preset}
-          shorten={shorten}
-          ai={open}
+          shorten={stableShorten}
+          ai={stableOpen}
           sample={!!preset}
           suggestions={suggestions}
-          review={review}
+          review={stableReview}
           preview={setHighlights}
-          checkWord={checkWord}
+          checkWord={stableCheckWord}
           tokens={tokens}
           duration={track.duration}
           quiet={quiet}
           edited={edited}
-          clear={(indices) => change(indices, true)}
+          clear={stableClearFillers}
           opened={mobileTools}
-          close={() => {
-            setHighlights(null)
-            setMobileTools(false)
-          }}
+          close={stableCloseTools}
         />
       </div>
       {toast && (
@@ -1117,6 +1302,8 @@ function Editor({
       )}
       <Timeline
         chapters={chapters}
+        chapterItems={chapterItems}
+        onChapterClick={stableChapterClick}
         suspendPeaks={modal === 'export'}
         waveCut={locked ? undefined : () => open('wave')}
         buffer={track.buffer}
@@ -1172,8 +1359,19 @@ function Editor({
           <Commands
             open={open}
             plan={edited}
+            tokens={tokens}
             locked={locked}
             close={close}
+            focus={(idx) => {
+              setSel(null)
+              if (original) {
+                setOriginal(false)
+                p.changePlan(edited)
+              }
+              p.seek(tokens[idx].start)
+              setJump({ idx, focus: true })
+              close()
+            }}
             seek={(time) => {
               const pos = sourceAt(edited, time)
               if (original) {
@@ -1246,11 +1444,20 @@ function Editor({
             unavailable={cloud.state === 'connected' && !cloud.drafts}
             track={track}
             tokens={tokens}
+            versions={history.versions}
+            hasUnsaved={pending && !switchGuard.guardApproved}
+            initialMode={switchGuard.vault.code ? 'read' : undefined}
+            initialCode={switchGuard.vault.code}
+            autoRead={switchGuard.vault.autoRead}
+            onAutoReadStart={() => dispatchGuard({ type: 'vault-read-started' })}
+            onReadFailed={() =>
+              setSwitchGuard((current) => stepSwitchGuard(current, { type: 'vault-read-failed' }).state)
+            }
+            recovered={switchGuard.recoveredDraft}
+            onCodeChange={(code) => dispatchGuard({ type: 'set-vault-code', code })}
+            requestGuard={(code) => dispatchGuard({ type: 'request-vault-decrypt', code, pending })}
             close={close}
-            open={(project) => {
-              setFiles([project])
-              open('import', true)
-            }}
+            open={(project) => stageImport([project], true, true)}
           />
         )}
         {cloudEnabled && destination === 'checking' && (modal === 'import' || modal === 'export') && (
@@ -1270,10 +1477,15 @@ function Editor({
             plan={edited}
             cloud={cloud}
             close={close}
-            source={files[0]}
+            source={(switchGuard.stagedImport?.files ?? files)[0]}
             load={load}
             local={(file) => {
-              if (file) setFiles([file])
+              if (file) {
+                setSwitchGuard((current) => ({
+                  ...current,
+                  stagedImport: { files: [file], device: true },
+                }))
+              }
               setDestination('device')
             }}
             done={() => {
@@ -1373,6 +1585,7 @@ function Editor({
             files={files}
             close={close}
             locked={locked}
+            align={locked ? undefined : (i) => align(i, i)}
             apply={(next, at, before) =>
               compose(
                 next,
@@ -1473,23 +1686,33 @@ function Editor({
             doc={doc}
             buffer={track.buffer}
             close={close}
-            apply={(d) => {
-              const hit = sel?.partial
-                ? rematch(d.tokens, alignment.first, alignment.parts.length, sel.partial)
-                : null
+            apply={(d, selectOffset) => {
+              const targetUnit =
+                selectOffset !== undefined ? alignment.first + selectOffset : undefined
+              const hit =
+                targetUnit !== undefined && d.tokens[targetUnit]
+                  ? { anchor: targetUnit, edge: targetUnit }
+                  : sel?.partial
+                    ? rematch(d.tokens, alignment.first, alignment.parts.length, sel.partial)
+                    : null
               compose(
                 d,
                 [],
                 hit?.anchor ?? alignment.first,
-                hit
+                targetUnit !== undefined
                   ? tr(
-                      '已定位匹配的文字，请试听后决定是否剪掉。',
-                      'Matched text selected. Listen before cutting.',
+                      '已拆开字词并选中目标字，试听确认后按退格即可剪声。',
+                      'Split applied and unit selected. Listen, then press Backspace to cut.',
                     )
-                  : tr(
-                      '已更新字词时间，可单独选择剪辑。',
-                      'Timing updated. Select individual units to cut.',
-                    ),
+                  : hit
+                    ? tr(
+                        '已定位匹配的文字，请试听后决定是否剪掉。',
+                        'Matched text selected. Listen before cutting.',
+                      )
+                    : tr(
+                        '已更新字词时间，可单独选择剪辑。',
+                        'Timing updated. Select individual units to cut.',
+                      ),
                 alignment.first,
               )
               if (hit) setSel(hit)
@@ -1540,17 +1763,23 @@ function Editor({
             apply={(d, newSources, notice) => compose(d, newSources, tokens.length, notice)}
           />
         )}
-        {modal === 'guard' && switchTo && (
+        {modal === 'guard' && switchGuard.switchTo && (
           <SaveGuard
-            close={close}
+            close={() => dispatchGuard({ type: 'cancel-guard' })}
             error={drafts.error}
             retry={retrySave}
-            backup={openBackup}
-            canBackup={!track.pendingHash}
-            discard={() => {
-              setModal(switchTo)
-              setSwitchTo(null)
-            }}
+            backup={track.pendingHash ? saveEmergencyBackup : openBackup}
+            canBackup={true}
+            emergency={!!track.pendingHash}
+            versionNote={
+              !track.pendingHash
+                ? (() => {
+                    const s = partitionPortableVersions(track, history.versions)
+                    return versionScopeNote(s.portable.length, s.omitted.length, !!track.partial)
+                  })()
+                : undefined
+            }
+            discard={() => dispatchGuard({ type: 'discard-unsaved' })}
           />
         )}
         {modal === 'drafts' && (
@@ -1634,7 +1863,7 @@ function Editor({
         {modal === 'import' && destination === 'device' && (
           <ImportDialog
             close={close}
-            files={files}
+            files={switchGuard.stagedImport?.files ?? files}
             load={load}
             hasEdits={pending}
             current={track}
@@ -1651,11 +1880,11 @@ function Editor({
         )}
         {modal === 'export' && destination === 'device' && (
           <ExportDialog
-            track={track}
+            track={history.versions?.length ? { ...track, versions: history.versions } : track}
             tokens={tokens}
             plan={edited}
             sample={!!preset}
-            backup={backup}
+            backup={switchGuard.backup}
             openNotes={() => open('notes')}
             openWord={
               locked
@@ -1665,10 +1894,23 @@ function Editor({
                     open('word')
                   }
             }
-            close={close}
+            close={() => {
+              dispatchGuard({ type: 'cancel-export' })
+              setHasKey(!!readKey())
+            }}
             done={(_backup, note) => {
-              close()
-              showNotice([tr('已生成导出文件', 'Export ready'), note].filter(Boolean).join(' · '), !_backup)
+              const scope = _backup
+                ? (() => {
+                    const s = partitionPortableVersions(track, history.versions)
+                    return versionScopeNote(s.portable.length, s.omitted.length, !!track.partial)
+                  })()
+                : ''
+              if (_backup) dispatchGuard({ type: 'finish-backup' })
+              else close()
+              showNotice(
+                [tr('已生成导出文件', 'Export ready'), note, scope].filter(Boolean).join(' · '),
+                !_backup,
+              )
             }}
           />
         )}

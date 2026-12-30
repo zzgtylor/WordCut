@@ -85,7 +85,7 @@ test('the speech model finds clearer edges on this device, and one click accepts
 
 test('stopping the model or losing it leaves every cut as it was', async ({ page }) => {
   let wait = true
-  await page.route('**/models/**/model.int8.onnx', async (route) => {
+  await page.route(/\/models\/.*\/model\.int8\.onnx(?:\.parts\/[^/]+)?$/, async (route) => {
     if (wait) await new Promise((resolve) => setTimeout(resolve, 3000))
     await route.abort().catch(() => {})
   })

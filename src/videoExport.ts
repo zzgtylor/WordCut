@@ -1,3 +1,4 @@
+import { videoSaveError } from './videoSave'
 import {
   Input,
   MP4,
@@ -131,6 +132,8 @@ export async function pictureRange(
 /** Never ask the decoder to repeat the last available (possibly deleted)
  * frame into an audio-only region. A missing frame inside the picture range
  * remains a decoding error. No full-length list of frame times is retained. */
+export const MAX_VFR_STEPS = 6
+
 export async function* movieFrames(
   sink: Pick<VideoSampleSink, 'samplesAtTimestamps'> & Partial<Pick<VideoSampleSink, 'getSample'>>,
   clock: ReturnType<typeof videoClock>,
@@ -139,6 +142,7 @@ export async function* movieFrames(
   height: number,
   hdr?: VideoColorSpaceInit,
   shape?: Shape,
+  maxVfrSteps = MAX_VFR_STEPS,
 ) {
   function* visibleTimes() {
     for (const t of clock.timestamps(range)) if (hasPicture(t, range)) yield t
@@ -153,19 +157,36 @@ export async function* movieFrames(
         const bounds = clock.window?.(t)
         // The decoder returns the last PTS at or before the sample request.
         // Its centre can be outside the edit for VFR or a delayed first frame.
-        // Only seek a neighbour on that edge, never cache a decoded movie.
+        // Step monotonically across multi-packet VFR jitter without cache or reversal.
         if (bounds) {
+          let initialEarly: boolean | undefined
           for (let attempt = 0; sample; attempt++) {
             const mid = sample.timestamp + sample.duration / 2
             const early = mid < bounds.start - 1e-7
             if (!early && mid < bounds.end - 1e-7) break
-            const at = early ? sample.timestamp + sample.duration + 1e-7 : sample.timestamp - 1e-6
-            sample.close()
-            if (attempt || !sink.getSample || at < 0 || !hasPicture(at, range)) {
+            if (initialEarly === undefined) initialEarly = early
+            else if (early !== initialEarly) {
+              sample.close()
               sample = null
               break
             }
-            sample = await sink.getSample(at)
+            const prevTimestamp = sample.timestamp
+            const at = early ? sample.timestamp + sample.duration + 1e-7 : sample.timestamp - 1e-6
+            sample.close()
+            if (attempt >= maxVfrSteps || !sink.getSample || at < 0 || !hasPicture(at, range)) {
+              sample = null
+              break
+            }
+            const next = await sink.getSample(at)
+            if (
+              !next ||
+              (early ? next.timestamp <= prevTimestamp + 1e-9 : next.timestamp >= prevTimestamp - 1e-9)
+            ) {
+              next?.close()
+              sample = null
+              break
+            }
+            sample = next
           }
         }
         if (sample) {
@@ -259,11 +280,16 @@ export async function encodeMp4(
   framing: Framing = wholePicture,
   maximum?: number,
 ): Promise<Blob> {
-  const writer = stream?.getWriter()
+  let writer: WritableStreamDefaultWriter<StreamTargetChunk> | undefined
+  try {
+    writer = stream?.getWriter()
+  } catch (error) {
+    throw videoSaveError('create', error)
+  }
   const download = movieDownload(maximum)
   let input: Input | undefined
   let output: Output | undefined
-  let writeError: unknown
+  let writeError: Error | undefined
   const cancel = () => {
     input?.dispose()
     if (output?.state === 'started') void output.cancel().catch(() => {})
@@ -437,8 +463,8 @@ export async function encodeMp4(
         if (writer) await writer.write(chunk)
         else download.write(chunk)
       } catch (e) {
-        writeError = e
-        throw e
+        writeError ??= !writer && e instanceof MovieError ? e : videoSaveError('write', e)
+        throw writeError
       }
     }
     const target = new StreamTarget(new WritableStream<StreamTargetChunk>({ write }), {
@@ -548,21 +574,19 @@ export async function encodeMp4(
     if (writeError) throw writeError
     for (const patch of timing) await write(patch)
     signal?.throwIfAborted()
-    await writer?.close()
+    try {
+      await writer?.close()
+    } catch (error) {
+      writeError = videoSaveError('close', error)
+      throw writeError
+    }
     onProgress?.(1)
     return download.blob()
   } catch (error) {
     if (output && output.state !== 'finalized') await output.cancel().catch(() => {})
     await writer?.abort(error).catch(() => {})
     signal?.throwIfAborted()
-    if (writeError instanceof MovieError) throw writeError
-    if (writeError)
-      throw new MovieError(
-        tr(
-          '保存视频失败，请检查剩余空间和写入权限。',
-          'Could not save video. Check free space and write access.',
-        ),
-      )
+    if (writeError) throw writeError
     if (error instanceof MovieError) throw error
     throw new MovieError(
       tr(

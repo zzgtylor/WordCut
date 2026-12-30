@@ -137,7 +137,14 @@ for (const zh of [false, true])
       await expect(dialog(page).locator('.export-tile[aria-pressed=true]')).toContainText('JSON')
       await button(page, zh ? '取消' : 'Cancel').click()
       await expect(warning).toBeVisible()
-      await button(page, backup).click()
+      await expect(dialog(page).getByRole('heading')).toHaveText(
+        zh ? '当前修改尚未保存' : 'Unsaved changes',
+      )
+      await dialog(page)
+        .getByRole('button', { name: zh ? '取消切换' : 'Cancel switch', exact: true })
+        .click()
+      await expect(dialog(page)).toHaveCount(0)
+      await warning.getByRole('button', { name: backup, exact: true }).click()
       const pending = page.waitForEvent('download')
       await button(page, zh ? '导出 JSON' : 'Export JSON').click()
       const data = await readFile(await (await pending).path())
@@ -662,4 +669,162 @@ for (const [action, expected] of [
     await button(page, 'Pause').click()
     await expect.poll(position).toBeCloseTo(expected, 4)
   })
+}
+
+for (const zh of [false, true]) {
+  test(`large MP4 save failures are private and retryable (${zh ? 'zh' : 'en'})`, async ({
+    page,
+  }, info) => {
+    test.skip(info.project.name !== 'chrome', 'Desktop Chrome direct file saving')
+    const { execFileSync } = await import('node:child_process')
+    const movie = info.outputPath('long.mp4')
+    execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=size=64x64:rate=1:duration=1700',
+      '-f',
+      'lavfi',
+      '-i',
+      'anullsrc=r=8000:cl=mono:d=1700',
+      '-c:v',
+      'libx264',
+      '-c:a',
+      'aac',
+      movie,
+    ])
+    await page.addInitScript((zh) => {
+      localStorage.setItem('wordcut:language', zh ? 'zh' : 'en')
+      Object.defineProperty(window, 'showSaveFilePicker', {
+        value: async () => {
+          const { stage, reason } = document.body.dataset
+          const error = new DOMException('PRIVATE-FOLDER-DETAILS', reason)
+          if (stage === 'open') throw error
+          return {
+            name: 'target.mp4',
+            async createWritable() {
+              if (stage === 'create') throw error
+              return new WritableStream({
+                write() {
+                  if (stage === 'write') throw error
+                },
+                close() {
+                  if (stage === 'close') throw error
+                  document.body.dataset.committed = 'yes'
+                },
+              })
+            },
+          }
+        },
+      })
+    }, zh)
+    await page.goto('./')
+    await button(page, zh ? '导入' : 'Import').click()
+    const inputs = dialog(page).locator('input[type=file]')
+    await inputs.first().setInputFiles(movie)
+    await button(page, zh ? '项目 / JSON' : 'Project / JSON').click()
+    const script = [
+      { text: 'cut', start: 0, end: 1 },
+      { text: 'keep', start: 1, end: 1700 },
+    ]
+    await inputs.last().setInputFiles({
+      name: 'long.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(script)),
+    })
+    await button(page, zh ? '打开项目' : 'Open project').click()
+    await expect(dialog(page)).toHaveCount(0)
+    await cut(page, 0)
+    await button(page, zh ? '导出' : 'Export').click()
+    const posts: string[] = []
+    page.on('request', (req) => {
+      if (req.method() === 'POST') posts.push(req.url())
+    })
+    const retry = button(page, zh ? '导出 MP4' : 'Export MP4')
+    const error = dialog(page).locator('.error')
+    for (const stage of ['open', 'create']) {
+      for (const reason of ['QuotaExceededError', 'NotAllowedError', 'UnknownError', 'AbortError']) {
+        await page.evaluate((data) => Object.assign(document.body.dataset, data), { stage, reason })
+        await retry.click()
+        await expect(retry).toBeEnabled()
+        if (reason === 'AbortError') await expect(error).toHaveCount(0)
+        else {
+          await expect(error).not.toContainText('PRIVATE-FOLDER-DETAILS')
+          await expect(error).toContainText(
+            stage === 'open' ? (zh ? /选择/ : /select/i) : zh ? /创建/ : /creat/i,
+          )
+          if (reason === 'QuotaExceededError') await expect(error).toContainText(zh ? /空间不足/ : /space/i)
+          if (reason === 'NotAllowedError') await expect(error).toContainText(zh ? /权限/ : /permission/i)
+        }
+        await expect(page.locator('.token.deleted[data-idx="0"]')).toHaveCount(1)
+      }
+    }
+
+    // Let the real encoder reach the destination, then fail a write or the final commit.
+    const stage = zh ? 'close' : 'write'
+    await page.evaluate(
+      (stage) => Object.assign(document.body.dataset, { stage, reason: 'QuotaExceededError' }),
+      stage,
+    )
+    await retry.click()
+    await expect(error).toContainText(zh ? /提交.*空间不足/ : /write.*space/i, { timeout: 90000 })
+    await expect(error).not.toContainText('PRIVATE-FOLDER-DETAILS')
+    await expect(retry).toBeEnabled()
+    await expect(page.locator('.token.deleted[data-idx="0"]')).toHaveCount(1)
+    expect(await page.evaluate(() => document.body.dataset.committed)).toBeUndefined()
+    const success = page.getByText(zh ? /已生成导出文件/ : /Export ready/)
+    await expect(success).toHaveCount(0)
+    await page.evaluate(() => {
+      document.body.dataset.stage = 'retry'
+    })
+    await retry.click()
+    await expect(dialog(page)).toHaveCount(0, { timeout: 90000 })
+    expect(await page.evaluate(() => document.body.dataset.committed)).toBe('yes')
+    await expect(page.locator('.token.deleted[data-idx="0"]')).toHaveCount(1)
+    expect(posts).toEqual([])
+  })
+}
+
+for (const action of ['discard', 'backup', 'cancel']) {
+  for (const next of ['Drafts', 'Import']) {
+    test(`unsaved edits still guard ${next} after ${action} and leaving import`, async ({ page }) => {
+      await open(page)
+      await quota(page)
+      await cut(page)
+      const warning = page.locator('.save-failed')
+      await expect(warning).toBeVisible()
+      const guard = page.getByRole('dialog', { name: 'Unsaved changes' })
+      const downloads: string[] = []
+      page.on('download', (download) => downloads.push(download.suggestedFilename()))
+      await en(page).click()
+      await expect(guard).toBeVisible()
+      if (action === 'cancel') {
+        await guard.getByRole('button', { name: 'Cancel switch' }).click()
+      } else {
+        if (action === 'discard') {
+          await guard.getByRole('button', { name: 'Switch without saving…' }).click()
+          await guard.getByRole('button', { name: 'Discard changes' }).click()
+        } else {
+          await guard.getByRole('button', { name: 'Back up JSON' }).click()
+          const pending = page.waitForEvent('download')
+          await button(page, 'Export JSON').click()
+          const data = await readFile(await (await pending).path())
+          expect(JSON.parse(data.toString()).tokens[1].deleted).toBe(true)
+        }
+        await expect(page.getByRole('dialog', { name: 'Import media' })).toBeVisible()
+        await page.keyboard.press('Escape')
+      }
+      await expect(dialog(page)).toHaveCount(0)
+      await expect(warning).toBeVisible()
+      await expect(word(page, 1)).toHaveClass(/deleted/)
+      await button(page, next).click()
+      await expect(guard).toBeVisible()
+      await guard.getByRole('button', { name: 'Cancel switch' }).click()
+      await expect(dialog(page)).toHaveCount(0)
+      await expect(word(page, 1)).toHaveClass(/deleted/)
+      expect(downloads).toHaveLength(action === 'backup' ? 1 : 0)
+    })
+  }
 }

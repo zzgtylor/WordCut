@@ -1,6 +1,6 @@
 import { validateArrangement, sequenceLength, fromTrack } from './sequence'
 import { MAX_VERSIONS, versionFor } from './studio'
-import { validLabel, applySplice, TAIL_LIMIT, type History, type Patch, type Token } from './edl'
+import { validLabel, applySplice, MIN_PAUSE, TAIL_LIMIT, TIME_EPSILON, type History, type Patch, type Token } from './edl'
 import { storageState } from './storage'
 import { tr, type Language } from './i18n'
 import { fingerprint, validCorrection, type Track } from './project'
@@ -469,7 +469,8 @@ function unpack(tokens: Token[], state: Snapshot, meta: DraftSummary): History {
       t.end <= t.start ||
       t.end > meta.duration + (i === tokens.length - 1 ? DECODER_DRIFT : 1e-7) ||
       (t.kind !== 'pause' && t.kind !== 'word') ||
-      typeof t.text !== 'string'
+      typeof t.text !== 'string' ||
+      (t.reviewAfter !== undefined && (t.kind !== 'word' || typeof t.reviewAfter !== 'boolean'))
     )
       throw damaged()
     if (
@@ -482,6 +483,26 @@ function unpack(tokens: Token[], state: Snapshot, meta: DraftSummary): History {
     t.speaker = speaker
     t.deleted = !t.protected && !!state.deleted[i]
   }
+  const tailIndex =
+    !partial &&
+    meta.protectedFrom !== undefined &&
+    tokens.at(-1)?.kind === 'pause' &&
+    tokens.at(-1)?.protected
+      ? tokens.length - 2
+      : tokens.length - 1
+  const tail = tokens[tailIndex]
+  const beforeTail = tokens[tailIndex - 1]
+  if (
+    tail?.kind === 'pause' &&
+    !tail.protected &&
+    !tail.waveCut &&
+    tail.reviewBefore === true &&
+    tail.end - tail.start <= MIN_PAUSE + TIME_EPSILON &&
+    beforeTail?.kind === 'word' &&
+    !beforeTail.mediaOnly &&
+    !beforeTail.reviewAfter
+  )
+    beforeTail.reviewAfter = true
   if(state.chapters!==undefined){
     if(!Array.isArray(state.chapters)||state.chapters.length>tokens.length)throw damaged()
     for(const [i,title] of state.chapters){
@@ -762,6 +783,7 @@ export async function writeDraft(id: string, revision: number, track: Track, his
                 kind,
                 protected: guard,
                 reviewBefore,
+                reviewAfter,
                 audible,
                 breakBefore,
                 mediaOnly,
@@ -783,6 +805,7 @@ export async function writeDraft(id: string, revision: number, track: Track, his
                 kind,
                 ...(guard ? { protected: true } : {}),
                 ...(reviewBefore ? { reviewBefore: true } : {}),
+                ...(kind === 'word' && reviewAfter ? { reviewAfter: true } : {}),
                 ...(kind === 'pause' && audible ? { audible: true } : {}),
               }),
             ),

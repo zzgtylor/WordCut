@@ -15,6 +15,7 @@ import {
   type AudioSample,
   type EncodedPacket,
 } from 'mediabunny'
+import { setLanguage, language } from '../src/i18n'
 import { buildPlan } from '../src/edl'
 import type { Track } from '../src/project'
 import { encodeMp4 } from '../src/videoExport'
@@ -134,4 +135,62 @@ test('the capped MP4 muxer preserves both time bases and aborts instead of servi
   }
   await assert.rejects(render(100), /limit/)
   assert.equal(bitrates.at(-1), videoBudget(videoSettings(size), duration, 100).bitrate)
+
+  const previous = language()
+  try {
+    for (const lang of ['zh', 'en'] as const) {
+      setLanguage(lang, false)
+      for (const stage of ['write', 'close']) {
+        for (const name of ['QuotaExceededError', 'NotAllowedError', 'UnknownError', 'AbortError']) {
+          const progress: number[] = []
+          const failure = new DOMException('PRIVATE-MOVIE-PATH', name)
+          let committed = false
+          const stream = new WritableStream({
+            write() {
+              if (stage === 'write') throw failure
+            },
+            close() {
+              if (stage === 'close') throw failure
+              committed = true
+            },
+          })
+          await assert.rejects(
+            encodeMp4(track, plan, (n) => progress.push(n), undefined, stream),
+            (e: Error) => {
+              assert.doesNotMatch(e.message, /PRIVATE-MOVIE-PATH|编码失败|encoding failed/i)
+              if (name === 'AbortError') assert.equal(e.name, 'AbortError')
+              else {
+                const zh = lang === 'zh'
+                assert.match(
+                  e.message,
+                  stage === 'write' ? (zh ? /写入/ : /writ/i) : zh ? /提交/ : /finaliz/i,
+                )
+                if (name === 'QuotaExceededError') assert.match(e.message, zh ? /空间不足/ : /space/i)
+                if (name === 'NotAllowedError') assert.match(e.message, zh ? /权限/ : /permission/i)
+              }
+              return true
+            },
+          )
+          assert.equal(stream.locked, false)
+          assert.equal(progress.includes(1), false)
+          assert.equal(committed, false)
+        }
+      }
+    }
+    let commits = 0
+    await encodeMp4(
+      track,
+      plan,
+      undefined,
+      undefined,
+      new WritableStream({
+        close() {
+          commits++
+        },
+      }),
+    )
+    assert.equal(commits, 1)
+  } finally {
+    setLanguage(previous, false)
+  }
 })

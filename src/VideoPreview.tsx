@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronUp, Film, LoaderCircle, VideoOff } from 'lucide-react'
-import { fmt, type Plan } from './edl'
+import { editedAt, fmt, type Plan, type Token } from './edl'
+import { cues } from './exports'
 import { tr } from './i18n'
 import type { Track } from './project'
 import { openPicture } from './softPicture'
+import { activeCaptionRows } from './captionStyle'
 import { followAudio, mappedCue, type PreviewClock } from './videoSync'
 import './videoPreview.css'
 
@@ -11,7 +13,9 @@ type Props = {
   track: Track
   plan: Plan
   p: PreviewClock
+  tokens?: readonly Token[]
   compact?: boolean
+  inspectingDeleted?: boolean
 }
 
 /** A stand-in for files that the video element refuses, such as HEVC in many browsers. */
@@ -117,8 +121,22 @@ function Picture({
   )
 }
 
-export function VideoPreview({ track, plan, p, compact = false }: Props) {
+export function VideoPreview({
+  track,
+  plan,
+  p,
+  tokens,
+  compact = false,
+  inspectingDeleted = false,
+}: Props) {
   const [hidden, setHidden] = useState(false)
+  const [liveCc, setLiveCc] = useState(false)
+  const [compactCc, setCompactCc] = useState(false)
+  const hasTokens = !!tokens && tokens.length > 0
+  const captionList = useMemo(
+    () => (liveCc && hasTokens ? cues(tokens, plan, compactCc ? { maxColumns: 28 } : undefined) : []),
+    [liveCc, compactCc, hasTokens, tokens, plan],
+  )
   if (!track.video) return null
   const label = tr('画面预览', 'Video preview')
   const action = hidden
@@ -126,6 +144,8 @@ export function VideoPreview({ track, plan, p, compact = false }: Props) {
     : tr('收起画面预览', 'Hide video preview')
   const cue = mappedCue(track, plan, p.source)
   const media = cue && track.assets ? track.assets[cue.asset] : track
+  const editedMs = editedAt(plan, p.source) * 1000
+  const liveRows = liveCc && !inspectingDeleted ? activeCaptionRows(captionList, editedMs) : []
   return (
     <section
       className={'video-preview' + (hidden ? ' collapsed' : '') + (compact ? ' compact' : '')}
@@ -136,22 +156,53 @@ export function VideoPreview({ track, plan, p, compact = false }: Props) {
           <Film size={16} />
           {label}
         </h3>
-        <button
-          type="button"
-          title={action}
-          aria-label={action}
-          aria-expanded={!hidden}
-          onClick={() => setHidden(!hidden)}
-        >
-          {hidden ? (
-            <Film size={17} />
-          ) : (
+        <div className="vp-actions">
+          {hasTokens && !hidden && (
             <>
-              <ChevronLeft size={18} />
-              <ChevronUp size={18} />
+              {liveCc && (
+                <button
+                  type="button"
+                  className="vp-cc-btn"
+                  aria-pressed={compactCc}
+                  title={tr(
+                    '切换竖屏短句（28 列）或标准宽行字幕预览',
+                    'Switch between compact short-video (28 col) and standard caption preview',
+                  )}
+                  aria-label={tr('短句字幕预览', 'Compact caption preview')}
+                  onClick={() => setCompactCc(!compactCc)}
+                >
+                  {compactCc ? tr('短句', 'Compact') : tr('宽行', 'Standard')}
+                </button>
+              )}
+              <button
+                type="button"
+                className="vp-cc-btn"
+                aria-pressed={liveCc}
+                title={tr('实时字幕预览', 'Live caption preview')}
+                aria-label={tr('实时字幕预览', 'Live caption preview')}
+                onClick={() => setLiveCc(!liveCc)}
+              >
+                CC
+              </button>
             </>
           )}
-        </button>
+          <button
+            type="button"
+            title={action}
+            aria-label={action}
+            aria-expanded={!hidden}
+            onClick={() => setHidden(!hidden)}
+          >
+            {hidden ? (
+              <Film size={17} />
+            ) : (
+              <>
+                <ChevronLeft size={18} />
+                <ChevronUp size={18} />
+              </>
+            )}
+          </button>
+        </div>
       </div>
       {!hidden && (
         <>
@@ -165,6 +216,18 @@ export function VideoPreview({ track, plan, p, compact = false }: Props) {
             ) : (
               <span>{tr('没有保留画面', 'No footage retained')}</span>
             )}
+            {liveRows.length > 0 && (
+              <div className={'vp-caption-overlay' + (compactCc ? ' compact' : '')} aria-live="off">
+                <div className="vp-caption-box">
+                  {liveRows.map((row, i) => (
+                    <div key={i}>
+                      {row.speaker && <b className="vp-caption-speaker">[{row.speaker}] </b>}
+                      {row.text}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
           <div className="vp-meta">
             <span>
@@ -172,7 +235,7 @@ export function VideoPreview({ track, plan, p, compact = false }: Props) {
             </span>
             {cue && (
               <time>
-                {tr('原片 ', 'Source ')}
+                {inspectingDeleted ? tr('已删原片 ', 'Cut source ') : tr('原片 ', 'Source ')}
                 {fmt(cue.target, true)}
               </time>
             )}

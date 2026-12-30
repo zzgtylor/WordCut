@@ -1,3 +1,5 @@
+import { checkedOnnxRequests } from './modelRequests'
+import { recordUnexpectedRequests } from './browserRequests'
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 import type { Token } from '../src/edl'
@@ -81,9 +83,12 @@ test('a failed second import keeps every window of the first recording until ret
     if (r.url().includes('/localAsr.worker-')) recognizers++
   })
   // The page downloads the model in advance. The recognizer must not do it again.
-  const models: string[] = []
-  await page.context().route(/\/whisper-tiny\/onnx\/.*\.onnx$/, async (route) => {
-    models.push(route.request().url())
+  const unexpected: string[] = []
+  page.context().on('request', recordUnexpectedRequests(test.info().project.use.baseURL, unexpected))
+  const requests: string[] = []
+  await page.context().route(/\/whisper-tiny\/onnx\/.*\.onnx(?:\.parts\/.*)?(?:\?.*)?$/, async (route) => {
+    const url = new URL(route.request().url())
+    requests.push(url.pathname + url.search)
     await route.continue()
   })
   await page.goto('./')
@@ -100,6 +105,7 @@ test('a failed second import keeps every window of the first recording until ret
   await dialog.getByRole('checkbox', { name: 'Preview rough cut after transcription' }).uncheck()
   await button(page, 'Transcribe locally').click()
   await expect(dialog.getByRole('alert')).toBeVisible({ timeout: 375000 })
+  const models = checkedOnnxRequests(requests, 'tiny')
   expect(new Set(models).size).toBe(2)
   expect(models).toHaveLength(2)
   expect(recognizers).toBeGreaterThan(0)
@@ -112,6 +118,8 @@ test('a failed second import keeps every window of the first recording until ret
   expect(recognizers).toBe(before)
   expect(await page.locator('.words .token:not(.silence)').count()).toBeGreaterThan(10)
   await expect.poll(() => savedParts(page)).toBe(0)
+  expect(checkedOnnxRequests(requests, 'tiny')).toEqual(models)
+  expect(unexpected).toEqual([])
 })
 
 test('large batches explain the resume limit only for local transcription', async ({ page }) => {

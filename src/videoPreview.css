@@ -19,10 +19,15 @@
 }
 .vp-title,
 .vp-title h3,
+.vp-actions,
 .vp-meta {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.vp-actions {
+  gap: 4px;
+  margin-left: auto;
 }
 .vp-title {
   height: 62px;
@@ -57,7 +62,25 @@
 .video-preview.collapsed .vp-title {
   max-height: none;
 }
+.vp-title button.vp-cc-btn {
+  width: auto;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 0.74rem;
+  font-weight: 620;
+  letter-spacing: 0.02em;
+  border: 1px solid #e1e2ec;
+  background: white;
+  color: #55586d;
+}
+.vp-title button.vp-cc-btn[aria-pressed='true'] {
+  background: var(--pale);
+  border-color: #cbbff8;
+  color: var(--violet);
+}
 .vp-picture {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
@@ -67,6 +90,36 @@
   background: #15151e;
   overflow: hidden;
   color: #e5e3f5;
+}
+.vp-caption-overlay {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.vp-caption-box {
+  max-width: min(92%, 44ch);
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: #0d0e16d9;
+  color: #fff;
+  font-size: clamp(0.76rem, 1.35vw, 0.9rem);
+  line-height: 1.42;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  box-shadow: 0 2px 10px #00000059;
+}
+.vp-caption-overlay.compact .vp-caption-box {
+  max-width: min(88%, 22ch);
+}
+.vp-caption-speaker {
+  color: #cec4ff;
+  font-weight: 600;
 }
 .vp-picture canvas,
 .vp-picture video {
@@ -94,6 +147,25 @@
 .vp-meta time {
   margin-left: auto;
   color: var(--ink);
+}
+/* The tools rail can leave a much narrower picture column than the
+   viewport suggests. Wrap controls inside the column, above the picture. */
+.workspace > .video-preview:not(.collapsed) {
+  container-type: inline-size;
+}
+@container (max-width: 260px) {
+  .workspace .vp-title h3 {
+    display: none;
+  }
+  .workspace .vp-title {
+    height: auto;
+    max-height: none;
+    padding-block: 6px;
+  }
+  .workspace .vp-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
 }
 @media (max-width: 1250px) {
   .video-preview:not(.collapsed) + .document {
@@ -181,6 +253,7 @@
   }
   .workspace .video-preview:not(.collapsed) .vp-title {
     position: absolute;
+    z-index: 3;
     top: 6px;
     right: 8px;
     max-height: none;
@@ -189,6 +262,12 @@
   .workspace .video-preview:not(.collapsed) button {
     color: white;
     background: #1b1c2aab;
+    border-color: #ffffff2e;
+  }
+  .workspace .video-preview:not(.collapsed) button.vp-cc-btn[aria-pressed='true'] {
+    background: var(--purple);
+    border-color: transparent;
+    color: white;
   }
   .workspace .video-preview h3,
   .workspace .vp-meta,

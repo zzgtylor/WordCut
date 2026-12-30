@@ -162,14 +162,19 @@ function boundary(doc: Arrangement, index: number) {
   if (!safeIndex(index, doc.tokens.length + 1)) throw invalid()
   if (index === 0) return 0
   if (index === doc.tokens.length) return sequenceLength(doc.sequence)
-  const at = mediaStart(doc.tokens[index])
+  const token = doc.tokens[index]
+  const at = mediaStart(token)
+  let prevEnd = 0
   // A short nested reply is not an independent piece of the mixed track.
   for (let n = index - 1; n >= 0; n--) {
     const prev = doc.tokens[n]
     if (prev.end > at + eps)
       throw new Error(tr('不能从重叠发言中间拆开片段。', 'Cannot split overlapping voices.'))
+    prevEnd = Math.max(prevEnd, prev.end)
     if (!prev.protected) break
   }
+  if (token.reviewBefore && !token.deleted && !token.breakBefore && !token.leadIn && prevEnd < at - eps)
+    return prevEnd
   return at
 }
 export function rangeOf(doc: Arrangement, a: number, b: number) {
@@ -413,10 +418,48 @@ function audioView(sources: AudioSource[], sequence: Span[]): AudioSource {
     })
     return out
   }
+  const canOpenOriginal =
+    active.some((s) => s.original) && active.every((s) => !isDownmixed(s) || !!s.original)
+  const original = canOpenOriginal
+    ? {
+        sampleRate: Math.max(...active.map((s) => (s.original ?? s).sampleRate)),
+        numberOfChannels: Math.max(...active.map((s) => (s.original ?? s).numberOfChannels)),
+        open(): AudioSource {
+          const opened = new Map<AudioSource, AudioSource>()
+          const closeAll = () => {
+            for (const reader of opened.values()) reader.dispose?.()
+            opened.clear()
+          }
+          try {
+            const fullSources = sources.map((s) => {
+              if (!active.includes(s) || !s.original) return s
+              let reader = opened.get(s)
+              if (!reader) {
+                reader = s.original.open()
+                opened.set(s, reader)
+              }
+              return reader
+            })
+            const view = audioView(fullSources, sequence)
+            return {
+              ...view,
+              dispose() {
+                view.dispose?.()
+                closeAll()
+              },
+            }
+          } catch (err) {
+            closeAll()
+            throw err
+          }
+        },
+      }
+    : undefined
   return {
     sampleRate,
     numberOfChannels,
     downmixed: active.some(isDownmixed),
+    ...(original ? { original } : {}),
     length,
     duration,
     peaks,

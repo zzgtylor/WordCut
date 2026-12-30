@@ -135,3 +135,211 @@ test('chapter targeting skips media-only regions in both directions',()=>{
  assert.equal(targetWord(marked,0),1)
  assert.equal(targetWord(marked,marked.length-1),1)
 })
+
+test('versionMetrics computes edited duration, retained words, cuts and delta, falling back safely for unmounted external assets', async () => {
+  const { versionMetrics } = await import('../src/studio')
+  const track = source()
+  const base = withMark()
+  const savedFull = saveVersion(base, track, 'Full cut', 100)
+  const shorter = edit(savedFull, { type: 'toggle', indices: [0, 2] })
+  const currentPlan = buildPlan(shorter.tokens, 8)
+  const fullCut = shorter.versions![0]
+
+  const fromDurations = versionMetrics(fullCut, [8], currentPlan.total)
+  assert.equal(fromDurations.duration, 8)
+  assert.equal(fromDurations.words, 4)
+  assert.equal(fromDurations.cuts, 0)
+  assert.ok(Math.abs(fromDurations.delta - (8 - currentPlan.total)) < 1e-6)
+
+  const savedShorter = saveVersion(shorter, track, 'Tighter intro', 200)
+  const tightMetrics = versionMetrics(savedShorter.versions![0], [8], 8)
+  assert.ok(Math.abs(tightMetrics.duration - currentPlan.total) < 1e-6)
+  assert.equal(tightMetrics.words, 3)
+  assert.ok(tightMetrics.cuts >= 1)
+  assert.ok(tightMetrics.delta < 0)
+
+  const externalCut = {
+    ...fullCut,
+    hashes: ['clip-a', 'unmounted-clip-b'],
+    document: {
+      tokens: fullCut.document.tokens,
+      sequence: [
+        { asset: 0, start: 0, end: 4 },
+        { asset: 1, start: 0, end: 4 },
+      ],
+    },
+  }
+  assert.deepEqual(versionMetrics(externalCut, [8], currentPlan.total), {
+    duration: 0,
+    words: 0,
+    cuts: 0,
+    delta: 0,
+  })
+})
+
+test('searchStudioTargets supports #chapter and @transcript prefix filters, deduplicates hits, skips deleted words and ignores pure clocks', async () => {
+  const { searchStudioTargets } = await import('../src/studio')
+  const h = edit(
+    edit(withMark(), { type: 'chapter', index: 1, label: 'Greeting Intro' }),
+    { type: 'toggle', indices: [0] },
+  )
+  const plan = buildPlan(h.tokens, 8)
+
+  // Deleted words ("Private") never appear in search results.
+  assert.deepEqual(searchStudioTargets(h.tokens, plan, 'Private'), [])
+  assert.deepEqual(searchStudioTargets(h.tokens, plan, '@Private'), [])
+
+  // Pure clock queries yield to direct timecode jump; 1-char general queries stay quiet.
+  assert.deepEqual(searchStudioTargets(h.tokens, plan, '00:02'), [])
+  assert.deepEqual(searchStudioTargets(h.tokens, plan, 'c'), [])
+
+  // # prefix filters exclusively to chapters (case-insensitive).
+  const chapterOnly = searchStudioTargets(h.tokens, plan, '#greeting')
+  assert.equal(chapterOnly.length, 1)
+  assert.equal(chapterOnly[0].kind, 'chapter')
+  assert.equal(chapterOnly[0].index, 1)
+  assert.equal(chapterOnly[0].label, 'Greeting Intro')
+  assert.ok(Math.abs(chapterOnly[0].time - editedAt(plan, 2)) < 1e-6)
+
+  // @ prefix filters exclusively to transcript lines / speakers (no chapter items).
+  const lineOnly = searchStudioTargets(h.tokens, plan, '@city walks')
+  assert.equal(lineOnly.length, 1)
+  assert.equal(lineOnly[0].kind, 'line')
+  assert.equal(lineOnly[0].index, 3)
+  assert.equal(lineOnly[0].label, 'T')
+  assert.match(lineOnly[0].snippet, /City walks!/)
+
+  // General query (>= 2 chars) returns matching chapters and lines capped by limit.
+  const combined = searchStudioTargets(h.tokens, plan, '出发', 5)
+  assert.ok(combined.some((item) => item.kind === 'chapter' && item.label === '出发'))
+  const capped = searchStudioTargets(h.tokens, plan, '#', 1)
+  assert.equal(capped.length, 1)
+})
+
+test('Commands, Chapters, Versions and Timeline render live jump targets, copy timestamps, version diffs, GPU playhead and chapter pins', async () => {
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { withLanguage } = await import('../src/i18n')
+  const { Commands, Chapters, Versions } = await import('../src/StudioActions')
+  const { Timeline } = await import('../src/Timeline')
+
+  const track = source()
+  const saved = saveVersion(withMark(), track, 'Opening draft', 1000)
+  const editedHistory = edit(saved, { type: 'toggle', indices: [0] })
+  const plan = buildPlan(editedHistory.tokens, 8)
+  const noop = () => {}
+
+  const commandsHtml = withLanguage('en', () =>
+    renderToStaticMarkup(
+      createElement(Commands, {
+        open: noop,
+        plan,
+        seek: noop,
+        locked: false,
+        tokens: editedHistory.tokens,
+        focus: noop,
+        close: noop,
+      }),
+    ),
+  )
+  assert.match(commandsHtml, /#chapter|@transcript/i)
+
+  const chaptersHtml = withLanguage('en', () =>
+    renderToStaticMarkup(
+      createElement(Chapters, {
+        tokens: editedHistory.tokens,
+        plan,
+        index: 1,
+        close: noop,
+        save: noop,
+        focus: noop,
+        locked: false,
+      }),
+    ),
+  )
+  assert.match(chaptersHtml, /Copy timestamps/i)
+
+  const versionsHtml = withLanguage('en', () =>
+    renderToStaticMarkup(
+      createElement(Versions, {
+        history: editedHistory,
+        track,
+        assets: [track],
+        update: noop,
+        restore: noop,
+        close: noop,
+        locked: false,
+      }),
+    ),
+  )
+  assert.match(versionsHtml, /4 words/)
+  assert.match(versionsHtml, /\+00:0[12]/)
+
+  const playerStub = {
+    playing: false,
+    source: 2.5,
+    pause: noop,
+    seek: noop,
+    play: noop,
+    volume: 0.85,
+    setVolume: noop,
+    rate: 1,
+    toggle: noop,
+    jump: noop,
+    changeRate: noop,
+    changePlan: noop,
+  }
+  const pts = markers(editedHistory.tokens, plan).map((m) => ({
+    ...m,
+    source: editedHistory.tokens[m.index].start,
+  }))
+  const timelineHtml = withLanguage('en', () =>
+    renderToStaticMarkup(
+      createElement(Timeline, {
+        buffer: track.buffer,
+        edited: plan,
+        original: false,
+        swap: noop,
+        p: playerStub,
+        chapterItems: pts,
+        onChapterClick: noop,
+        selection: { start: 2, end: 6 },
+      }),
+    ),
+  )
+  assert.match(timelineHtml, /translate3d\(/)
+  assert.match(timelineHtml, /Jump to chapter.*出发/)
+  assert.match(timelineHtml, /Play selection/i)
+})
+
+test('long Chinese search keeps code point offsets and short context', async () => {
+  const { searchStudioTargets } = await import('../src/studio')
+  const words = Array.from({ length: 16000 }, (_, i) => ({
+    text: i === 200 || i === 15998 ? '关键词' : '𠀀',
+    start: i / 4,
+    end: (i + 1) / 4,
+    speaker: 'A',
+  }))
+  const tokens = tokenize(words, 4000)
+  const hits = searchStudioTargets(tokens, buildPlan(tokens, 4000), '@关键词')
+  assert.deepEqual(
+    hits.map((h) => h.index),
+    [200],
+  )
+  assert.ok(hits[0].snippet.includes('关键词'))
+  assert.ok(Array.from(hits[0].snippet).length <= 38)
+})
+
+test('long token snippets center the visible in-word match', async () => {
+  const { searchStudioTargets } = await import('../src/studio')
+  for (const prefix of ['前置内容'.repeat(22), '  ' + '𠀀 İ '.repeat(70)]) {
+    const tokens = tokenize(
+      [{ text: prefix + '关键词' + '尾'.repeat(50), start: 0, end: 1, speaker: 'A' }],
+      1,
+    )
+    const [hit] = searchStudioTargets(tokens, buildPlan(tokens, 1), '关键词')
+    assert.ok(hit.snippet.includes('关键词'))
+    assert.ok(Array.from(hit.snippet).length <= 38)
+    assert.doesNotMatch(hit.snippet, /[\uD800-\uDFFF]/u)
+  }
+})

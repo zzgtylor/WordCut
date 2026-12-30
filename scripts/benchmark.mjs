@@ -119,23 +119,49 @@ function verify(path, plan) {
     assert.equal(h.readUInt32LE(24), hz)
     assert.equal(h.readUInt32LE(40), frames * 2)
 
-    // Compare every full splice to a sine/cosine mix of the known source
-    // functions independently of WordCut's PCM reader and mixer.
-    const handle = Math.round(0.015 * hz)
-    const span = Buffer.alloc(4 * handle)
+    // Each cycle removes one word at 4 s and shortens the last pause.
+    // The last shortened pause trims the program end, so it has no join.
+    const cycles = duration / 10
+    const cycleFrames = 213920
+    assert.equal(plan.clips.length, 2 * cycles)
+    assert.equal(frames, cycles * cycleFrames)
+    const fade = Math.round(0.0025 * hz)
+    const soft = Math.round(0.08 * hz)
+    const span = Buffer.alloc(4 * soft)
     let maxError = 0
     for (let i = 1; i < plan.clips.length; i++) {
-      const seam = Math.round(plan.clips[i].offset * hz)
-      const left = Math.round(plan.clips[i - 1].end * hz)
-      const right = Math.round(plan.clips[i].start * hz)
-      assert.equal(readSync(fd, span, 0, span.length, 44 + 2 * (seam - handle)), span.length)
-      for (let k = 0; k < 2 * handle; k++) {
-        const angle = (Math.PI * k) / (2 * (2 * handle - 1))
-        const target =
-          reference(left + k - handle) * Math.cos(angle) + reference(right + k - handle) * Math.sin(angle)
-        maxError = Math.max(maxError, Math.abs(span.readInt16LE(2 * k) / 32768 - target))
+      const word = i % 2 === 1
+      const cycle = Math.floor((i - 1) / 2)
+      const seam = cycle * cycleFrames + (word ? 96000 : 210320)
+      const left = cycle * 10 * hz + (word ? 96000 : 217600)
+      const right = cycle * 10 * hz + (word ? 103280 : 236400)
+      assert.equal(Math.round(plan.clips[i].offset * hz), seam)
+      assert.equal(Math.round(plan.clips[i - 1].end * hz), left)
+      assert.equal(Math.round(plan.clips[i].start * hz), right)
+      assert.equal(plan.clips[i].noBorrow, word ? true : undefined)
+      assert.equal(plan.clips[i].soft, word ? undefined : 0.08)
+      // Include the original 15 ms inspection radius even for a 2.5 ms fade.
+      const radius = word ? Math.round(0.015 * hz) : soft
+      const size = 4 * radius
+      assert.equal(readSync(fd, span, 0, size, 44 + 2 * (seam - radius)), size)
+      for (let k = -radius; k < radius; k++) {
+        let target
+        if (word) {
+          // Integral of a trapezoid with quarter-length ramps, sampled
+          // strictly inside the endpoints on each retained side.
+          const u = Math.min(1, (k < 0 ? -k : k + 1) / (fade + 1))
+          const gain = u < 0.25 ? (8 * u ** 2) / 3 : u > 0.75 ? 1 - (8 * (1 - u) ** 2) / 3 : (8 * u - 1) / 6
+          target = reference((k < 0 ? left : right) + k) * gain
+        } else {
+          const angle = (Math.PI * (k + soft)) / (2 * (2 * soft - 1))
+          target = reference(left + k) * Math.cos(angle) + reference(right + k) * Math.sin(angle)
+        }
+        const sample = span.readInt16LE(2 * (k + radius)) / 32768
+        maxError = Math.max(maxError, Math.abs(sample - target))
       }
     }
+    result.protectedJoins = cycles
+    result.softJoins = cycles - 1
     result.joins = plan.clips.length - 1
     result.maxAbsError = Number(maxError.toPrecision(5))
     assert.ok(maxError < 0.005, 'Splice mismatch: ' + maxError)

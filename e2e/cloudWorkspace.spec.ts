@@ -1,6 +1,8 @@
 import { createServer } from 'node:https'
 import { execFileSync } from 'node:child_process'
-import { test, expect } from '@playwright/test'
+import { readDraft } from '../src/cloudDraft'
+import { unpackProject } from '../src/projectPackage'
+import { test, expect, type Page } from '@playwright/test'
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
@@ -31,10 +33,13 @@ test('a local launcher submits a private form once with no access code in naviga
       [
         'req',
         '-x509',
+        '-sha256',
         '-newkey',
         'ec',
         '-pkeyopt',
         'ec_paramgen_curve:prime256v1',
+        '-pkeyopt',
+        'ec_param_enc:named_curve',
         '-nodes',
         '-subj',
         '/CN=localhost',
@@ -118,11 +123,7 @@ test('a local launcher submits a private form once with no access code in naviga
   }
 })
 
-test('explicit cloud transcription, encrypted handoff and deletion preserve the active edit', async ({
-  page,
-  browser,
-  baseURL,
-}, info) => {
+async function memoryDrafts(baseURL: string) {
   const store = new Map<string, ArrayBuffer>()
   const requests: string[] = []
   const env: Bindings = {
@@ -149,7 +150,7 @@ test('explicit cloud transcription, encrypted handoff and deletion preserve the 
     env,
   )
   const cookie = unlock.headers.get('set-cookie')!.split(';')[0]
-  const connect = async (tab: typeof page, owner: boolean) => {
+  const connect = async (tab: Page, owner: boolean) => {
     await tab.route('**/api/cloud/**', async (route) => {
       const q = route.request()
       if (q.url().endsWith('/quota'))
@@ -171,6 +172,113 @@ test('explicit cloud transcription, encrypted handoff and deletion preserve the 
       })
     })
   }
+  return { connect, requests, store }
+}
+
+async function expectConnection(page: Page, phone: boolean) {
+  const active = page.locator('.rail-cloud.active')
+  if (phone) {
+    await expect(active).toBeAttached()
+    await expect(active).toBeHidden()
+    await expect(page.locator('button[aria-label=Commands]:visible')).toHaveCount(1)
+  } else await expect(active).toBeVisible()
+}
+
+async function openAction(page: Page, name: string, phone: boolean) {
+  if (phone) await button(page, 'Commands').click()
+  await button(page, name).click()
+}
+
+for (const include of [false, true]) {
+  test('cloud draft named versions opt-in ' + include, async ({ page, browser, baseURL }, info) => {
+    const phone = info.project.name === 'phone'
+    const { connect, store, requests } = await memoryDrafts(baseURL!)
+    await connect(page, true)
+    await page.goto('./')
+    await expectConnection(page, phone)
+    await openAction(page, 'Saved versions', phone)
+    await page.getByLabel('Version name').fill('NamedPrivate')
+    await button(page, 'Save version').click()
+    const word = '.token[data-idx="1"]'
+    await page.locator(word).click()
+    await page.keyboard.press('Backspace')
+    await expect(page.locator(word + '.deleted')).toBeVisible()
+    await openAction(page, 'Encrypted drafts', phone)
+    const checkbox = page.getByRole('checkbox', { name: 'Also include portable named versions' })
+    await expect(checkbox).not.toBeChecked()
+    if (include) await checkbox.check()
+    await button(page, 'Encrypt & save to cloud').click()
+    const code = await page.getByLabel('Recovery code', { exact: true }).inputValue()
+    const zip = await readDraft(
+      code,
+      new AbortController().signal,
+      () => {},
+      async () => new Response([...store.values()][0]),
+    )
+    const files = await unpackProject(zip)
+    expect(files.length).toBe(2)
+    const doc = JSON.parse(await files.find((f) => f.name.endsWith('.json'))!.text())
+    expect(doc.versions?.map((v: { name: string }) => v.name) ?? []).toEqual(
+      include ? ['NamedPrivate'] : [],
+    )
+    expect(doc.tokens[1].deleted).toBe(true)
+    expect(doc.history).toBeUndefined()
+    const other = await browser.newPage({ locale: 'en-US', baseURL, viewport: { width: 1366, height: 768 } })
+    try {
+      await connect(other, false)
+      await other.goto('./')
+      await other.evaluate(() => {
+        const put = IDBObjectStore.prototype.put
+        IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
+          if (this.name === 'edits') throw new DOMException('No space', 'QuotaExceededError')
+          return put.apply(this, args)
+        }
+      })
+      await other.locator('.token[data-idx="2"]').click()
+      await other.keyboard.press('Backspace')
+      await button(other, 'Encrypted drafts').click()
+      await other.getByLabel('Recovery code', { exact: true }).fill(code)
+      await button(other, 'Decrypt project').click()
+      await button(other, 'Cancel switch').click()
+      expect(requests).toEqual(['POST', 'PUT'])
+      await button(other, 'Encrypted drafts').click()
+      await button(other, 'Decrypt project').click()
+      await button(other, 'Switch without saving…').click()
+      expect(requests).toEqual(['POST', 'PUT'])
+      await button(other, 'Discard changes').click()
+      await button(other, 'Open project').click()
+      await expect(other.locator(word + '.deleted')).toBeVisible()
+      await expect(other.locator('.import-dialog')).toBeHidden()
+      // WebKit can decode extra samples at the end of the demo MP3.
+      const tail = other.getByRole('dialog', { name: 'Transcription may be incomplete' })
+      if (await tail.isVisible()) {
+        await expect(tail).toContainText('locked against cuts')
+        await expect(tail.getByRole('button', { name: 'Go to tail' })).toBeVisible()
+        await tail.getByRole('button', { name: 'Got it' }).click()
+      }
+      await expect(other.getByRole('dialog')).toHaveCount(0)
+      await expect(other.locator(word + '.deleted')).toBeVisible()
+      await button(other, 'Saved versions').click()
+      await expect(other.getByLabel('Version name')).toBeVisible()
+      const restore = button(other, 'Restore NamedPrivate')
+      await expect(restore).toHaveCount(include ? 1 : 0)
+      if (include) {
+        await restore.click()
+        await expect(other.locator(word)).not.toHaveClass(/deleted/)
+      }
+      expect(requests).toEqual(['POST', 'PUT', 'GET'])
+    } finally {
+      await other.close()
+    }
+  })
+}
+
+test('explicit cloud transcription, encrypted handoff and deletion preserve the active edit', async ({
+  page,
+  browser,
+  baseURL,
+}, info) => {
+  const { connect, requests, store } = await memoryDrafts(baseURL!)
   const publicAudio = await readFile('public/voice/before.wav')
   const tasks: string[] = []
   await connect(page, true)
@@ -338,8 +446,7 @@ test('a known long source is blocked locally before the transfer and replacing i
   const jobs: string[] = []
   await page.route('**/api/cloud/**', (route) => {
     const path = new URL(route.request().url()).pathname
-    if (path.endsWith('/session'))
-      return route.fulfill({ json: { ok: true, ready: true, drafts: true } })
+    if (path.endsWith('/session')) return route.fulfill({ json: { ok: true, ready: true, drafts: true } })
     if (path.endsWith('/quota'))
       return route.fulfill({ json: { state: 'available', remaining: 300, reserve: 125 } })
     jobs.push(path)
@@ -373,6 +480,7 @@ test('a known long source is blocked locally before the transfer and replacing i
 test('cloud workspaces start focused, remember the edits panel and keep mobile tools available', async ({
   page,
 }, info) => {
+  const phone = info.project.name === 'phone'
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   let calls = 0
@@ -382,22 +490,30 @@ test('cloud workspaces start focused, remember the edits panel and keep mobile t
     return route.fulfill({ json: { ok: true, ready: true, drafts: true } })
   })
   await page.goto('./')
-  await expect(page.locator('.rail-cloud.active')).toBeVisible()
+  await expectConnection(page, phone)
   await expect(page.locator('aside')).toBeHidden()
   const tools = button(page, 'Quick edits')
   await expect(tools).toHaveAttribute('aria-expanded', 'false')
+  if (phone) await button(page, 'Commands').click()
   await expect(button(page, 'Edit in Word')).toBeVisible()
+  if (phone) await button(page, 'Close').click()
   await page.evaluate(() => document.fonts.ready)
   await page.screenshot({ path: info.outputPath('focused.png'), animations: 'disabled' })
   await tools.click()
   await expect(tools).toHaveAttribute('aria-expanded', 'true')
   await expect(button(page, 'AI Rough Cut')).toBeVisible()
   await page.reload()
-  await expect(page.locator('.rail-cloud.active')).toBeVisible()
-  await expect(button(page, 'AI Rough Cut')).toBeVisible()
-  await tools.click()
-  await expect(page.locator('aside')).toBeHidden()
-  await page.setViewportSize({ width: 390, height: 844 })
+  await expectConnection(page, phone)
+  if (phone) {
+    // A fresh mobile session starts with the drawer closed.
+    await expect(tools).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.locator('aside')).toBeHidden()
+  } else {
+    await expect(button(page, 'AI Rough Cut')).toBeVisible()
+    await tools.click()
+    await expect(page.locator('aside')).toBeHidden()
+    await page.setViewportSize({ width: 390, height: 844 })
+  }
   await expect(tools).toHaveAttribute('aria-expanded', 'false')
   await expect(tools).toHaveAttribute('aria-controls', 'quick-edits')
   await tools.click()
@@ -417,7 +533,8 @@ test('cloud workspaces start focused, remember the edits panel and keep mobile t
 
 test('a delayed anonymous session cannot replace a new connection or grant missing storage', async ({
   page,
-}) => {
+}, info) => {
+  const phone = info.project.name === 'phone'
   let connected = false
   let release!: () => void
   const old = new Promise<void>((ok) => {
@@ -439,7 +556,7 @@ test('a delayed anonymous session cannot replace a new connection or grant missi
   await page.goto('./')
   await expect.poll(() => stale).toBeGreaterThan(0)
   await expect(page.locator('aside#quick-edits')).toBeHidden()
-  await button(page, 'Cloud processing').click()
+  await openAction(page, 'Cloud processing', phone)
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('Access code').fill('test-'.repeat(9))
   await button(page, 'Connect').click()
@@ -447,11 +564,12 @@ test('a delayed anonymous session cannot replace a new connection or grant missi
   const response = page.waitForResponse((r) => r.status() === 401 && r.url().endsWith('/session'))
   release()
   await (await response).finished()
-  await page.keyboard.press('Escape')
-  await button(page, 'Encrypted drafts').click()
+  if (phone) await button(page, 'Close').click()
+  else await page.keyboard.press('Escape')
+  await openAction(page, 'Encrypted drafts', phone)
   await expect(button(page, 'Encrypt & save to cloud')).toHaveCount(0)
   await expect(button(page, 'Decrypt project')).toBeVisible()
-  await expect(page.locator('.rail-cloud.active')).toBeVisible()
+  await expectConnection(page, phone)
 })
 
 test('the workspace offers an explicit anonymous feedback link without sending a report or a referral', async ({
@@ -476,7 +594,8 @@ for (const useDevice of [true, false])
   test(
     'an immediate import respects the pending session and ' +
       (useDevice ? 'a device override' : 'a late cloud connection'),
-    async ({ page }) => {
+    async ({ page }, info) => {
+      const phone = info.project.name === 'phone'
       let release!: () => void
       const connected = new Promise<void>((ok) => {
         release = ok
@@ -492,7 +611,8 @@ for (const useDevice of [true, false])
         return route.fulfill({ json: { remaining: 440, reserve: 125, state: 'available' } })
       })
       await page.goto('./')
-      await button(page, 'Import').click()
+      if (phone) await openAction(page, 'Import media or a project', true)
+      else await button(page, 'Import').click()
       const check = page.getByRole('dialog')
       await expect(check).toContainText('Checking your cloud connection')
       await expect(check.locator('input[type=file]')).toHaveCount(0)
@@ -501,7 +621,7 @@ for (const useDevice of [true, false])
         await expect(page.locator('.import-dialog')).toBeVisible()
       }
       release()
-      await expect(page.locator('.rail-cloud.active')).toBeVisible()
+      await expectConnection(page, phone)
       if (useDevice) await expect(page.locator('.import-dialog')).toBeVisible()
       else {
         await expect(button(page, 'Upload & transcribe')).toBeDisabled()
@@ -510,3 +630,66 @@ for (const useDevice of [true, false])
       expect(traffic.every((p) => p.endsWith('/session') || p.endsWith('/quota'))).toBe(true)
     },
   )
+
+for (const action of ['discard', 'backup']) {
+  test('failed decrypt cannot approve a staged draft after ' + action, async ({ page, browser, baseURL }, info) => {
+    const { connect, requests } = await memoryDrafts(baseURL!)
+    await connect(page, true)
+    await page.goto('./')
+    await expectConnection(page, info.project.name === 'phone')
+    await openAction(page, 'Encrypted drafts', info.project.name === 'phone')
+    await button(page, 'Encrypt & save to cloud').click()
+    const code = await page.getByLabel('Recovery code', { exact: true }).inputValue()
+    const other = await browser.newPage({ locale: 'en-US', baseURL, viewport: { width: 1366, height: 768 } })
+    try {
+      await connect(other, false)
+      await other.goto('./')
+      await other.evaluate(() => {
+        const put = IDBObjectStore.prototype.put
+        IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
+          if (this.name === 'edits') throw new DOMException('No space', 'QuotaExceededError')
+          return put.apply(this, args)
+        }
+      })
+      const word = other.locator('.token[data-idx="2"]')
+      await word.click()
+      await other.keyboard.press('Backspace')
+      await expect(other.locator('.save-failed')).toBeVisible()
+      const guard = other.getByRole('dialog', { name: 'Unsaved changes' })
+      async function discard() {
+        await guard.getByRole('button', { name: 'Switch without saving…' }).click()
+        await guard.getByRole('button', { name: 'Discard changes' }).click()
+      }
+      async function decrypt(value: string) {
+        await button(other, 'Encrypted drafts').click()
+        await other.getByLabel('Recovery code', { exact: true }).fill(value)
+        await button(other, 'Decrypt project').click()
+        await expect(guard).toBeVisible()
+      }
+      await decrypt(code)
+      await discard()
+      await expect(button(other, 'Open project')).toBeVisible()
+      await other.keyboard.press('Escape')
+      await expect(other.getByRole('dialog')).toHaveCount(0)
+      await expect(other.locator('.save-failed')).toBeVisible()
+      await expect(word).toHaveClass(/deleted/)
+      await decrypt('THIS-IS-INVALID-FOR-TEST')
+      if (action === 'discard') await discard()
+      else {
+        await guard.getByRole('button', { name: 'Back up JSON' }).click()
+        const download = other.waitForEvent('download')
+        await button(other, 'Export JSON').click()
+        expect(JSON.parse(await readFile(await (await download).path(), 'utf8')).tokens[2].deleted).toBe(true)
+      }
+      await expect(other.locator('.wc-error[role=alert]')).toContainText('Wrong code')
+      await button(other, 'Continue with decrypted draft').click()
+      await expect(guard).toBeVisible()
+      await expect(word).toHaveClass(/deleted/)
+      await discard()
+      await expect(button(other, 'Open project')).toBeVisible()
+      expect(requests).toEqual(['POST', 'PUT', 'GET'])
+    } finally {
+      await other.close()
+    }
+  })
+}

@@ -27,7 +27,7 @@ WordCut checks the audio on every available channel. It leaves the timing alone 
 | --- | --- |
 | Delete complete timed words or a numbered paragraph | Cut the corresponding picture and sound. Pauses that need listening stay available for review. |
 | Move a whole paragraph together with its numbered heading | Play the associated source clips in their new order. The printed times describe the exported draft. |
-| Correct a spelling or part of a timed word | Update the text and captions. The recorded voice stays the same. |
+| Correct a spelling, a split name across adjacent words, or part of a timed word | Update the text and captions. The recorded voice stays the same. If part of a shared timestamp was deleted, use **Align words** to split timing before cutting audio. |
 | Highlight text in yellow | Use **Export highlights** for a separate selection of clips. |
 | Add a comment | Use **Save notes** for a text file with times on the edited sequence. |
 
@@ -58,7 +58,7 @@ Save notes and highlights from the review window before applying. They remain in
 
 删除完整带时间的词句会剪掉相应的声音和画面。改错字只改文稿和字幕。整段连编号一起移动会调整播放顺序。标黄用于导出摘录，批注会定位到剪辑后的时间。应用前请在预览窗口单独导出标黄片段、保存批注。
 
-SRT 和 WebVTT 往往只有整条字幕的时间，删掉其中几个字只会改字幕。要逐词剪，请先做本地转写或导入带逐词时间的文稿。新写的句子没有原声，需要另录并在编辑器中添加素材。
+SRT 和 WebVTT（或未拆分的中文多字词）往往多个字共用一个时间段，只删其中几个字只会改字幕、保留原声；预览界面会单独标明「共用时间段（原声未剪）」，并可直接点「逐字对齐」拆开时间后再精剪声音。开启修订记录时，连续删词后紧跟改字、或含句末标点的跨字人名更正都能区分剪声与仅改字幕。新写的句子没有原声，需要另录并在编辑器中添加素材。
 
 如果提示无法对齐，请回到导出时的工程，重新下载文稿，保留修订记录再改。特别是连续说了两次相同的话，接受全部修订后可能无法判断删的是哪一遍。不要改动编号或时间标签。文件上限 24 MiB，正文 XML 上限 16 MiB。
 

@@ -103,6 +103,158 @@ test('failed audio inspection is conservative, respects cancellation and skips l
   await assert.rejects(intake.inspectGaps(t, x, a.signal), { name: 'AbortError' })
 })
 
+test('inspectGaps rejects missing stereo channels, non-finite samples, truncated audio length, and inspects >=1h downmixed stereo via original reader', async () => {
+  // 1. Missing stereo channel 2 must NOT be treated as silence
+  const missingCh2: AudioSource = {
+    ...audio(),
+    numberOfChannels: 2,
+    async read(start, end) {
+      return [new Float32Array(end - start)]
+    },
+  }
+  const checkedMissing = await intake.inspectGaps(script(), missingCh2)
+  assert.deepEqual(
+    [1, 3, 5].map((i) => checkedMissing[i].reviewBefore),
+    [true, true, true],
+  )
+
+  // 2. Non-finite samples (including trailing sub-frame samples) must mark reviewBefore: true
+  const nonFinite: AudioSource = {
+    ...audio(),
+    async read(start, end) {
+      const len = end - start
+      const ch0 = new Float32Array(len)
+      const ch1 = new Float32Array(len)
+      ch1[len - 1] = NaN
+      return [ch0, ch1]
+    },
+  }
+  const checkedNaN = await intake.inspectGaps(script(), nonFinite)
+  assert.deepEqual(
+    [1, 3, 5].map((i) => checkedNaN[i].reviewBefore),
+    [true, true, true],
+  )
+
+  // 3. Truncated source.length not covering a gap must mark reviewBefore: true instead of false (silence)
+  const truncated: AudioSource = {
+    ...audio(),
+    length: 4 * 8000, // covers gap 1 (1..3s), does NOT cover gap 3 (4..6s) or gap 5 (7..9s)
+    async read(start, end) {
+      return [new Float32Array(end - start), new Float32Array(end - start)]
+    },
+  }
+  const checkedTruncated = await intake.inspectGaps(script(), truncated)
+  assert.equal(checkedTruncated[1].reviewBefore, undefined)
+  assert.equal(checkedTruncated[3].reviewBefore, true)
+  assert.equal(checkedTruncated[5].reviewBefore, true)
+
+  // 4. >=1h downmixed stereo source inspects pause spans via source.original.open() and disposes it
+  const longDuration = 3610
+  const longRate = 24000
+  const origRate = 48000
+  const longTokens = tokenize(
+    [
+      { text: 'Start', speaker: 'A', start: 0, end: 1 },
+      { text: 'Mid1', speaker: 'A', start: 1800, end: 1801 },
+      { text: 'Mid2', speaker: 'A', start: 3600, end: 3601 },
+      { text: 'Mid3', speaker: 'A', start: 3603, end: 3604 },
+      { text: 'Mid4', speaker: 'A', start: 3606, end: 3607 },
+      { text: 'End', speaker: 'A', start: 3609, end: 3610 },
+    ],
+    longDuration,
+  )
+  // Protect huge 30-min narrative pauses so we test realistic short candidate pauses at >=1h
+  longTokens[1].protected = true
+  longTokens[3].protected = true
+
+  let openedCount = 0
+  let disposedCount = 0
+  let totalFramesRead = 0
+  let downmixReads = 0
+
+  const downmixedWithOriginal: AudioSource = {
+    sampleRate: longRate,
+    numberOfChannels: 1,
+    downmixed: true,
+    length: longDuration * longRate,
+    duration: longDuration,
+    peaks: new Float32Array(),
+    async read(start, end) {
+      downmixReads++
+      return [new Float32Array(end - start)]
+    },
+    original: {
+      sampleRate: origRate,
+      numberOfChannels: 2,
+      open() {
+        openedCount++
+        return {
+          sampleRate: origRate,
+          numberOfChannels: 2,
+          length: longDuration * origRate,
+          duration: longDuration,
+          peaks: new Float32Array(),
+          dispose() {
+            disposedCount++
+          },
+          async read(start, end) {
+            assert.ok(end - start <= 2 * origRate, 'bounded chunk read')
+            totalFramesRead += end - start
+            const voice = Float32Array.from({ length: end - start }, (_, idx) => {
+              const s = (start + idx) / origRate
+              // Opposite-phase speech L = +v, R = -v inside pause [3601, 3603] (token index 5)
+              return s > 3601.4 && s < 3602.5
+                ? 0.08 * (0.6 + Math.sin(s * 20) * 0.3) * Math.sin(2 * Math.PI * 172 * s)
+                : 0
+            })
+            return [voice, voice.map((v) => -v)]
+          },
+        }
+      },
+    },
+  }
+
+  const checkedLong = await intake.inspectGaps(longTokens, downmixedWithOriginal)
+  assert.equal(downmixReads, 0, 'must not trust mono downmix when original stereo is available')
+  assert.equal(openedCount, 1)
+  assert.equal(disposedCount, 1)
+  assert.ok(totalFramesRead < 15 * origRate, `must read only pause spans, read ${totalFramesRead} frames`)
+  assert.equal(checkedLong[5].audible, true)
+  assert.equal(checkedLong[5].reviewBefore, true)
+  assert.deepEqual(
+    [5, 7, 9].map((i) => gapStatus(checkedLong[i], 0.8, 0.2)),
+    ['review', 'ready', 'ready'],
+  )
+
+  // 5. Downmixed source without valid original (or when open() throws) conservatively marks unprotected non-deleted pauses
+  const baseWithDeleted = script()
+  baseWithDeleted[3].protected = true
+  baseWithDeleted[5].deleted = true
+  const downmixedNoOriginal: AudioSource = {
+    ...downmixedWithOriginal,
+    original: undefined,
+  }
+  const checkedNoOrig = await intake.inspectGaps(baseWithDeleted, downmixedNoOriginal)
+  assert.equal(checkedNoOrig[1].reviewBefore, true)
+  assert.equal(checkedNoOrig[3].reviewBefore, undefined)
+  assert.equal(checkedNoOrig[5].reviewBefore, undefined)
+
+  const downmixedThrowOrig: AudioSource = {
+    ...downmixedWithOriginal,
+    original: {
+      sampleRate: origRate,
+      numberOfChannels: 2,
+      open() {
+        throw new Error('cannot open original')
+      },
+    },
+  }
+  const checkedThrowOrig = await intake.inspectGaps(baseWithDeleted, downmixedThrowOrig)
+  assert.equal(checkedThrowOrig[1].reviewBefore, true)
+  assert.equal(checkedThrowOrig[3].reviewBefore, undefined)
+  assert.equal(checkedThrowOrig[5].reviewBefore, undefined)
+})
+
 import { captions } from '../src/exports'
 test('round-trip WordCut speaker labels without duplicating them or swallowing subtitle sound effects', () => {
   const t = tokenize(

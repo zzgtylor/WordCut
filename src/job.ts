@@ -17,6 +17,7 @@ const word = z.strictObject({
   end: duration,
   speaker: label.optional(),
   reviewBefore: z.boolean().optional(),
+  reviewAfter: z.boolean().optional(),
   unsure: z.boolean().optional(),
 })
 const media = z.strictObject({
@@ -69,50 +70,59 @@ export const optionsSchema = z.strictObject({
 const asset = z.strictObject({ name, duration, sha256 })
 const flag = z.boolean().optional()
 const ms = z.int().min(-250).max(250)
+const span = z.strictObject({
+  asset: index,
+  start: time,
+  end: duration,
+  noBorrow: z.literal(true).optional(),
+})
+const token = z.strictObject({
+  kind: z.enum(['word', 'pause']),
+  text: z.string(),
+  start: time,
+  end: duration,
+  speaker: label,
+  deleted: z.boolean(),
+  protected: flag,
+  originalText: z.string().optional(),
+  originalPart: index.max(239).optional(),
+  spaceBefore: flag,
+  keep: duration.optional(),
+  keepSide: z.enum(['start', 'end', 'both']).optional(),
+  chapter: z
+    .string()
+    .min(1)
+    .max(120)
+    .regex(/^[^\x00-\x1f\x7f-\x9f\u2028\u2029]+$/u)
+    .optional(),
+  reviewBefore: flag,
+  reviewAfter: flag,
+  unsure: flag,
+  breakBefore: flag,
+  mediaOnly: flag,
+  waveCut: flag,
+  audible: flag,
+  leadIn: time.optional(),
+  trim: z.strictObject({ left: ms, right: ms, keep: time }).optional(),
+})
+const savedCut = z.strictObject({
+  name: label.max(120),
+  createdAt: index,
+  hashes: z.array(sha256).min(1),
+  document: z.strictObject({
+    sequence: z.array(span).min(1),
+    tokens: z.array(token).min(1),
+  }),
+})
 export const edlSchema = z.strictObject({
   format: z.literal('wordcut-edl'),
   version: z.literal(5),
   title: label.max(120),
   audio: asset,
   assets: z.array(asset).min(1),
-  sequence: z
-    .array(
-      z.strictObject({ asset: index, start: time, end: duration, noBorrow: z.literal(true).optional() }),
-    )
-    .min(1),
-  tokens: z
-    .array(
-      z.strictObject({
-        kind: z.enum(['word', 'pause']),
-        text: z.string(),
-        start: time,
-        end: duration,
-        speaker: label,
-        deleted: z.boolean(),
-        protected: flag,
-        originalText: z.string().optional(),
-        originalPart: index.max(239).optional(),
-        spaceBefore: flag,
-        keep: duration.optional(),
-        keepSide: z.enum(['start', 'end', 'both']).optional(),
-        chapter: z
-          .string()
-          .min(1)
-          .max(120)
-          .regex(/^[^\x00-\x1f\x7f-\x9f\u2028\u2029]+$/u)
-          .optional(),
-        reviewBefore: flag,
-        reviewAfter: flag,
-        unsure: flag,
-        breakBefore: flag,
-        mediaOnly: flag,
-        waveCut: flag,
-        audible: flag,
-        leadIn: time.optional(),
-        trim: z.strictObject({ left: ms, right: ms, keep: time }).optional(),
-      }),
-    )
-    .min(1),
+  sequence: z.array(span).min(1),
+  tokens: z.array(token).min(1),
+  versions: z.array(savedCut).max(10).optional(),
 })
 export type Job = z.infer<typeof jobSchema>
 export type Operation = z.infer<typeof operation>

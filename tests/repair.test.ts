@@ -91,11 +91,23 @@ test('preview windows crop edited time and preserve source offsets across edits'
   assert.deepEqual(previewPlan(p, 0.5, 1.5), {
     clips: [
       { start: 0.5, end: 1, offset: 0 },
-      { start: 3, end: 3.5, offset: 0.5 },
+      { start: 3, end: 3.5, offset: 0.5, noBorrow: true },
     ],
     cuts: [{ start: 1, end: 3 }],
     total: 1,
   })
+  // Starting at or inside the post-cut clip has no preceding cut in the preview window, so omit noBorrow/soft
+  assert.deepEqual(previewPlan(p, 1, 1.5).clips, [{ start: 3, end: 3.5, offset: 0 }])
+  assert.deepEqual(previewPlan(p, 1.2, 1.8).clips, [{ start: 3.2, end: 3.8, offset: 0 }])
+  const withSoft = {
+    total: 2,
+    cuts: [{ start: 1, end: 3 }],
+    clips: [
+      { start: 0, end: 1, offset: 0 },
+      { start: 3, end: 4, offset: 1, soft: 0.08 },
+    ],
+  }
+  assert.deepEqual(previewPlan(withSoft, 1.2, 1.8).clips, [{ start: 3.2, end: 3.8, offset: 0 }])
   assert.equal(previewPlan(p, -1, 20).total, 2)
   assert.equal(previewPlan(p, 1, 1).total, 0)
 })

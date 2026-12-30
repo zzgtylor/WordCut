@@ -264,5 +264,6 @@ test('even a fully removed video can be auditioned and restored on a phone', asy
   await button(page, 'Restore audio').click()
   await button(page, 'Apply review').click()
   await expect(page.locator('.token.deleted')).toHaveCount(0)
+  await button(page, 'Quick edits').click()
   await expect(page.locator('.stats strong')).toHaveText('00:30.0')
 })

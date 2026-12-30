@@ -134,6 +134,9 @@
                 "reviewBefore": {
                   "type": "boolean"
                 },
+                "reviewAfter": {
+                  "type": "boolean"
+                },
                 "unsure": {
                   "type": "boolean"
                 }

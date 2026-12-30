@@ -10,14 +10,28 @@ import {
   jobRequest,
   sendBlocks,
   readOverview,
+  validateRenderDocument,
+  type CloudCaptionStyle,
   type JobRequest,
   type RenderType,
 } from './cloudProtocol'
+import type { Framing } from './framing'
+import type { Cleanup } from './cleanTrack'
+import { cleanCaptionText } from './captionWrap'
+import type { CaptionStyle } from './captionStyle'
 import { type Token, type Word } from './edl'
 import { activeSources, canArchive } from './cloudProject'
-import { projectData, type Track } from './project'
+import { inspectGaps } from './intake'
+import { DECODER_DRIFT } from './mp3Recovery'
+import { openDocument, projectData, type Track } from './project'
 
 export type VoiceLanguage = 'zh' | 'en' | 'auto'
+export type CloudRenderOptions = {
+  framing?: Framing
+  cleanup?: Cleanup
+  burn?: CaptionStyle
+  captionConsent?: boolean
+}
 export type CloudProgress = {
   stage: 'connecting' | 'waiting' | 'uploading' | 'processing' | 'downloading'
   fraction?: number
@@ -32,36 +46,61 @@ export function cloudInput(file: File, lang: VoiceLanguage): Input {
   return { request, files: [file] }
 }
 
-// The renderer only needs file hashes, timings and cuts. Never send names, chapters,
-// corrections, unused undo sources or transcript text as part of the edit list.
+// By default, the renderer only receives file hashes, timings and cuts with all text redacted.
+// Only an explicit informed opt-in for MP4 burned-in captions includes retained non-deleted words;
+// deleted words, speaker names, chapters, corrections, filenames and history are never sent.
 export function remoteEdit(
   track: Track,
   tokens: Token[],
   format: RenderType,
   resolution: 480 | 720 | 1080,
+  options?: CloudRenderOptions,
 ): Input {
+  if (options?.burn) {
+    if (format !== 'mp4') throw Error('media')
+    if (options.captionConsent !== true) throw Error('consent')
+  }
+  if (options?.framing && format !== 'mp4') throw Error('media')
   const { assets: originals, sequence: spans } = activeSources(track)
   if (originals.length > MAX_SOURCES) throw Error('sources')
   if (!canArchive(track, originals)) throw Error('source')
   if (originals.some((t) => t.duration > MEDIA_SECONDS)) throw Error('duration')
-  const clean = tokens.map((t): Token => ({
-    kind: t.kind,
-    text: t.kind === 'word' ? 'x' : '',
-    speaker: '1',
-    deleted: t.deleted,
-    start: t.start,
-    end: t.end,
-    protected: t.protected,
-    reviewBefore: t.reviewBefore,
-    audible: t.audible,
-    keep: t.keep,
-    keepSide: t.keepSide,
-    breakBefore: t.breakBefore,
-    leadIn: t.leadIn,
-    mediaOnly: t.mediaOnly,
-    waveCut: t.waveCut,
-    trim: t.trim && { left: t.trim.left, right: t.trim.right, keep: t.trim.keep },
-  }))
+  const wantCaptions = format === 'mp4' && !!options?.burn && options.captionConsent === true
+  let previousSpeaker: string | undefined
+  const clean = tokens.map((t): Token => {
+    const keepCaption = wantCaptions && t.kind === 'word' && !t.deleted && !t.mediaOnly
+    // A turn boundary is sufficient. Keep speaker identity and even the
+    // relationship between nonadjacent turns out of the render document.
+    const speaker = keepCaption ? cleanCaptionText(t.speaker) : undefined
+    const newTurn = keepCaption && previousSpeaker !== undefined && previousSpeaker !== speaker
+    if (keepCaption) previousSpeaker = speaker
+    const text =
+      t.kind !== 'word'
+        ? ''
+        : keepCaption
+          ? t.text.replace(/[\r\n]+/g, ' ').trim() || 'x'
+          : 'x'
+    return {
+      kind: t.kind,
+      text,
+      speaker: '1',
+      deleted: t.deleted,
+      start: t.start,
+      end: t.end,
+      protected: t.protected,
+      reviewBefore: t.reviewBefore,
+      audible: t.audible,
+      keep: t.keep,
+      keepSide: t.keepSide,
+      breakBefore: t.breakBefore,
+      leadIn: t.leadIn,
+      mediaOnly: t.mediaOnly,
+      waveCut: t.waveCut,
+      trim: t.trim && { left: t.trim.left, right: t.trim.right, keep: t.trim.keep },
+      ...(newTurn ? { captionBreak: true } : {}),
+      ...(keepCaption && t.spaceBefore !== undefined ? { spaceBefore: t.spaceBefore } : {}),
+    }
+  })
   const assets = originals.map((t) => ({
     title: '',
     name: 'source',
@@ -69,15 +108,30 @@ export function remoteEdit(
     duration: t.duration,
   }))
   const sequence = spans ?? [{ asset: 0, start: 0, end: track.duration }]
-  const doc = new Blob([projectData({ ...assets[0], assets, sequence }, clean)])
+  const docText = projectData({ ...assets[0], assets, sequence }, clean)
+  validateRenderDocument(JSON.parse(docText), wantCaptions)
+  const doc = new Blob([docText])
   if (doc.size > MAX_DOCUMENT) throw Error('document')
   const media = originals.map((t) => t.file)
   if (media.reduce((n, f) => n + f.size, doc.size) > LIMIT) throw Error('limit')
+  const burn: CloudCaptionStyle | undefined =
+    wantCaptions && options?.burn
+      ? {
+          theme: options.burn.theme,
+          size: options.burn.size,
+          position: options.burn.position,
+          names: false,
+          ...(options.burn.safe !== undefined ? { safe: options.burn.safe } : {}),
+        }
+      : undefined
   const request = jobRequest({
     task: 'render',
     files: [{ ext: 'json', bytes: doc.size }, ...media.map(fileSpec)],
     format,
     resolution,
+    ...(options?.framing ? { framing: options.framing } : {}),
+    ...(options?.cleanup ? { cleanup: options.cleanup } : {}),
+    ...(burn ? { burn } : {}),
   })
   return { request, files: [doc, ...media] }
 }
@@ -235,4 +289,35 @@ export async function runCloud(
       }
     })
   })
+}
+
+export async function openCloudTranscript(
+  file: File,
+  transcript: Extract<CloudResult, { transcript: unknown }>['transcript'],
+  signal: AbortSignal,
+  decode?: typeof import('./media').makeTrack,
+): Promise<{ track: Track; tokens: Token[]; unsaved: true }> {
+  signal.throwIfAborted()
+  const makeTrack = decode ?? (await import('./media')).makeTrack
+  const { hash, duration, words, peaks } = transcript
+  const media = await makeTrack(
+    file,
+    false,
+    signal,
+    undefined,
+    undefined,
+    false,
+    peaks ? { duration, peaks } : undefined,
+  )
+  try {
+    signal.throwIfAborted()
+    if (hash !== media.hash || Math.abs(duration - media.duration) > DECODER_DRIFT) throw Error('source')
+    const { tokens: raw } = openDocument(words, media)
+    const tokens = await inspectGaps(raw, media.buffer, signal)
+    signal.throwIfAborted()
+    return { track: media, tokens, unsaved: true }
+  } catch (error) {
+    media.buffer.dispose?.()
+    throw error
+  }
 }
