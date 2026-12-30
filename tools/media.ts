@@ -1,3 +1,5 @@
+import { MOVIE_OUTPUT } from '../src/movieProtocol'
+import type { Readable } from 'node:stream'
 import type { MovieTracks } from '../src/movieProtocol'
 import { DECODER_DRIFT } from '../src/mp3Recovery'
 import { frameAt, recordingRate, subFrameTail, type Rate } from '../src/frameRate'
@@ -9,7 +11,7 @@ import { basename, dirname, extname, join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { execFile, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { inputOptions, type MovieFormat } from './ffmpegInput'
+import { inputOptions, isStaged, savePart, type StagedSource, type MovieFormat } from './ffmpegInput'
 import { promisify } from 'node:util'
 import { createMixer } from '../src/mix'
 import type { Track } from '../src/project'
@@ -45,7 +47,7 @@ export async function probe(file: string, format?: MovieFormat, tracks?: MovieTr
   const { stdout } = await execute('ffprobe', [
     '-v',
     'error',
-    ...inputOptions(format),
+    ...inputOptions(format, file),
     '-show_entries',
     'stream=index,codec_type,width,height,sample_aspect_ratio,color_transfer,color_primaries,color_space,avg_frame_rate,time_base,start_time,duration,sample_rate,channels:stream_disposition=attached_pic:stream_side_data=rotation:format=start_time,duration',
     '-of',
@@ -97,18 +99,24 @@ export async function probe(file: string, format?: MovieFormat, tracks?: MovieTr
     },
   }
 }
-async function identify(path: string, format?: MovieFormat, tracks?: MovieTracks) {
-  const file = resolve(path)
-  const h = createHash('sha256')
-  for await (const chunk of createReadStream(file)) h.update(chunk)
-  const sha256 = h.digest('hex')
+async function identify(path: string, format?: MovieFormat, tracks?: MovieTracks, stage?: StagedSource) {
+  const file = stage ? path : resolve(path)
+  let sha256: string
+  if (stage) {
+    if (!format || !isStaged(path) || path !== stage.base + 'source.bin') throw Error('source')
+    sha256 = stage.sha256
+  } else {
+    const h = createHash('sha256')
+    for await (const chunk of createReadStream(file)) h.update(chunk)
+    sha256 = h.digest('hex')
+  }
   const result = await probe(file, format, tracks)
   return { ...result, format, metadata: { ...result.metadata, sha256 } }
 }
 type Original = Awaited<ReturnType<typeof identify>>
-async function originals(paths: string[], refs?: { sha256?: string; duration?: number }[], format?: MovieFormat, tracks?: MovieTracks) {
+async function originals(paths: string[], refs?: { sha256?: string; duration?: number }[], format?: MovieFormat, tracks?: MovieTracks, stage?: StagedSource) {
   const files: Original[] = []
-  for (const path of paths) files.push(await identify(path, format, tracks))
+  for (const path of paths) files.push(await identify(path, format, tracks, stage))
   if (!refs) return files
   const used = new Set<string>()
   const matching = refs.map((ref) => {
@@ -253,7 +261,7 @@ async function renderPictures(files: Original[], clips: Clip[], video: Picture, 
     args.push(
       '-threads',
       '1',
-      ...inputOptions(file.format),
+      ...inputOptions(file.format, file.file),
       '-ss',
       seconds(clip.seek),
       '-t',
@@ -324,31 +332,37 @@ async function renderPictures(files: Original[], clips: Clip[], video: Picture, 
     profile ? 'ultrafast' : 'veryfast',
     '-crf',
     profile ? '25' : '18',
-    ...(profile ? ['-maxrate', profile.resolution === 480 ? '900k' : '1500k', '-bufsize', '1800k'] : []),
+    ...(profile ? ['-maxrate', movieRate(profile.resolution, total) + 'k', '-bufsize', '1800k'] : []),
     '-pix_fmt',
     'yuv420p',
     ...(video.rec709
       ? ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709', '-color_range', 'tv']
       : []),
     ...stripTags,
-    output,
+    ...(profile?.stage ? ['-f', 'matroska', 'pipe:3'] : [output]),
   )
   try {
     if (profile) {
       const task = spawn('ffmpeg', ['-nostats', '-stats_period', '2', '-progress', 'pipe:1', ...args], {
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: ['ignore', 'pipe', 'pipe', profile.stage ? 'pipe' : 'ignore'],
       })
       let issue = ''
-      task.stderr.on('data', (text) => { issue = (issue + text).slice(-2000) })
-      createInterface({ input: task.stdout }).on('line', (line) => {
+      task.stderr!.on('data', (text) => { issue = (issue + text).slice(-2000) })
+      createInterface({ input: task.stdout! }).on('line', (line) => {
         if (!line.startsWith('out_time_us=')) return
         const at = Number(line.slice(12)) / 1e6
         if (Number.isFinite(at)) profile.progress(videoProgress(firstFrame, video.fps, at, total))
       })
-      await new Promise<void>((ok, reject) => {
+      const done = new Promise<void>((ok, reject) => {
         task.once('error', reject)
         task.once('close', code => code === 0 ? ok() : reject(Error(issue || 'render')))
       })
+      try {
+        await Promise.all([done, profile.stage ? savePart(task.stdio[3] as Readable, output) : undefined])
+      } catch (e) {
+        task.kill('SIGKILL')
+        throw e
+      }
     } else await execute('ffmpeg', args)
   } catch (error) {
     if (
@@ -397,7 +411,13 @@ function encoding(out: string) {
   }
 }
 
-type MovieProfile = { tracks?: MovieTracks; format: MovieFormat; resolution: 480 | 720; progress: (fraction: number) => void }
+// Reserve room for continuous AAC, container tables and encoder variance.
+// On the smallest worker only the verified final MP4 lives on local disk.
+export function movieRate(resolution: 480 | 720, seconds: number) {
+  return Math.min(resolution === 480 ? 900 : 1500, Math.floor(700 * 1024 ** 2 / 125 / seconds) - 128)
+}
+
+type MovieProfile = { stage?: StagedSource; tracks?: MovieTracks; format: MovieFormat; resolution: 480 | 720; progress: (fraction: number) => void }
 export async function render(
   job: Job,
   paths: string[],
@@ -418,7 +438,7 @@ export async function render(
   )
     throw new Error('Output already exists')
   const result = plan(job)
-  const files = await originals(paths, job.sources, movie?.format, movie?.tracks)
+  const files = await originals(paths, job.sources, movie?.format, movie?.tracks, movie?.stage)
   const picture = files.find((f) => f.metadata.video)?.metadata.video
   const pictures = new Set(result.clips.map((c) => files[c.asset].picture).filter(Boolean))
   const rec709 =
@@ -492,20 +512,25 @@ export async function render(
     movie?.progress(.05)
     for (let start = 0; start < visible.length; start += batch) {
       const name = 'part' + start + '.mkv'
-      await renderPictures(files, visible.slice(start, start + batch), video!, join(dir, name), movie, visible[start].offset, result.duration)
-      parts.push(name)
+      const frame = visible[start]
+      const path = movie?.stage ? movie.stage.base + name : join(dir, name)
+      await renderPictures(files, visible.slice(start, start + batch), video!, path, movie, frame.offset, result.duration)
+      // Pipe-written MKVs have no final index. Carry the exact run clocks
+      // into the generated, server-only list. Never accept client URLs.
+      parts.push(movie?.stage ? `file ${path}\nduration ${seconds((frame.frames + frame.hold) / video!.fps)}` : 'file ' + name)
     }
     const args: string[] = []
     if (video) {
       const list = join(dir, 'picture.txt')
-      await writeFile(list, ['ffconcat version 1.0', ...parts.map((p) => 'file ' + p), ''].join('\n'))
+      await writeFile(list, ['ffconcat version 1.0', ...parts, ''].join('\n'))
       // No B-frames in the intermediates. Restore a single frame clock.
       args.push(
-        ...['-f', 'concat', '-safe', '1', '-i', list, '-map', '1:v', '-c:v', 'copy', '-bsf:v'],
+        ...(movie?.stage ? ['-protocol_whitelist', 'file,http,tcp'] : []),
+        ...['-f', 'concat', '-safe', movie?.stage ? '0' : '1', '-i', list, '-map', '1:v', '-c:v', 'copy', '-bsf:v'],
         `setts=ts=N/(${video.fps}*TB):duration=1/(${video.fps}*TB)`,
       )
     }
-    args.push('-map', '0:a', ...encoding(output).map(x => movie && x === '192k' ? '128k' : x), ...stripTags, output)
+    args.push('-map', '0:a', ...encoding(output).map(x => movie && x === '192k' ? '128k' : x), ...stripTags, ...(movie ? ['-fs', String(MOVIE_OUTPUT)] : []), output)
     const { mix, noisy, close } = await soundtrack(files, result, clean)
     try {
       await encodeSound(mix, args, movie ? n => movie.progress(.78 + .2 * n) : undefined)

@@ -60,8 +60,8 @@ function message(code: string, explain: Props['explain']) {
       )
     case 'movie-size':
       return tr(
-        '原片上限 8 GiB，成片上限 3 GiB。请尝试 480p 或本机导出。',
-        'Up to 8 GiB in and 3 GiB out. Try 480p or export on this device.',
+        '原片上限 8 GiB，成片上限 750 MiB。请尝试 480p 或本机导出。',
+        'Up to 8 GiB in and 750 MiB out. Try 480p or export on this device.',
       )
     case 'movie-clips':
       return tr(
@@ -97,8 +97,8 @@ function message(code: string, explain: Props['explain']) {
     case 'network':
     case 'waiting':
       return tr(
-        '连接中断。请在 10 分钟内保持相同剪辑和画质重试，以继续还在云端的任务。',
-        'Connection lost. Retry this cut and resolution within 10 minutes to resume an available job.',
+        '连接中断。请在 4 分钟内保持相同剪辑和画质重试，以继续还在云端的任务。',
+        'Connection lost. Retry this cut and resolution within 4 minutes to resume an available job.',
       )
     case 'save':
       return tr(
@@ -198,15 +198,15 @@ export function MovieDialog({ track, plan, tokens, cloud, local, done, close, st
           </label>
           <p className="wc-note">
             {tr(
-              '单个原片最长 3 小时、最大 8 GiB。免费实例一次处理一项，较长视频需要等待，请保持此页打开。',
-              'One source up to 3 hours and 8 GiB. The free instance handles one job at a time. Keep this tab open during export.',
+              '单个原片最长 3 小时、最大 8 GiB。成片上限 750 MiB，长片自动调整码率。一次处理一项，请保持此页打开。',
+              'One source up to 3 hours and 8 GiB. The bitrate adapts to a 750 MiB output limit. One job at a time. Keep this tab open.',
             )}
           </p>
           <p className="wc-note">
             <LockKeyhole size={14} />{' '}
             {tr(
-              '确认后，原片（含已剪内容）和剪辑时间经 Cloudflare 发送至 Render。文稿和文件名留在本机。下载或取消后清理，断线 10 分钟后过期。',
-              'Send the original, including cut material, and edit timings via Cloudflare to Render. Transcript and filename stay here. Files are cleared after download or cancellation and expire after 10 minutes offline.',
+              '确认后，原片（含已剪内容）和剪辑时间经 Cloudflare 发送至 Railway。不另传文件名和文稿。临时分块加密，下载或取消后清理，断线约 4 分钟后过期。',
+              'Send the original, including cut material, and edit timings via Cloudflare to Railway. No transcript or filename is sent separately. Temporary chunks are encrypted. Files expire after download, cancellation or about 4 minutes offline.',
             )}
           </p>
         </>
@@ -238,7 +238,7 @@ export function MovieDialog({ track, plan, tokens, cloud, local, done, close, st
             {cloud.longRender && (
               <button className="btn primary" disabled={!prepared} onClick={run}>
                 <CloudUpload size={16} />
-                {tr('上传至 Render 并导出', 'Upload to Render & export')}
+                {tr('上传至 Railway 并导出', 'Upload to Railway & export')}
               </button>
             )}
           </div>

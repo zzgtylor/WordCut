@@ -12,7 +12,7 @@ function config(raw?: string) {
   const { host, key } = JSON.parse(raw)
   if (
     typeof host !== 'string' ||
-    !/^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\.onrender\.com$/.test(host) ||
+    !/^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]\.up\.railway\.app$/.test(host) ||
     typeof key !== 'string' ||
     !key
   )

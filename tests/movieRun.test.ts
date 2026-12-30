@@ -33,7 +33,7 @@ test(
       publicKeyEncoding: { type: 'spki', format: 'der' },
       privateKeyEncoding: { type: 'pkcs8', format: 'der' },
     })
-    const config = JSON.stringify({ key: keys.privateKey.toString('base64'), host: 'test.onrender.com' })
+    const config = JSON.stringify({ key: keys.privateKey.toString('base64'), host: 'test.up.railway.app' })
     const child = spawn(process.execPath, [outfile], {
       cwd: scratch,
       env: {

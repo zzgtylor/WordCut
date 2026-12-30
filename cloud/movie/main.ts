@@ -6,12 +6,21 @@ import { movieServer } from './service'
 import { renderMovie } from './render'
 import { movieManifest, type MovieManifest } from '../../src/movieProtocol'
 
+import { railwayStorage } from './storage'
+import type { StagedSource } from '../../tools/ffmpegInput'
+
 const script = resolve(process.argv[1])
 const spec = 'request.json'
 
-async function runner(dir: string, job: MovieManifest, signal: AbortSignal, progress: (n: number) => void) {
+async function runner(
+  dir: string,
+  job: MovieManifest,
+  signal: AbortSignal,
+  progress: (n: number) => void,
+  stage?: StagedSource,
+) {
   signal.throwIfAborted()
-  await writeFile(join(dir, spec), JSON.stringify(job), { mode: 0o600, flag: 'wx' })
+  await writeFile(join(dir, spec), JSON.stringify({ job, stage }), { mode: 0o600, flag: 'wx' })
   signal.throwIfAborted()
   try {
     await new Promise<void>((ok, fail) => {
@@ -59,7 +68,15 @@ async function start() {
   for (const name of await readdir(root)) {
     if (/^job-[a-zA-Z0-9]{6}$/.test(name)) await rm(join(root, name), { force: true, recursive: true })
   }
-  const server = movieServer({ root, publicKey: process.env.WORDCUT_VERIFY_KEY ?? '', run: runner })
+  const storage = railwayStorage(process.env)
+  if (process.env.RAILWAY_SERVICE_ID && !storage) throw Error('Missing temporary storage')
+  await storage?.sweep()
+  const server = movieServer({
+    storage,
+    root,
+    publicKey: process.env.WORDCUT_VERIFY_KEY ?? '',
+    run: runner,
+  })
   server.listen(Number(process.env.PORT ?? 10000), process.env.HOST ?? '0.0.0.0', () => {
     const address = server.address()
     if (address && typeof address !== 'string') console.log('WordCut movie v1 ready on port', address.port)
@@ -73,14 +90,20 @@ async function start() {
 }
 if (process.argv[2] === '--render') {
   try {
-    const job = movieManifest(JSON.parse(await readFile(spec, 'utf8')))
+    const specData = JSON.parse(await readFile(spec, 'utf8'))
+    const job = movieManifest(specData.job)
     let last = -1
-    await renderMovie(process.cwd(), job, (n) => {
-      if (n >= last + 0.002) {
-        console.log(n.toFixed(4))
-        last = n
-      }
-    })
+    await renderMovie(
+      process.cwd(),
+      job,
+      (n) => {
+        if (n >= last + 0.002) {
+          console.log(n.toFixed(4))
+          last = n
+        }
+      },
+      specData.stage,
+    )
   } catch (e) {
     const error = e instanceof Error ? e.message : 'render'
     console.log(

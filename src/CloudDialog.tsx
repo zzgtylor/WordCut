@@ -153,8 +153,8 @@ export function CloudSettings({
                   'Cloud options appear first. You confirm every upload.',
                 )
               : tr(
-                  '连接后可用 Cloudflare 转写。长片可选 Render 导出，上传前需确认。',
-                  'Transcribe on Cloudflare. Optional long exports use Render with your confirmation.',
+                  '连接后可用 Cloudflare 转写。长片可选 Railway 导出，上传前需确认。',
+                  'Transcribe on Cloudflare. Optional long exports use Railway with your confirmation.',
                 )}
           </p>
         </div>

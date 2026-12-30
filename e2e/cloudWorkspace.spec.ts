@@ -745,7 +745,7 @@ test('a long import retries only the failed speech window and reaches the final 
   expect(jobs.every((j) => j === '/api/cloud/speech')).toBe(true)
 })
 
-test('a video over 64 MiB uses native browser requests only after explicit Render consent', async ({
+test('a video over 64 MiB uses native browser requests only after explicit Railway consent', async ({
   page,
 }, info) => {
   test.skip(info.project.name !== 'chrome', 'Chrome covers the disk-backed long-video download')
@@ -822,7 +822,8 @@ test('a video over 64 MiB uses native browser requests only after explicit Rende
     await expect(page.locator('.words').first()).toContainText('Confidential', { timeout: 60000 })
     expect(speech).toBe(1)
     await button(page, 'Export').click()
-    const start = button(page, 'Upload to Render & export')
+    await expect(page.getByText(/via Cloudflare to Railway/)).toBeVisible()
+    const start = button(page, 'Upload to Railway & export')
     await expect(start).toBeEnabled()
     expect(actions).toEqual([])
     await start.click()

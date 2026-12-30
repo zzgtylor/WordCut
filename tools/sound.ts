@@ -39,7 +39,7 @@ export function decodeSound(file: string, stream: number, duration: number, form
         ...[
           '-threads',
           '1',
-          ...inputOptions(format),
+          ...inputOptions(format, file),
           '-ss',
           (frame / RATE).toFixed(9),
           '-i',

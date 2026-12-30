@@ -29,7 +29,7 @@ export async function picturePackets(
     [
       '-v',
       'error',
-      ...inputOptions(format),
+      ...inputOptions(format, file),
       '-select_streams',
       String(index),
       '-show_entries',

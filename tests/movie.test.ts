@@ -42,7 +42,7 @@ const { privateKey, publicKey } = generateKeyPairSync('ec', {
   publicKeyEncoding: { type: 'spki', format: 'der' },
   privateKeyEncoding: { type: 'pkcs8', format: 'der' },
 })
-const config = JSON.stringify({ host: 'wordcut-demo.onrender.com', key: privateKey.toString('base64') })
+const config = JSON.stringify({ host: 'wordcut-demo.up.railway.app', key: privateKey.toString('base64') })
 const id = crypto.randomUUID()
 const origin = 'https://wordcut.test'
 function action(
@@ -128,10 +128,12 @@ test('the movie proxy only forwards permitted calls through an authenticated sam
     assert.equal((await proxyMovie(req, config)).status, 400)
   }
   for (const host of [
-    'http://wordcut.onrender.com',
+    'http://wordcut.up.railway.app',
     'untrusted.com',
-    'x.onrender.com/bad',
-    'x.onrender.com@else.test',
+    'old.onrender.com',
+    'fake.up.railway.app.example.net',
+    'x.up.railway.app/bad',
+    'x.up.railway.app@else.test',
   ]) {
     assert.equal(
       (await proxyMovie(action('status'), JSON.stringify({ ...JSON.parse(config), host }))).status,
@@ -142,7 +144,7 @@ test('the movie proxy only forwards permitted calls through an authenticated sam
     action('status', undefined, 0, id, { cookie, authorization: 'Bearer ' + key }),
     config,
     async (url, init) => {
-      assert.equal(url, 'https://wordcut-demo.onrender.com/job')
+      assert.equal(url, 'https://wordcut-demo.up.railway.app/job')
       const h = new Headers(init?.headers)
       assert.equal(h.has('cookie'), false)
       assert.equal(h.has('origin'), false)
@@ -282,4 +284,71 @@ test('cancel while receiving a part releases the job before a different upload',
   const next = crypto.randomUUID()
   assert.equal((await call('create', manifest, next)).status, 200)
   await call('cancel', undefined, next)
+})
+
+test('cloud service verifies an encrypted source, erases blocks before download and clears failed uploads', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'wordcut-stage-test-'))
+  const blocks = new Map<string, Buffer>()
+  const server = movieServer({
+    publicKey: publicKey.toString('base64'),
+    root,
+    storage: {
+      async put(k, b) {
+        blocks.set(k, Buffer.from(b))
+      },
+      async get(k) {
+        return Buffer.from(blocks.get(k)!)
+      },
+      async remove(keys) {
+        for (const k of keys) blocks.delete(k)
+      },
+    },
+    run: async (dir, _job, _signal, _progress, stage) => {
+      assert.equal(blocks.size, 1)
+      assert.deepEqual(await readdir(dir), [])
+      assert.ok(stage)
+      const bytes = Buffer.from(await (await fetch(stage.base + 'source.bin')).arrayBuffer())
+      assert.deepEqual(bytes, media)
+      await writeFile(join(dir, 'result.mp4'), bytes)
+    },
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(async () => {
+    server.close()
+    server.closeAllConnections()
+    await rm(root, { recursive: true, force: true })
+  })
+  const address = server.address()
+  if (!address || typeof address === 'string') throw Error()
+  const call = (a: string, b?: Blob) =>
+    proxyMovie(action(a, b), config, (_url, init) =>
+      fetch('http://127.0.0.1:' + address.port + '/job', init),
+    )
+  const { file, manifest } = movieEdit(source(), edits(), 480)
+  for (const mode of ['ok', 'cancel', 'bad']) {
+    assert.equal((await call('create', manifest)).status, 200)
+    assert.equal(
+      (await call('push', mode === 'bad' ? new Blob([new Uint8Array(file.size)]) : file)).status,
+      200,
+    )
+    assert.equal(blocks.size, 1)
+    if (mode !== 'cancel') {
+      await call('finish')
+      let state
+      for (let i = 0; i < 150; i++) {
+        state = await (await call('status')).json()
+        if (state.phase !== 'rendering') break
+        await new Promise((ok) => setTimeout(ok, 10))
+      }
+      if (mode === 'ok') {
+        assert.equal(state.phase, 'ready')
+        assert.equal(await (await call('read')).text(), media.toString())
+      } else assert.equal(state.error, 'source')
+      assert.equal(blocks.size, 0)
+    }
+    assert.equal((await call('cancel')).status, 200)
+    assert.equal(blocks.size, 0)
+    assert.deepEqual(await readdir(root), [])
+  }
 })

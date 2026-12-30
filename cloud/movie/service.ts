@@ -16,14 +16,26 @@ import {
   type MovieState,
 } from '../../src/movieProtocol'
 
+import { TempMovie, scratchBytes, type Blocks } from './stage'
+import type { StagedSource } from '../../tools/ffmpegInput'
+
 type Runner = (
   dir: string,
   job: MovieManifest,
   signal: AbortSignal,
   progress: (fraction: number) => void,
+  stage?: StagedSource,
 ) => Promise<void>
-type Options = { publicKey: string; root: string; run: Runner; idleMs?: number; limitMs?: number }
+type Options = {
+  storage?: Blocks
+  publicKey: string
+  root: string
+  run: Runner
+  idleMs?: number
+  limitMs?: number
+}
 type Work = {
+  stage?: TempMovie
   dir: string
   id: string
   fingerprint: string
@@ -106,11 +118,12 @@ export function movieServer(options: Options) {
   let pending:
     | { id: string; req: IncomingMessage; res: ServerResponse; cancelled: boolean; done: Promise<void> }
     | undefined
-  const idle = options.idleMs ?? 10 * 60 * 1000,
+  const idle = options.idleMs ?? 4 * 60 * 1000,
     limit = options.limitMs ?? 6 * 3600 * 1000
   async function clear(work: Work) {
     work.controller.abort()
     await work.task
+    await work.stage?.close()
     await rm(work.dir, { recursive: true, force: true, maxRetries: 3 })
     if (current === work) current = undefined
   }
@@ -133,10 +146,20 @@ export function movieServer(options: Options) {
     const { state, dir, controller, job } = work
     const result = join(dir, 'result.mp4')
     try {
-      await options.run(dir, job, controller.signal, (n) => {
-        if (Number.isFinite(n)) state.progress = Math.min(0.99, Math.max(0, n))
-      })
+      const stage = await work.stage?.start({ bytes: job.bytes, sha256: job.doc.assets[0].sha256 })
       controller.signal.throwIfAborted()
+      await options.run(
+        dir,
+        job,
+        controller.signal,
+        (n) => {
+          if (Number.isFinite(n)) state.progress = Math.min(0.99, Math.max(0, n))
+        },
+        stage,
+      )
+      controller.signal.throwIfAborted()
+      work.stage?.verify()
+      await work.stage?.close()
       await rm(join(dir, 'source.bin'), { force: true })
       const size = (await stat(result)).size
       if (!size || size > MOVIE_OUTPUT) throw Error('movie-size')
@@ -147,6 +170,7 @@ export function movieServer(options: Options) {
       state.progress = 1
       work.touched = Date.now()
     } catch (error) {
+      await work.stage?.close().catch(() => console.error('Temporary storage cleanup failed'))
       // No media or document survives a failed child. Retain an error code
       // briefly for the authenticated owner, never an FFmpeg diagnostic.
       await rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() =>
@@ -185,9 +209,13 @@ export function movieServer(options: Options) {
       }
       const space = await statfs(options.root)
       const maxOutput = job.expected * (job.resolution === 480 ? 155000 : 240000)
-      if (space.bavail * space.bsize < job.bytes + 2 * maxOutput + 128 * 1024 ** 2) throw new Problem(507)
+      const required = options.storage
+        ? scratchBytes(job.expected, job.resolution)
+        : job.bytes + 2 * maxOutput + 128 * 1024 ** 2
+      if (space.bavail * space.bsize < required) throw new Problem(507)
       const dir = await mkdtemp(join(options.root, 'job-'))
       current = {
+        stage: options.storage ? new TempMovie(options.storage) : undefined,
         dir,
         id,
         fingerprint,
@@ -213,6 +241,11 @@ export function movieServer(options: Options) {
       const n = Math.min(MOVIE_PART, job.bytes - offset)
       const chunk = await body(req, n)
       if (chunk.length !== n) throw new Problem(400)
+      if (w.stage) {
+        await w.stage.append(chunk)
+        state.offset += n
+        return send(res, 200, state)
+      }
       const f = await open(join(dir, 'source.bin'), offset ? 'r+' : 'w', 0o600)
       try {
         // A partial disk failure or lost response never moves the acknowledged offset.
