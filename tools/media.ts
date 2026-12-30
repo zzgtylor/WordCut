@@ -232,9 +232,14 @@ async function constrainPictures(files: Original[], clips: Clip[], video: Pictur
   }
 }
 
+// Picture runs count frames. FFmpeg reports seconds within this batch.
+export function videoProgress(firstFrame: number, fps: number, elapsed: number, total: number) {
+  return .05 + .73 * Math.min(1, (firstFrame / fps + Math.max(0, elapsed)) / total)
+}
+
 // Decode bounded batches. Every input seeks independently, so a late cut does
 // not require buffering the preceding hours or decoding intervening speech.
-async function renderPictures(files: Original[], clips: Clip[], video: Picture, output: string, profile?: MovieProfile, elapsed = 0, total = 1) {
+async function renderPictures(files: Original[], clips: Clip[], video: Picture, output: string, profile?: MovieProfile, firstFrame = 0, total = 1) {
   const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-n', '-filter_complex_threads', profile ? '1' : '2']
   const filters: string[] = [],
     labels: string[] = []
@@ -333,7 +338,7 @@ async function renderPictures(files: Original[], clips: Clip[], video: Picture, 
       createInterface({ input: task.stdout }).on('line', (line) => {
         if (!line.startsWith('out_time_us=')) return
         const at = Number(line.slice(12)) / 1e6
-        if (Number.isFinite(at)) profile.progress(.05 + .73 * Math.min(1, (elapsed + at) / total))
+        if (Number.isFinite(at)) profile.progress(videoProgress(firstFrame, video.fps, at, total))
       })
       await new Promise<void>((ok, reject) => {
         task.once('error', reject)

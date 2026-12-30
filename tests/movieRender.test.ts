@@ -98,3 +98,11 @@ test(
     await assert.rejects(renderMovie(dir, job, report), /source|media/)
   },
 )
+
+test('a later video batch measures its offset in frames and reports seconds only once', async () => {
+  const { videoProgress } = await import('../tools/media')
+  // The second kept interval starts 60 seconds into a four-minute edit.
+  assert.ok(Math.abs(videoProgress(1500, 25, 60, 240) - 0.415) < 1e-6)
+  assert.equal(videoProgress(0, 30, 0, 90), 0.05)
+  assert.equal(videoProgress(2997, 29.97, 90, 160), 0.78)
+})
