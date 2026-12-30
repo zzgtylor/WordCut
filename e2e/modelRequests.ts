@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { readdirSync, statSync } from 'node:fs'
+import { previewRoot } from '../scripts/previewRoot'
 import manifest from '../src/localModels.json' with { type: 'json' }
 
 type Model = keyof typeof manifest.models | 'speech'
@@ -11,7 +12,7 @@ function assets(path: string): string[] {
   const bytes = statSync('public/' + path).size
   if (bytes <= 25 * 1024 ** 2) return [path]
   const directory = path + '.parts'
-  const hashes = readdirSync('dist/' + directory)
+  const hashes = readdirSync(previewRoot + '/' + directory)
   expect(hashes).toHaveLength(Math.ceil(bytes / (8 * 1024 ** 2)))
   return hashes.map((hash) => {
     expect(hash).toMatch(/^[a-f0-9]{64}$/)

@@ -12,6 +12,7 @@ export default defineConfig({
   // Do not expose any legacy VITE_ credentials to the browser.
   envPrefix: [],
   define: {
+    __WORDCUT_CLOUD__: false,
     __WORDCUT_LOCAL_METRICS__: false,
     __WORDCUT_MODELS__: JSON.stringify(chosenModels()),
   },

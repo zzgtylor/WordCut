@@ -1,5 +1,5 @@
 {
-  "name": "wordcut-workspace",
+  "name": "wordcut-self-hosted-example",
   "pages_build_output_dir": "../build/cloud",
   "compatibility_date": "2026-11-01",
   "no_bundle": true,

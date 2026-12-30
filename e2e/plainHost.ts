@@ -3,6 +3,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { createServer, type RequestListener } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { extname, join } from 'node:path'
+import { previewRoot } from '../scripts/previewRoot'
 
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -58,7 +59,7 @@ export async function plainHost() {
       tasks[told[1]][told[2] as 'call' | 'answer'] = told[3]
       return res.writeHead(204).end()
     }
-    const file = join('dist', path.replace(/^\/WordCut\//, '').replace(/(^|\/)$/, '$1index.html'))
+    const file = join(previewRoot, path.replace(/^\/WordCut\//, '').replace(/(^|\/)$/, '$1index.html'))
     const found = path.startsWith('/WordCut/') && (await stat(file).catch(() => undefined))
     if (!found || !found.isFile()) return res.writeHead(404).end()
     res.setHeader('content-type', types[extname(file)] ?? 'application/octet-stream')

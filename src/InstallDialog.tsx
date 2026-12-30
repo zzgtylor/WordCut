@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { MonitorDown, WifiOff } from 'lucide-react'
 import { Modal } from './Modal'
 import { tr } from './i18n'
+import { cloudEnabled } from './useCloud'
 import { canPrompt, installed, installApp, offlineReady, prepare } from './installation'
 
 export function InstallDialog({ close }: { close: () => void }) {
@@ -70,9 +71,11 @@ export function InstallDialog({ close }: { close: () => void }) {
           <strong>{tr('离线编辑', 'Offline editing')}</strong>
           <p>
             {tr(
-              '缓存界面、编辑工具和示例。云端处理和云草稿仍需联网，离线包不含个人文件或转写模型。',
-              'Cache the workspace, editing tools and demos without personal files or transcription models. Cloud jobs and cloud drafts still need a connection.',
+              '离线缓存包含界面、编辑工具和示例，不含个人文件或转写模型。',
+              'Cache the workspace, editing tools and demos without personal files or transcription models.',
             )}
+            {cloudEnabled &&
+              tr('云端处理和云草稿仍需联网。', ' Cloud jobs and cloud drafts still need a connection.')}
           </p>
         </div>
       </div>

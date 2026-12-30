@@ -414,7 +414,7 @@ export const Tools = memo(function Tools({
                 {sample
                   ? tr('免密钥示例', 'Demo · No key')
                   : localRetakes
-                    ? tr('本地 + 可选云端', 'Local + cloud')
+                    ? tr('本地 + 可选 Gemini', 'Local + optional Gemini')
                     : 'Gemini'}
               </small>
             </div>

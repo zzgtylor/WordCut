@@ -117,9 +117,15 @@ const Chapters = lazy(() => import('./StudioActions').then((m) => ({ default: m.
 const Versions = lazy(() => import('./StudioActions').then((m) => ({ default: m.Versions })))
 const Commands = lazy(() => import('./StudioActions').then((m) => ({ default: m.Commands })))
 const InstallDialog = lazy(() => import('./InstallDialog').then((m) => ({ default: m.InstallDialog })))
-const CloudJob = lazy(() => import('./CloudDialog').then((m) => ({ default: m.CloudJob })))
-const CloudSettings = lazy(() => import('./CloudDialog').then((m) => ({ default: m.CloudSettings })))
-const VaultDialog = lazy(() => import('./VaultDialog').then((m) => ({ default: m.VaultDialog })))
+const CloudJob = cloudEnabled
+  ? lazy(() => import('./CloudDialog').then((m) => ({ default: m.CloudJob })))
+  : () => null
+const CloudSettings = cloudEnabled
+  ? lazy(() => import('./CloudDialog').then((m) => ({ default: m.CloudSettings })))
+  : () => null
+const VaultDialog = cloudEnabled
+  ? lazy(() => import('./VaultDialog').then((m) => ({ default: m.VaultDialog })))
+  : () => null
 watchInstall()
 setLanguage(language(), false)
 

@@ -3,13 +3,14 @@ import { build } from 'vite'
 import { cp, rm, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join, sep } from 'node:path'
+import { cloudPreview } from './previewRoot.ts'
 
 // A separate target keeps all credentials and remote execution out of the ordinary web app.
 await build({
   mode: 'edge',
   define: { __WORDCUT_CLOUD__: 'true' },
   build: {
-    outDir: 'dist',
+    outDir: cloudPreview,
     rolldownOptions: { input: ['index.html', 'feedback.html', 'listening.html', 'render.html'] },
   },
 })
@@ -18,15 +19,15 @@ await mkdir('build', { recursive: true })
 await rm(root, { recursive: true, force: true })
 await mkdir(root)
 const assets = {}
-for (const name of await readdir('dist')) {
+for (const name of await readdir(cloudPreview)) {
   if (name === 'models' || name === 'ort') {
     // These exact, public, version-pinned bytes are already hosted by the main site.
-    for (const file of await readdir(join('dist', name), { recursive: true })) {
-      const data = join('dist', name, file)
+    for (const file of await readdir(join(cloudPreview, name), { recursive: true })) {
+      const data = join(cloudPreview, name, file)
       if ((await stat(data)).isFile())
         assets['/' + name + '/' + file.split(sep).join('/')] = (await stat(data)).size
     }
-  } else await cp(join('dist', name), join(root, name), { recursive: true })
+  } else await cp(join(cloudPreview, name), join(root, name), { recursive: true })
 }
 await bundle({
   entryPoints: ['cloud/worker.ts'],
