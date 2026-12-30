@@ -177,7 +177,7 @@ const allowedTokenKeys = [
   'captionBreak',
 ] as const
 
-export function validateRenderDocument(doc: unknown, burn = false): void {
+export function validateRenderDocument(doc: unknown, burn = false, maxSeconds = MEDIA_SECONDS): void {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc) || (doc as { format?: unknown }).format !== 'wordcut-edl')
     throw new Error('source')
   const root = plainObject(doc, ['format', 'version', 'title', 'audio', 'assets', 'sequence', 'tokens'], 'protocol')
@@ -202,7 +202,7 @@ export function validateRenderDocument(doc: unknown, burn = false): void {
       typeof a.duration !== 'number' ||
       !Number.isFinite(a.duration) ||
       a.duration <= 0 ||
-      a.duration > MEDIA_SECONDS
+      a.duration > maxSeconds
     )
       throw new Error('protocol')
     return a

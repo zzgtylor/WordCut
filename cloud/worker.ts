@@ -1,3 +1,4 @@
+import { movieEnabled, proxyMovie } from './movieProxy'
 import { transcribe } from './speech'
 import { draftEndpoint, type DraftSpace } from './store'
 import { currentQuota } from './browser'
@@ -50,6 +51,7 @@ async function sessionValue(key: string, origin: string, until: number) {
 
 export type Bindings = Partial<CloudBindings> & {
   WORDCUT_ACCESS?: string
+  WORDCUT_LONG?: string
   DRAFTS?: DraftSpace
   ASSETS?: { fetch: (r: Request) => Promise<Response> }
 }
@@ -58,7 +60,7 @@ export async function cloudGateway(req: Request, env: Bindings) {
   const action = pathname.slice('/api/cloud/'.length)
   if (
     pathname !== '/api/cloud/' + action ||
-    !['health', 'unlock', 'lock', 'session', 'run', 'quota', 'connect', 'drafts', 'speech'].includes(action)
+    !['health', 'unlock', 'lock', 'session', 'run', 'quota', 'connect', 'drafts', 'speech', 'movie'].includes(action)
   )
     return response({}, 404)
   const key = env.WORDCUT_ACCESS
@@ -66,7 +68,7 @@ export async function cloudGateway(req: Request, env: Bindings) {
   const ready = configured && !!env.BROWSER && !!env.AI
   if (action === 'health') return response({ studio: true, ready })
   if (!key || !configured) return response({}, 503)
-  if (action === 'unlock' || action === 'lock' || action === 'run' || action === 'speech') {
+  if (['unlock', 'lock', 'run', 'speech', 'movie'].includes(action)) {
     if (req.headers.get('origin') !== origin) return response({}, 403)
     if (action !== 'run' && req.method !== 'POST') return response({}, 405)
   }
@@ -130,13 +132,18 @@ export async function cloudGateway(req: Request, env: Bindings) {
   )
     return response({}, 401)
   if (action === 'drafts') return draftEndpoint(req, env.DRAFTS, key, origin)
+  if (action === 'movie') return proxyMovie(req, env.WORDCUT_LONG)
   if (action === 'speech') return transcribe(req, env.AI, response)
   if (action === 'quota') {
     if (req.method !== 'GET') return response({}, 405)
     if (!env.BROWSER) return response({}, 503)
     return response(await currentQuota(env.BROWSER, JOB_SECONDS + 5))
   }
-  if (action === 'session') return response({ ok: true, ready, drafts: !!env.DRAFTS })
+  if (action === 'session')
+    return response({
+      ok: true, ready, drafts: !!env.DRAFTS,
+      ...(movieEnabled(env.WORDCUT_LONG) ? { longRender: true } : {}),
+    })
   if (req.method !== 'GET' || req.headers.get('upgrade')?.toLowerCase() !== 'websocket')
     return response({}, 426)
   if (!env.BROWSER || !env.AI) return response({}, 503)

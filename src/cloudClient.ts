@@ -46,26 +46,11 @@ export function cloudInput(file: File, lang: VoiceLanguage): Input {
   return { request, files: [file] }
 }
 
-// By default, the renderer only receives file hashes, timings and cuts with all text redacted.
-// Only an explicit informed opt-in for MP4 burned-in captions includes retained non-deleted words;
-// deleted words, speaker names, chapters, corrections, filenames and history are never sent.
-export function remoteEdit(
-  track: Track,
-  tokens: Token[],
-  format: RenderType,
-  resolution: 480 | 720 | 1080,
-  options?: CloudRenderOptions,
-): Input {
-  if (options?.burn) {
-    if (format !== 'mp4') throw Error('media')
-    if (options.captionConsent !== true) throw Error('consent')
-  }
-  if (options?.framing && format !== 'mp4') throw Error('media')
+export function renderDocument(track: Track, tokens: Token[], wantCaptions: boolean, maxSeconds: number) {
   const { assets: originals, sequence: spans } = activeSources(track)
   if (originals.length > MAX_SOURCES) throw Error('sources')
   if (!canArchive(track, originals)) throw Error('source')
-  if (originals.some((t) => t.duration > MEDIA_SECONDS)) throw Error('duration')
-  const wantCaptions = format === 'mp4' && !!options?.burn && options.captionConsent === true
+  if (originals.some((t) => t.duration > maxSeconds)) throw Error('duration')
   let previousSpeaker: string | undefined
   const clean = tokens.map((t): Token => {
     const keepCaption = wantCaptions && t.kind === 'word' && !t.deleted && !t.mediaOnly
@@ -109,10 +94,30 @@ export function remoteEdit(
   }))
   const sequence = spans ?? [{ asset: 0, start: 0, end: track.duration }]
   const docText = projectData({ ...assets[0], assets, sequence }, clean)
-  validateRenderDocument(JSON.parse(docText), wantCaptions)
+  validateRenderDocument(JSON.parse(docText), wantCaptions, maxSeconds)
+  const media = originals.map((t) => t.file)
+  return { docText, media }
+}
+
+// By default, the renderer only receives file hashes, timings and cuts with all text redacted.
+// Only an explicit informed opt-in for MP4 burned-in captions includes retained non-deleted words;
+// deleted words, speaker names, chapters, corrections, filenames and history are never sent.
+export function remoteEdit(
+  track: Track,
+  tokens: Token[],
+  format: RenderType,
+  resolution: 480 | 720 | 1080,
+  options?: CloudRenderOptions,
+): Input {
+  if (options?.burn) {
+    if (format !== 'mp4') throw Error('media')
+    if (options.captionConsent !== true) throw Error('consent')
+  }
+  if (options?.framing && format !== 'mp4') throw Error('media')
+  const wantCaptions = format === 'mp4' && !!options?.burn && options.captionConsent === true
+  const { docText, media } = renderDocument(track, tokens, wantCaptions, MEDIA_SECONDS)
   const doc = new Blob([docText])
   if (doc.size > MAX_DOCUMENT) throw Error('document')
-  const media = originals.map((t) => t.file)
   if (media.reduce((n, f) => n + f.size, doc.size) > LIMIT) throw Error('limit')
   const burn: CloudCaptionStyle | undefined =
     wantCaptions && options?.burn
