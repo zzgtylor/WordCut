@@ -46,9 +46,15 @@ export class Transfer {
   private phase: 'start' | 'upload' | 'download' | 'closed' = 'start'
   private receiving = false
   private stopped = false
-  private releasing?: Promise<void>
+  private releasing?: Promise<void> | null
   private release() {
-    return (this.releasing ??= Promise.resolve(this.remote.close()))
+    if (this.releasing !== undefined) return this.releasing
+    try {
+      this.releasing = this.remote.close() ?? null
+    } catch {
+      this.releasing = Promise.reject(Error('render'))
+    }
+    return this.releasing
   }
   private timeout: ReturnType<typeof setTimeout>
   constructor(
@@ -65,17 +71,20 @@ export class Transfer {
   private send(value: object) {
     if (this.phase !== 'closed') this.ws.send(JSON.stringify(value))
   }
-  private stop(error?: string) {
+  private async stop(error?: string) {
     if (this.phase === 'closed') return
     this.stopped = true
     clearTimeout(this.timeout)
-    void this.release()
     try {
       if (error) this.send({ kind: 'error', code: error })
     } catch {
       /* connection lost */
     }
     this.phase = 'closed'
+    try {
+      const closing = this.release()
+      if (closing) await closing
+    } catch {}
     try {
       this.ws.close(1000, 'done')
     } catch {
@@ -130,12 +139,12 @@ export class Transfer {
         if (!this.output) {
           await this.release()
           this.send({ kind: 'done' })
-          this.stop()
+          await this.stop()
         }
       } else throw Error('protocol')
     } catch (e) {
       const why = e instanceof Error ? e.message : ''
-      this.stop(failures.has(why) ? why : 'render')
+      await this.stop(failures.has(why) ? why : 'render')
     } finally {
       this.receiving = false
     }
@@ -166,7 +175,7 @@ export class Transfer {
       const transcript = await this.remote.invoke('finish')
       await this.release()
       this.send({ kind: 'transcript', transcript })
-      this.stop()
+      await this.stop()
     } else {
       this.output = await this.remote.invoke<number>('finish')
       if (!Number.isSafeInteger(this.output) || this.output < 1 || this.output > MAX_OUTPUT)

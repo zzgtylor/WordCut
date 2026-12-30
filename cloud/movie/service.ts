@@ -116,16 +116,19 @@ export function movieServer(options: Options) {
   let current: Work | undefined
   let busy = false
   let pending:
-    | { id: string; req: IncomingMessage; res: ServerResponse; cancelled: boolean; done: Promise<void> }
+    | { id: string; req: IncomingMessage; res: ServerResponse; cancelled: boolean; done: Promise<boolean> }
     | undefined
   const idle = options.idleMs ?? 4 * 60 * 1000,
     limit = options.limitMs ?? 6 * 3600 * 1000
   async function clear(work: Work) {
     work.controller.abort()
     await work.task
-    await work.stage?.close()
-    await rm(work.dir, { recursive: true, force: true, maxRetries: 3 })
-    if (current === work) current = undefined
+    try {
+      await work.stage?.close()
+    } finally {
+      await rm(work.dir, { recursive: true, force: true, maxRetries: 3 })
+      if (current === work) current = undefined
+    }
   }
   async function expire() {
     if (!current || busy || (Date.now() - current.touched < idle && Date.now() - current.started < limit))
@@ -299,34 +302,39 @@ export function movieServer(options: Options) {
         task.cancelled = true
         if (!task.req.complete) task.req.destroy()
         else if (task.res.headersSent && !task.res.writableEnded) task.res.destroy()
-        await task.done
-        return send(res, current?.id === cmd.id ? 500 : 200, { ok: current?.id !== cmd.id })
+        const ok = await task.done
+        return send(res, ok ? 200 : 500, { ok })
       }
       if (busy) return send(res, 429)
       busy = true
-      let release!: () => void
+      let cleanupFailed = false
+      let release!: (ok: boolean) => void
       pending = {
         id: cmd.id,
         req,
         res,
         cancelled: false,
-        done: new Promise<void>((ok) => {
-          release = ok
+        done: new Promise<boolean>((resolve) => {
+          release = resolve
         }),
       }
       try {
         await handle(req, res, cmd)
       } catch (e) {
+        if (cmd.action === 'cancel') cleanupFailed = true
         send(
           res,
           e instanceof Problem ? e.code : (e as NodeJS.ErrnoException)?.code === 'ENOSPC' ? 507 : 500,
         )
       } finally {
         if (pending.cancelled && current?.id === cmd.id)
-          await clear(current).catch(() => console.error('Temporary file cleanup failed'))
+          await clear(current).catch(() => {
+            cleanupFailed = true
+            console.error('Temporary file cleanup failed')
+          })
         pending = undefined
         busy = false
-        release()
+        release(!cleanupFailed && current?.id !== cmd.id)
       }
     },
   )
