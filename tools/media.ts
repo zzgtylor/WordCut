@@ -6,7 +6,9 @@ import { createReadStream } from 'node:fs'
 import { lstat, link, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
+import { inputOptions, type MovieFormat } from './ffmpegInput'
 import { promisify } from 'node:util'
 import { createMixer } from '../src/mix'
 import type { Track } from '../src/project'
@@ -28,6 +30,7 @@ type Stream = {
   color_transfer?: string
   color_primaries?: string
   color_space?: string
+  sample_aspect_ratio?: string
   avg_frame_rate: string
   time_base: string
   duration: string
@@ -37,14 +40,13 @@ type Stream = {
   disposition?: { attached_pic?: number }
   side_data_list?: { rotation?: number }[]
 }
-async function probe(file: string) {
+export async function probe(file: string, format?: MovieFormat) {
   const { stdout } = await execute('ffprobe', [
     '-v',
     'error',
-    '-protocol_whitelist',
-    'file,pipe',
+    ...inputOptions(format),
     '-show_entries',
-    'stream=index,codec_type,width,height,color_transfer,color_primaries,color_space,avg_frame_rate,time_base,start_time,duration,sample_rate,channels:stream_disposition=attached_pic:stream_side_data=rotation:format=start_time,duration',
+    'stream=index,codec_type,width,height,sample_aspect_ratio,color_transfer,color_primaries,color_space,avg_frame_rate,time_base,start_time,duration,sample_rate,channels:stream_disposition=attached_pic:stream_side_data=rotation:format=start_time,duration',
     '-of',
     'json',
     file,
@@ -58,10 +60,16 @@ async function probe(file: string) {
   const rotation = picture?.side_data_list?.find((d) => d.rotation !== undefined)?.rotation ?? 0
   const swap = Math.abs(rotation) % 180 === 90
   const [num, den] = picture?.avg_frame_rate.split('/').map(Number) ?? [0, 1]
+  const [sw, sh] = picture?.sample_aspect_ratio?.split(':').map(Number) ?? []
+  const ratio = format && sw > 0 && sh > 0 ? sw / sh : 1
+  const display = Math.round((picture?.width ?? 0) * ratio)
+  if (format && (!picture || !display || !picture.height || !Number.isFinite(ratio) ||
+    picture.width * picture.height > 2304 * 1296 || Math.max(display, picture.height) > 4096 ||
+    raw.streams.length > 16 || audio.channels > 8 || num / den > 120)) throw Error('codec')
   const video = picture
     ? {
-        width: swap ? picture.height : picture.width,
-        height: swap ? picture.width : picture.height,
+        width: swap ? picture.height : display,
+        height: swap ? display : picture.height,
         fps: num / den || 30,
       }
     : undefined
@@ -84,18 +92,18 @@ async function probe(file: string) {
     },
   }
 }
-async function identify(path: string) {
+async function identify(path: string, format?: MovieFormat) {
   const file = resolve(path)
   const h = createHash('sha256')
   for await (const chunk of createReadStream(file)) h.update(chunk)
   const sha256 = h.digest('hex')
-  const result = await probe(file)
-  return { ...result, metadata: { ...result.metadata, sha256 } }
+  const result = await probe(file, format)
+  return { ...result, format, metadata: { ...result.metadata, sha256 } }
 }
 type Original = Awaited<ReturnType<typeof identify>>
-async function originals(paths: string[], refs?: { sha256?: string; duration?: number }[]) {
+async function originals(paths: string[], refs?: { sha256?: string; duration?: number }[], format?: MovieFormat) {
   const files: Original[] = []
-  for (const path of paths) files.push(await identify(path))
+  for (const path of paths) files.push(await identify(path, format))
   if (!refs) return files
   const used = new Set<string>()
   const matching = refs.map((ref) => {
@@ -141,7 +149,7 @@ export async function markVoices(job: Job, paths: string[]): Promise<Job> {
   const files = (project.assets as { sha256: string }[]).map((asset) =>
     all.find((f) => f.metadata.sha256 === asset.sha256)!,
   )
-  const sources = files.map((f) => decodeSound(f.file, f.audio.index, f.metadata.duration))
+  const sources = files.map((f) => decodeSound(f.file, f.audio.index, f.metadata.duration, f.format))
   try {
     const tracks = sources.map((s) => ({ buffer: remembered(s), duration: s.duration }) as Track)
     project.tokens = await inspectGaps(project.tokens, renderTrack(tracks, project.sequence).buffer)
@@ -193,6 +201,7 @@ async function constrainPictures(files: Original[], clips: Clip[], video: Pictur
       source.picture.time_base,
       picture.end,
       group.flatMap((c) => [c.kept.start, c.kept.end, sample(c)]),
+      source.format,
     )
     for (const clip of group) {
       const { kept, offset, frames } = clip
@@ -225,8 +234,8 @@ async function constrainPictures(files: Original[], clips: Clip[], video: Pictur
 
 // Decode bounded batches. Every input seeks independently, so a late cut does
 // not require buffering the preceding hours or decoding intervening speech.
-async function renderPictures(files: Original[], clips: Clip[], video: Picture, output: string) {
-  const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-n', '-filter_complex_threads', '2']
+async function renderPictures(files: Original[], clips: Clip[], video: Picture, output: string, profile?: MovieProfile, elapsed = 0, total = 1) {
+  const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-n', '-filter_complex_threads', profile ? '1' : '2']
   const filters: string[] = [],
     labels: string[] = []
   for (const [i, clip] of clips.entries()) {
@@ -234,8 +243,7 @@ async function renderPictures(files: Original[], clips: Clip[], video: Picture, 
     args.push(
       '-threads',
       '1',
-      '-protocol_whitelist',
-      'file,pipe',
+      ...inputOptions(file.format),
       '-ss',
       seconds(clip.seek),
       '-t',
@@ -263,10 +271,11 @@ async function renderPictures(files: Original[], clips: Clip[], video: Picture, 
       // first decoded frame, including clips shorter than one input frame.
       const until = seconds(clip.until - clip.seek)
       const pts = `if(eq(N,0),${delay}/TB,max(${delay}/TB,PTS+${phase}/TB))`
+      const fit = profile ? '' : ':force_original_aspect_ratio=decrease:force_divisible_by=2'
       const tone = hdr(file.picture) ? toSDR : ''
       const color = video.rec709 ? ':out_color_matrix=bt709:out_range=tv' : ''
       filters.push(
-        `[${i}:${file.picture.index}]trim=end=${until},setpts='${pts}',${tone}scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2${color},setsar=1,format=yuv420p[fg${i}]`,
+        `[${i}:${file.picture.index}]trim=end=${until},setpts='${pts}',${tone}scale=${width}:${height}${fit}${color},setsar=1,format=yuv420p[fg${i}]`,
       )
       // The last packet can outlive the decoder. Hold only until the
       // measured picture end. Keep uncovered audio on the black background.
@@ -300,11 +309,12 @@ async function renderPictures(files: Original[], clips: Clip[], video: Picture, 
     '-c:v',
     'libx264',
     '-threads',
-    '2',
+    profile ? '1' : '2',
     '-preset',
-    'veryfast',
+    profile ? 'ultrafast' : 'veryfast',
     '-crf',
-    '18',
+    profile ? '25' : '18',
+    ...(profile ? ['-maxrate', profile.resolution === 480 ? '900k' : '1500k', '-bufsize', '1800k'] : []),
     '-pix_fmt',
     'yuv420p',
     ...(video.rec709
@@ -314,7 +324,22 @@ async function renderPictures(files: Original[], clips: Clip[], video: Picture, 
     output,
   )
   try {
-    await execute('ffmpeg', args)
+    if (profile) {
+      const task = spawn('ffmpeg', ['-nostats', '-stats_period', '2', '-progress', 'pipe:1', ...args], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let issue = ''
+      task.stderr.on('data', (text) => { issue = (issue + text).slice(-2000) })
+      createInterface({ input: task.stdout }).on('line', (line) => {
+        if (!line.startsWith('out_time_us=')) return
+        const at = Number(line.slice(12)) / 1e6
+        if (Number.isFinite(at)) profile.progress(.05 + .73 * Math.min(1, (elapsed + at) / total))
+      })
+      await new Promise<void>((ok, reject) => {
+        task.once('error', reject)
+        task.once('close', code => code === 0 ? ok() : reject(Error(issue || 'render')))
+      })
+    } else await execute('ffmpeg', args)
   } catch (error) {
     if (
       clips.some((c) => hdr(files[c.asset].picture)) &&
@@ -329,7 +354,7 @@ async function renderPictures(files: Original[], clips: Clip[], video: Picture, 
 }
 /** The same mixer as in Studio. FFmpeg only decodes and encodes. */
 async function soundtrack(files: Original[], { sequence, tokens }: CutPlan, clean: boolean) {
-  const sources = files.map((f) => decodeSound(f.file, f.audio.index, f.metadata.duration))
+  const sources = files.map((f) => decodeSound(f.file, f.audio.index, f.metadata.duration, f.format))
   const close = () => sources.forEach((s) => s.dispose?.())
   const tracks = sources.map(
     (source) => ({ buffer: clean ? remembered(source) : source, duration: source.duration }) as Track,
@@ -362,11 +387,12 @@ function encoding(out: string) {
   }
 }
 
+type MovieProfile = { format: MovieFormat; resolution: 480 | 720; progress: (fraction: number) => void }
 export async function render(
   job: Job,
   paths: string[],
   out: string,
-  { fps, clean = false }: { fps?: number; clean?: boolean } = {},
+  { fps, clean = false, movie }: { fps?: number; clean?: boolean; movie?: MovieProfile } = {},
 ) {
   const target = resolve(out),
     ext = extname(out).toLowerCase()
@@ -382,7 +408,7 @@ export async function render(
   )
     throw new Error('Output already exists')
   const result = plan(job)
-  const files = await originals(paths, job.sources)
+  const files = await originals(paths, job.sources, movie?.format)
   const picture = files.find((f) => f.metadata.video)?.metadata.video
   const pictures = new Set(result.clips.map((c) => files[c.asset].picture).filter(Boolean))
   const rec709 =
@@ -392,7 +418,11 @@ export async function render(
         (p) => p?.color_transfer === 'bt709' && p.color_primaries === 'bt709' && p.color_space === 'bt709',
       ))
   if (ext === '.mp4' && !picture) throw new Error('MP4 needs a video source')
-  const requested = fps ?? picture?.fps ?? 30
+  const requested = movie ? Math.min(picture?.fps ?? 30, 30) : fps ?? picture?.fps ?? 30
+  const scale = movie && picture
+    ? Math.min(1, movie.resolution / Math.min(picture.width, picture.height),
+        Math.floor(movie.resolution * 16 / 9 / 2) * 2 / Math.max(picture.width, picture.height))
+    : 1
   if (ext === '.mp4' && !(requested >= 1 && requested <= 240))
     throw new Error('Choose a frame rate between 1 and 240')
   const rate = recordingRate(requested)
@@ -400,8 +430,8 @@ export async function render(
     ext === '.mp4' && picture
       ? {
           rec709,
-          width: even(picture.width),
-          height: even(picture.height),
+          width: even(picture.width * scale),
+          height: even(picture.height * scale),
           rate,
           fps: rate.numerator / rate.denominator,
         }
@@ -448,9 +478,11 @@ export async function render(
       }
       await constrainPictures(files, visible, video, cuts.length > 0)
     }
-    for (let start = 0; start < visible.length; start += 12) {
+    const batch = movie ? 1 : 12
+    movie?.progress(.05)
+    for (let start = 0; start < visible.length; start += batch) {
       const name = 'part' + start + '.mkv'
-      await renderPictures(files, visible.slice(start, start + 12), video!, join(dir, name))
+      await renderPictures(files, visible.slice(start, start + batch), video!, join(dir, name), movie, visible[start].offset, result.duration)
       parts.push(name)
     }
     const args: string[] = []
@@ -463,10 +495,10 @@ export async function render(
         `setts=ts=N/(${video.fps}*TB):duration=1/(${video.fps}*TB)`,
       )
     }
-    args.push('-map', '0:a', ...encoding(output), ...stripTags, output)
+    args.push('-map', '0:a', ...encoding(output).map(x => movie && x === '192k' ? '128k' : x), ...stripTags, output)
     const { mix, noisy, close } = await soundtrack(files, result, clean)
     try {
-      await encodeSound(mix, args)
+      await encodeSound(mix, args, movie ? n => movie.progress(.78 + .2 * n) : undefined)
     } finally {
       close()
     }
