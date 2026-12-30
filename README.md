@@ -6,7 +6,7 @@
 
 **[Open WordCut ↗](https://wordcut-studio-an7.pages.dev/)** · [Backup site](https://zzgtylor.github.io/WordCut/) · [Offline](./docs/hosting.md) · [Listen to a real voice](https://zzgtylor.github.io/WordCut/voice/) · [Watch before & after](https://zzgtylor.github.io/WordCut/examples/) · [Give feedback](https://wordcut-studio-an7.pages.dev/feedback) · [中文说明](#中文说明)
 
-[Developer toolkit](./docs/developers.md) · [v0.8.1 changes](./CHANGELOG.md) · [Downloads](https://github.com/zzgtylor/WordCut/releases/latest) · [MP3 recovery](./docs/v0.4.1.md) · [Run locally](#run-locally) · [Compare editors](./docs/comparison.md) · [Test results](./docs/benchmarks.md) · [Roadmap](./ROADMAP.md) · [Contribute](./CONTRIBUTING.md)
+[Developer toolkit](./docs/developers.md) · [v0.9.0 changes](./CHANGELOG.md) · [Downloads](https://github.com/zzgtylor/WordCut/releases/latest) · [MP3 recovery](./docs/v0.4.1.md) · [Run locally](#run-locally) · [Compare editors](./docs/comparison.md) · [Test results](./docs/benchmarks.md) · [Roadmap](./ROADMAP.md) · [Contribute](./CONTRIBUTING.md)
 
 [![In 15 seconds, watch a false start disappear, three pauses shrink and the edited captions export to SRT.](./docs/wordcut-15s.gif)](https://zzgtylor.github.io/WordCut/)
 
@@ -16,9 +16,13 @@
 
 ## Installable workspace
 
-Use **⌘K** or **Ctrl+K** to find a command or jump to a time. Press **M** for chapters, keep up to ten local versions and export the retained transcript, captions and chapters together. Open **Install** to set up offline editing.
+Try **Select a sample** on the demo. **Cut** removes the selected words and the matching media. **Correct** changes the text only. Listen with **Review cuts** and undo with **⌘Z** or **Ctrl+Z**.
 
-The [private cloud build](./docs/cloud-workspace.md#english) can transcribe an hour-long video in audio windows. Edit the transcript in Word or in the browser, then confirm a separate Railway upload to export one MP4. Cloudflare handles short jobs and optional encrypted 24-hour transfers. The public editor above runs on your device.
+- Press **⌘K** or **Ctrl+K** to find a command. Enter `01:20` to jump to the edited time, `@word` to search the transcript or `#title` to find a chapter.
+- Press **M** to mark a chapter. Use **Saved versions** to keep up to ten cuts in a device draft. You can undo a restore.
+- Choose **Export → Transcript & captions ZIP** for the retained text, SRT, WebVTT and any chapters. Use **Export → JSON** for a private project backup that can include deleted words and earlier versions.
+
+Choose **Install** to open WordCut in its own window. [Enable offline editing or download the full editor with models](./docs/hosting.md#offline). The public editor processes media on your device by default. Optional Gemini features require your own key and confirmation. [Self-hosted cloud processing and temporary encrypted drafts](./docs/cloud-workspace.md#english) require a separate deployment and access code.
 
 ## Edit in Microsoft Word
 
@@ -108,6 +112,7 @@ On your own recording, **Find retakes locally** identifies repeated phrases and 
 | FCP 7 XML | Separate interchange file for [Premiere](https://helpx.adobe.com/premiere/desktop/organize-media/import-files/migrate-from-final-cut-pro-x.html). |
 | [Word .docx](./docs/word.md) | A timed review copy. Edit it in Microsoft Word and bring it back to the same project. |
 | TXT / Show notes | Clean transcript or a timestamped chapter list. |
+| Transcript & captions ZIP | Retained text, SRT, WebVTT and optional chapter times. It excludes the recordings and project history. |
 | JSON | An edit backup including deletions, timings, source hashes and sequence order. Keep every original file alongside it, or include them in one `.wordcut.zip` package. |
 
 ### Export a finished MP4
@@ -126,7 +131,7 @@ For XML, check the detected frame rate and enter the original file’s absolute 
 
 ## Storage and privacy
 
-The Studio preview reads EDL v1–v5. Simple edits use v2, first-minute previews use v3 and recovered projects can use v4. Rearranged or joined projects use **v5**. Reopen v5 in this preview with the original files. Use the preview to retain fine trims and other new edit metadata. [Recover an older MP3 project](./docs/v0.4.1.md#recover-an-older-mp3-edit).
+WordCut reads EDL versions 1 through 5. Simple edits use v2, first-minute previews use v3 and recovered projects can use v4. Rearranged or joined projects use **v5**. Reopen the project with the original files. Keep a separate backup before upgrading. Older editors can lose chapter marks and saved versions. [Recover an older MP3 project](./docs/v0.4.1.md#recover-an-older-mp3-edit).
 
 Local editing and Word import run in the browser. The [main site](./docs/hosting.md) also offers voluntary feedback. Its counter receives only the fixed choices you submit and the app version. IndexedDB normally stores media, transcripts, edits and up to 100 undo steps on this device. If you see **Edits saved**, the browser could only cache some or none of the media. Keep every original. After reload, choose the originals in **Drafts**. WordCut verifies their size and SHA-256. The same step restores your edits if the browser has cleared the cached media. With enough free space, WordCut keeps the chosen originals so you are not asked again. **Drafts** shows the estimated space left and whether the browser may clear drafts by itself. If saving times out, back up JSON before refreshing. Saving a JSON file leaves the draft status unchanged.
 
@@ -217,7 +222,7 @@ Can you test a short timeline in your video editor, or share a case where a fill
 
 > **[第一次剪辑、口播粗剪与 MCP 教程](./docs/learn.md#中文)** · [工作室指南](./docs/studio-preview.md#中文) · 打开浏览器里的示例，选中一句话按退格键，或用「重排段落」把结论移到开头。按 ⌘Z 或 Ctrl+Z 可以撤销。
 
-[使用反馈](https://wordcut-studio-an7.pages.dev/feedback) · [查看 v0.8.1 更新](./CHANGELOG.md#中文) · [下载开发包和格式规范](https://github.com/zzgtylor/WordCut/releases/latest) · 选中几个词按回车即可改字，拖动选区可移动对应音视频。一整句只有一个时间戳时，先点「逐字对齐」试听分界，再删字。剪完点「复核剪口」连播检查。[查看操作步骤](./docs/studio-preview.md#精剪一句话)。锁图标表示重叠发言共用音轨，文稿与字幕会保留双方内容。
+[使用反馈](https://wordcut-studio-an7.pages.dev/feedback) · [查看 v0.9.0 更新](./CHANGELOG.md#中文) · [下载开发包和格式规范](https://github.com/zzgtylor/WordCut/releases/latest) · 选中几个词按回车即可改字，拖动选区可移动对应音视频。一整句只有一个时间戳时，先点「逐字对齐」试听分界，再删字。剪完点「复核剪口」连播检查。[查看操作步骤](./docs/studio-preview.md#精剪一句话)。锁图标表示重叠发言共用音轨，文稿与字幕会保留双方内容。
 
 **像改 Word 文档一样剪音频和视频。** 删掉一句口误，把结论移到开头，再粘贴一段补录，声音和画面会跟着文稿走。默认在浏览器本地转写，无需注册、填写密钥或上传素材。试听粗剪后，可以直接导出 MP4、音频或字幕。原文件保持完整。
 
@@ -227,9 +232,13 @@ Can you test a short timeline in your video editor, or share a case where a fill
 
 ### 可安装的工作台
 
-按 **⌘K** 或 **Ctrl+K** 搜索命令、跳到指定时间，按 **M** 管理章节。每份本机草稿可保留 10 个命名版本，剪完可把保留的文字、字幕和章节一起打包。点「安装」可配置离线编辑。
+第一次打开示例，点「试选一处」。选中后点「删除」，对应的音视频会一起剪掉。点「校正」只改文字。用「复核剪口」试听，按 **⌘Z** 或 **Ctrl+Z** 撤销。
 
-[私人云端版](./docs/cloud-workspace.md#中文)支持一小时以上的视频。把音频分段交给 Cloudflare 转写，在 Word 或浏览器中删改文稿，确认后由 Railway 合成一个 MP4。短片和可选的 24 小时加密草稿仍由 Cloudflare 处理。上方公开链接提供本机编辑。
+- 按 **⌘K** 或 **Ctrl+K** 查找命令。输入 `01:20` 跳到成片时间，输入 `@关键词` 搜索文稿，输入 `#标题` 查找章节。
+- 按 **M** 标记章节。在「历史版本」里为同一份本机草稿保存最多 10 个版本，恢复后也能撤销。
+- 用「导出 → 文稿与字幕 ZIP」交付保留的文字、SRT、WebVTT 和章节。用「导出 → JSON」备份工程。工程里可能包含已删文字和历史版本，请妥善保管。
+
+点「安装」可在独立窗口中使用字剪。[启用离线编辑或下载含模型的完整离线包](./docs/hosting.md#中文)。公开站默认在你的设备上处理音视频。可选的 Gemini 功能需要自备密钥并确认发送。[云端转写、渲染和临时加密草稿](./docs/cloud-workspace.md#中文)需要单独部署和授权。
 
 ### 直接用 Microsoft Word 剪辑
 
@@ -275,7 +284,7 @@ Can you test a short timeline in your video editor, or share a case where a fill
 1. 拖选一段口误，按 **Backspace** 删除，再选中删除线文字按同一个键即可恢复。按 **空格** 试听，按 **⌘ / Ctrl + Z** 撤销。
 2. 「缩短停顿」默认将超过 0.8 秒且不超过 5 秒的空白压到 0.3 秒，可改为 0.25 或 0.2 秒。更长、识别时间有冲突或检测到明显声音的空白，请逐段试听并勾选。点击已缩短的停顿可单独还原。批量删语气词默认只选呃、额、嗯、um、uh，并保护独立应答和粤语否定词。就是、然后、那个需要手动勾选。
 3. 点击说话人姓名即可批量改名，导出的净稿和字幕会同步更新。「原音」与「剪辑版」可以随时对听，下方波形按当前素材顺序显示。
-4. 未配置密钥时，点击「本地查找重录」即可标出文稿里的重复片段。检查琥珀色虚线标记，采纳后才会剪掉。为自己的素材生成播客章节需要 Gemini 密钥。章节按剪辑后的时间轴排列，继续剪辑或刷新之前请先复制或保存为 TXT。
+4. 未配置密钥时，点击「本地查找重录」即可标出文稿里的重复片段。检查琥珀色虚线标记，采纳后才会剪掉。手动标记章节无需密钥。为自己的素材自动生成播客章节需要 Gemini 密钥。章节按剪辑后的时间轴排列，继续剪辑或刷新之前请先复制或保存为 TXT。
 
 ### 交付与备份
 
@@ -283,7 +292,7 @@ Can you test a short timeline in your video editor, or share a case where a fill
 - MP4 可以裁成 9:16、4:5、1:1 或 16:9，字幕有现成模板。裁切位置对整段视频生效，不会自动跟随人物。
 - 换电脑继续剪时，在「导出 → JSON」勾选「把原片一起打包」，再到另一台电脑的「导入」里选这个 `.wordcut.zip`。包里有完整原片和已删内容，请当作私人文件。
 - 直接导出的 MP4 采用最高 60 fps 的恒定帧率。需要在桌面软件里继续精剪时，可导出 FCPXML，Premiere 请另选 XML。请核对帧率，导入后按需重新链接原片。时间轴按恒定帧率、零起始时码处理，包含剪点。想保留相同的淡化效果，可将导出的 WAV 放在时间轴起点并静音原轨。变帧率、相机时码和不同剪辑软件版本都需要用短片复核。剪映专业版的时间轴直导尚未验证。
-- 草稿通常在当前浏览器中保存原片、文稿与最多 100 步撤销记录。看到「剪辑已保存」时，有原片尚未缓存，请保留所有原片，重开草稿时重新选择，编辑器会核对大小和 SHA-256。浏览器清掉原片缓存时也用同样方式恢复剪辑。空间充足时会重新存下选好的原片，下次不必再选。草稿箱会显示估计的剩余空间，以及浏览器是否可能自动清理。保存超时时结果尚未确认，请先备份 `.wordcut.json` 再刷新。关闭临时会话或跨设备前也要备份。JSON 含已删文字，不含媒体和密钥。常规项目用 v2，试剪用 v3，部分恢复过尾段的项目用 v4。重排和多素材工程使用 v5。请用本预览版打开 v5 和包含剪口微调的工程，保留每份原始素材。预览版兼容 v1 至 v4。
+- 草稿通常在当前浏览器中保存原片、文稿与最多 100 步撤销记录。看到「剪辑已保存」时，有原片尚未缓存，请保留所有原片，重开草稿时重新选择，编辑器会核对大小和 SHA-256。浏览器清掉原片缓存时也用同样方式恢复剪辑。空间充足时会重新存下选好的原片，下次不必再选。草稿箱会显示估计的剩余空间，以及浏览器是否可能自动清理。保存超时时结果尚未确认，请先备份 `.wordcut.json` 再刷新。关闭临时会话或跨设备前也要备份。JSON 含已删文字，不含媒体和密钥。常规项目用 v2，试剪用 v3，部分恢复过尾段的项目用 v4。重排和多素材工程使用 v5。当前版本兼容 v1 至 v5。请保留每份原始素材和升级前的备份，旧版可能丢失章节标记和历史版本。
 - 复制文稿仅包含保留词。保存失败时可取消切换、重试或导出当前修改的 JSON 备份。旧项目若少了 MP3 尾段，请参考 [0.4.1 恢复步骤](./docs/v0.4.1.md#旧版-mp3-项目恢复)。
 - 超过 0.4 秒的停顿可单独选择。保留词前最多保护 30 毫秒，剪口两侧各借最多 15 毫秒做等功率交叉淡化，剪在停顿里时最多 80 毫秒。末词距结尾超过 120 秒时，尾段会弹窗提示并锁定，请定位试听后单独补转写。
 - 大文件分段解码并流式计算 SHA-256。一小时以上的素材用 24 kHz 单声道试听，导出时可从兼容的单声道和双声道原片读取，面板会显示实际采样率和声道数。内存下载上限为 400 MB。大音频可直接写盘或暂存到浏览器，空间不足时可在「WAV → 导出范围」按顺序逐段下载。

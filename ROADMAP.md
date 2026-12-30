@@ -2,6 +2,10 @@
 
 [Try WordCut](https://wordcut-studio-an7.pages.dev/) · [Issues](https://github.com/zzgtylor/WordCut/issues) · [Discussions](https://github.com/zzgtylor/WordCut/discussions) · [How to contribute](./CONTRIBUTING.md)
 
+## In v0.9.0
+
+[Open the workspace](https://wordcut-studio-an7.pages.dev/) and try a Word edit. Save a version before you change a paragraph. Restore it, listen at the join and export the transcript with chapters. We need reports from editors using their own recordings, especially on phones and in longer interviews. [Share the outcome](https://wordcut-studio-an7.pages.dev/feedback) without uploading the recording.
+
 ## In v0.8.1
 
 Delete a phrase and compare the pause with **Auto-tighten pauses** on and off. Try a [Word edit](./docs/word.md) with a line that includes a breath. We especially want to know when the shortened pause feels rushed. The [benchmark notes](./docs/benchmarks.md#pause-checks) describe the recordings and limits of our tests.
@@ -47,6 +51,8 @@ We prioritize loss of edits, incorrect timing, missing words and failed recovery
 Try [the blind listening page](https://zzgtylor.github.io/WordCut/listening.html) or pick a [good first issue](https://github.com/zzgtylor/WordCut/labels/good%20first%20issue). For larger ideas, describe the editing workflow in [Discussions](https://github.com/zzgtylor/WordCut/discussions). We use these results to choose changes. There is no fixed delivery date.
 
 ## 中文
+
+0.9.0 已开放可安装的文稿工作台。试试在改段落前保存一个版本，导回 Word 修改稿后复核剪口，再恢复版本并导出带章节的文稿。欢迎反馈手机和长访谈的实际结果，无需上传原片。
 
 0.8.1 支持删词后自动优化停顿。欢迎反馈哪些剪口听起来太急。0.8.0 可在 [Word 文档](./docs/word.md#中文)里删词和重排段落，导回试听后再剪辑。欢迎用[匿名反馈](https://wordcut-studio-an7.pages.dev/feedback)记录真机、长对话和桌面剪辑软件的结果。重复口误仍需听过后逐项选择。
 

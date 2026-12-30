@@ -4,6 +4,10 @@
 
 Give a reviewer a transcript while you keep the original video, recording and project on your computer. The reviewer only needs the Word document. You decide which changes reach the timeline.
 
+## Try a prepared revision
+
+Download the [audio examples](https://github.com/zzgtylor/WordCut/releases/download/v0.9.0/wordcut-word-demo-0.9.0.zip) or the [video example](https://github.com/zzgtylor/WordCut/releases/download/v0.9.0/wordcut-word-video-0.9.0.zip). Extract the ZIP. Start with the matching unedited demo for audio. For video, open `before.mp4` and `words.json` together. Go straight to **Edit in Word → Import edits** and choose `02-tracked.docx`. Listen before you apply. The included result shows the same edit.
+
 ## Try a 30-second edit
 
 1. Open the English demo in WordCut. Select **Edit in Word → Download .docx**. Leave this project open or save a project ZIP so you can return to this exact edit.
@@ -42,6 +46,8 @@ Save notes and highlights from the review window before applying. They remain in
 - The exported file contains the retained text, speaker labels, timings and a matching code. It excludes the media and previously cut words. Editing in Word may add author names, deleted passages, comments and revision history. Choose a local save location if the transcript is confidential. Share only with people authorized to see it. A project ZIP may contain the original media and every outtake.
 
 ## 中文
+
+下载[中英文音频示例](https://github.com/zzgtylor/WordCut/releases/download/v0.9.0/wordcut-word-demo-0.9.0.zip)或[视频示例](https://github.com/zzgtylor/WordCut/releases/download/v0.9.0/wordcut-word-video-0.9.0.zip)并解压。音频请打开相应语言的未剪辑示例，视频请一起导入 `before.mp4` 和 `words.json`。直接点「用 Word 剪辑 → 导入修改稿」，选择 `02-tracked.docx`。先试听，再应用。压缩包里也有剪后的文件供对照。
 
 删词时，WordCut 在本机检查同一位说话人前后两个保留词之间、紧邻本次删除的已标记停顿。默认合计超过 0.8 秒时，每处保留 0.3 秒。例如 1.19 秒的停顿缩到 0.30 秒，节省 0.89 秒。远处的停顿保持原样。
 
