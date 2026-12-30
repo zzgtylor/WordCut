@@ -149,7 +149,7 @@ test('the movie proxy only forwards permitted calls through an authenticated sam
       assert.equal(h.has('cookie'), false)
       assert.equal(h.has('origin'), false)
       assert.ok(h.get('authorization') && !h.get('authorization')!.includes(key))
-      assert.equal(init?.redirect, 'error')
+      assert.equal(init?.redirect, 'manual')
       return Response.json(
         { phase: 'rendering' },
         { headers: { 'Set-Cookie': 'bad', Location: 'https://example.org' } },
@@ -160,6 +160,29 @@ test('the movie proxy only forwards permitted calls through an authenticated sam
   assert.match(reply.headers.get('cache-control')!, /no-store/)
   assert.equal(reply.headers.has('location'), false)
   assert.equal(reply.headers.has('set-cookie'), false)
+})
+test('movie uploads never follow a redirect and preserve the upstream status on cleanup failure', async () => {
+  for (const status of [301, 302, 303, 307, 308, 404]) {
+    let calls = 0
+    let redirect: RequestRedirect | undefined
+    const response = await proxyMovie(action('push', new Blob(['one block'])), config, async (_, init) => {
+      calls++
+      redirect = init?.redirect
+      return new Response(
+        new ReadableStream({
+          cancel() {
+            if (status === 404) throw Error('connection already closed')
+          },
+        }),
+        { status, headers: { location: 'https://elsewhere.invalid/' } },
+      )
+    })
+    assert.equal(calls, 1)
+    assert.equal(redirect, 'manual')
+    assert.equal(response.status, status === 404 ? 404 : 502)
+    assert.equal(response.headers.has('location'), false)
+    assert.deepEqual(await response.json(), {})
+  }
 })
 test('the dedicated service resumes complete chunks, refuses parallel jobs and cleans up after download', async (t) => {
   const temp = await mkdtemp(join(tmpdir(), 'wordcut-service-test-'))

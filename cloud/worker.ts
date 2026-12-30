@@ -163,7 +163,7 @@ export default {
       // Never forward credentials, query strings or request headers, including the session cookie.
       const asset = await fetch('https://wordcut-studio-an7.pages.dev' + path, {
         method: req.method,
-        redirect: 'error',
+        redirect: 'manual',
       })
       if (!asset.ok || asset.headers.get('content-type')?.includes('text/html')) return response({}, 502)
       const headers = new Headers({

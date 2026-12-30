@@ -84,3 +84,32 @@ test('the independent host exposes neither unknown API routes nor arbitrary mode
   })
   assert.equal(await asset.text(), 'home')
 })
+
+test('approved model assets use Worker-compatible requests without redirects or credentials', async (t) => {
+  const path = '/ort/example.wasm'
+  const prop = '__WORDCUT_REMOTE_FILES__'
+  const saved = Object.getOwnPropertyDescriptor(globalThis, prop)
+  Object.defineProperty(globalThis, prop, { configurable: true, value: { [path]: 5 } })
+  t.after(() => {
+    if (saved) Object.defineProperty(globalThis, prop, saved)
+    else Reflect.deleteProperty(globalThis, prop)
+  })
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+    calls++
+    assert.equal(url, 'https://wordcut-studio-an7.pages.dev' + path)
+    assert.equal(options.redirect, 'manual')
+    assert.equal(options.headers, undefined)
+    if (calls === 1) return Response.redirect('https://elsewhere.invalid/', 307)
+    return new Response('model', { headers: { 'Content-Type': 'application/wasm' } })
+  })
+  const req = new Request('https://work.test' + path + '?private', { headers: { cookie: 'private' } })
+  const denied = await worker.fetch(req, {})
+  assert.equal(denied.status, 502)
+  assert.equal(denied.headers.has('location'), false)
+  assert.equal(calls, 1)
+  const asset = await worker.fetch(req, {})
+  assert.equal(await asset.text(), 'model')
+  assert.equal(asset.headers.get('content-type'), 'application/wasm')
+  assert.equal(calls, 2)
+})

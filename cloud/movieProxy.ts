@@ -66,7 +66,9 @@ export async function proxyMovie(req: Request, raw?: string, send: typeof fetch 
   try {
     const res = await send('https://' + host + '/job', {
       method: 'POST',
-      redirect: 'error',
+      // Workers reject the error mode at this compatibility date. Reject 3xx
+      // below without sending the signature or upload to a second origin.
+      redirect: 'manual',
       headers: {
         authorization,
         'x-wordcut-action': action,
@@ -77,12 +79,12 @@ export async function proxyMovie(req: Request, raw?: string, send: typeof fetch 
       ...(maximum ? { body: req.body, duplex: 'half' } : {}),
     })
     if (!res.ok) {
-      await res.body?.cancel()
+      await res.body?.cancel().catch(() => {})
       return fail([400, 404, 409, 413, 415, 422, 429, 503, 507].includes(res.status) ? res.status : 502)
     }
     const type = action === 'read' ? 'application/octet-stream' : 'application/json'
     if (res.status !== 200 || res.headers.get('content-type')?.split(';')[0] !== type) {
-      await res.body?.cancel()
+      await res.body?.cancel().catch(() => {})
       return fail(502)
     }
     return new Response(res.body, { headers: { ...headers, 'content-type': type } })
