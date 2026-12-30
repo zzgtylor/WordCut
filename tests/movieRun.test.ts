@@ -96,3 +96,19 @@ test(
     assert.equal((await post('cancel')).status, 200)
   },
 )
+
+test('the cloud deployment package contains only a runtime Dockerfile and a portable server', async (t) => {
+  const { execFileSync } = await import('node:child_process')
+  const { readFile } = await import('node:fs/promises')
+  const scratch = await mkdtemp(join(tmpdir(), 'wc-movie-package-'))
+  t.after(() => rm(scratch, { force: true, recursive: true }))
+  const out = join(scratch, 'release')
+  execFileSync(process.execPath, ['scripts/build-movie.mjs', out], {stdio: 'pipe'})
+  assert.deepEqual((await readdir(out)).sort(), ['Dockerfile', 'serve.mjs'])
+  const docker = await readFile(join(out, 'Dockerfile'), 'utf8')
+  assert.match(docker, /COPY --chown=node:node serve.mjs/)
+  assert.match(docker, /ffmpeg -version/)
+  assert.match(docker, /USER node/)
+  assert.doesNotMatch(docker, /npm install|npm ci|EXPOSE 80$/m)
+  execFileSync(process.execPath,['--check',join(out,'serve.mjs')])
+})
