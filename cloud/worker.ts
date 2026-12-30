@@ -1,3 +1,4 @@
+import { transcribe } from './speech'
 import { draftEndpoint, type DraftSpace } from './store'
 import { currentQuota } from './browser'
 import { JOB_SECONDS } from '../src/cloudProtocol'
@@ -57,7 +58,7 @@ export async function cloudGateway(req: Request, env: Bindings) {
   const action = pathname.slice('/api/cloud/'.length)
   if (
     pathname !== '/api/cloud/' + action ||
-    !['health', 'unlock', 'lock', 'session', 'run', 'quota', 'connect', 'drafts'].includes(action)
+    !['health', 'unlock', 'lock', 'session', 'run', 'quota', 'connect', 'drafts', 'speech'].includes(action)
   )
     return response({}, 404)
   const key = env.WORDCUT_ACCESS
@@ -65,7 +66,7 @@ export async function cloudGateway(req: Request, env: Bindings) {
   const ready = configured && !!env.BROWSER && !!env.AI
   if (action === 'health') return response({ studio: true, ready })
   if (!key || !configured) return response({}, 503)
-  if (action === 'unlock' || action === 'lock' || action === 'run') {
+  if (action === 'unlock' || action === 'lock' || action === 'run' || action === 'speech') {
     if (req.headers.get('origin') !== origin) return response({}, 403)
     if (action !== 'run' && req.method !== 'POST') return response({}, 405)
   }
@@ -129,6 +130,7 @@ export async function cloudGateway(req: Request, env: Bindings) {
   )
     return response({}, 401)
   if (action === 'drafts') return draftEndpoint(req, env.DRAFTS, key, origin)
+  if (action === 'speech') return transcribe(req, env.AI, response)
   if (action === 'quota') {
     if (req.method !== 'GET') return response({}, 405)
     if (!env.BROWSER) return response({}, 503)

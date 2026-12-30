@@ -6,7 +6,7 @@ import { pcm16, writeAudio } from './mix'
 export const wavBytes = (frames: number, channels: number) =>
   (channels > 2 ? 68 : 44) + frames * channels * 2
 
-function header(channels: number, rate: number, frameCount: number): ArrayBuffer {
+export function wavHeader(channels: number, rate: number, frameCount: number): ArrayBuffer {
   const extended = channels > 2
   const size = extended ? 68 : 44
   const stride = channels * 2
@@ -66,7 +66,7 @@ export async function encodeWav(
     )
       throw new RangeError(tr('导出分段超出范围。', 'Invalid WAV section.'))
     if (wavBytes(to - from, channels) > maximum) throw Error('limit')
-    await write(new Uint8Array(header(channels, mix.sampleRate, to - from)))
+    await write(new Uint8Array(wavHeader(channels, mix.sampleRate, to - from)))
     const block = Math.max(1, Math.floor(131072 / channels))
     for (let start = from; start < to; start += block) {
       const end = Math.min(to, start + block)

@@ -158,14 +158,15 @@ async function atomic(run: (jobs: IDBObjectStore, parts: IDBObjectStore) => void
 export async function openCheckpoint(
   hash: string,
   language: string,
-  model: LocalModel,
+  model: LocalModel | 'cloud-whisper-v3-turbo',
   start: number,
   end: number,
   speaker: string,
   signal?: AbortSignal,
 ) {
   if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error('Invalid media fingerprint')
-  const id = JSON.stringify([1, hash, language, model, models.models[model].revision, start, end])
+  const revision = model === 'cloud-whisper-v3-turbo' ? 'v1' : models.models[model].revision
+  const id = JSON.stringify([1, hash, language, model, revision, start, end])
   const owner = crypto.getRandomValues(new Uint32Array(4)).join('-')
   const range = (key: string) => IDBKeyRange.bound([key, 0], [key, Infinity])
   const words: Word[] = []
