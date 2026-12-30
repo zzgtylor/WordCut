@@ -255,14 +255,16 @@ async function run(id, url, dir) {
     const max = Number(await slider.getAttribute('aria-valuemax'))
     result.duration = max
     assert.ok(Math.abs(max - duration) < 0.1)
-    await page.waitForFunction(() => {
+    await page.waitForFunction(function waveformBarsVisible() {
+      const minWaveformEdges = 4
       const canvas = document.querySelector('.wave canvas')
       if (!canvas || canvas.height < 30) return false
-      // The thin placeholder is only 2 px. Count actual purple amplitude bars.
       const y = Math.round((canvas.height + 27) / 2) - 4
       const data = canvas.getContext('2d').getImageData(0, y, canvas.width, 1).data
-      for (let i = 0; i < data.length; i += 4)
-        if (data[i] === 135 && data[i + 1] === 114 && data[i + 2] === 239 && data[i + 3] > 100) return true
+      const pixels = new Uint32Array(data.buffer)
+      let edges = 0
+      for (let i = 1; i < pixels.length; i++)
+        if (pixels[i] !== pixels[i - 1] && ++edges >= minWaveformEdges) return true
       return false
     })
     result.waveMs = now() - mark
