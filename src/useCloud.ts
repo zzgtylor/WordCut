@@ -3,7 +3,7 @@ declare const __WORDCUT_CLOUD__: boolean
 
 export const cloudEnabled = typeof __WORDCUT_CLOUD__ !== 'undefined' && __WORDCUT_CLOUD__
 export type Connection = 'checking' | 'locked' | 'offline' | 'connected'
-type Session = { state: Connection; drafts: boolean }
+type Session = { state: Connection; drafts: boolean; longRender?: boolean }
 const locked: Session = { state: 'locked', drafts: false }
 const offline: Session = { state: 'offline', drafts: false }
 
@@ -23,7 +23,9 @@ async function request(action: 'session' | 'lock' | 'unlock', code?: string): Pr
     const data = await response.json()
     if (!data.ok) return offline
     if (action === 'unlock' || action === 'lock') return request('session')
-    return data.ready === true ? { state: 'connected', drafts: data.drafts === true } : offline
+    return data.ready === true
+      ? { state: 'connected', drafts: data.drafts === true, longRender: data.longRender === true }
+      : offline
   } catch {
     return offline
   }

@@ -44,6 +44,8 @@ import { cues } from './exports'
 import { SoundOptions } from './SoundOptions'
 import { mediaDuration } from './mediaDuration'
 import { DeliveryButton } from './DeliveryButton'
+import { chooseLong } from './longJob'
+import { isLongMovie, MovieDialog } from './MovieDialog'
 
 type Link = ReturnType<typeof useCloud>
 type Sound = { track: Track; tokens: Token[]; plan: Plan }
@@ -151,8 +153,8 @@ export function CloudSettings({
                   'Cloud options appear first. You confirm every upload.',
                 )
               : tr(
-                  '连接后，转写和成片导出都由 Cloudflare 处理。',
-                  'Use Cloudflare for transcription and media exports.',
+                  '连接后可用 Cloudflare 转写。长片可选 Render 导出，上传前需确认。',
+                  'Transcribe on Cloudflare. Optional long exports use Render with your confirmation.',
                 )}
           </p>
         </div>
@@ -162,8 +164,8 @@ export function CloudSettings({
           <Quota />
           <p className="wc-note">
             {tr(
-              '单次上传最多 64 MiB。单个原片和成片各限 5 分钟。处理窗口最长 120 秒，每次启动预留 125 秒。授权在这台设备保留 7 天。',
-              'Up to 64 MiB per upload. Each source and the finished cut can be up to 5 minutes. Jobs run for up to 120 s with a 125 s reserve. This device stays connected for 7 days.',
+              '上方为短片额度。长片转写按段发送音频，支持中断后续传。工作台授权在这台设备保留 7 天。',
+              'The allowance above covers short jobs. Longer recordings use resumable audio windows. This device stays connected for 7 days.',
             )}
           </p>
         </>
@@ -220,6 +222,11 @@ export function CloudSettings({
 
 function explanation(code: string) {
   switch (code) {
+    case 'speech-budget':
+      return tr(
+        '云端语音额度已到上限或请求过快。稍后重新选择同一原片和语言，继续已保存的进度。',
+        'Speech allowance or rate limit reached. Retry with the same file and language to resume saved progress.',
+      )
     case 'budget':
       return tr(
         '剩余额度不足以安全启动任务，UTC 零点重置。',
@@ -335,7 +342,13 @@ type JobProps = Sound & {
   done: () => void
   initialOptions?: CloudJobInitialOptions
 }
-export function CloudJob({
+export function CloudJob(props: JobProps) {
+  if (!props.importing && isLongMovie(props.track, props.plan.total))
+    return <MovieDialog {...props} explain={explanation} stage={(s) => stageLabel(s, false)} />
+  return <StandardJob {...props} />
+}
+
+function StandardJob({
   cloud,
   source,
   importing,
@@ -349,9 +362,7 @@ export function CloudJob({
   initialOptions,
 }: JobProps) {
   const [file, choose] = useState<File | undefined>(source)
-  const [format, setFormat] = useState<RenderType>(
-    initialOptions?.format ?? (track.video ? 'mp4' : 'wav'),
-  )
+  const [format, setFormat] = useState<RenderType>(initialOptions?.format ?? (track.video ? 'mp4' : 'wav'))
   const [resolution, setResolution] = useState<480 | 720 | 1080>(initialOptions?.resolution ?? 720)
   const [framing, setFraming] = useState<Framing>(initialOptions?.framing ?? wholePicture)
   const [cleanup, setCleanup] = useState<Cleanup>(
@@ -382,7 +393,8 @@ export function CloudJob({
     () => (!importing && format === 'mp4' && framed ? videoSettings(framed, resolution) : undefined),
     [importing, format, framed, resolution],
   )
-  const axis = !importing && format === 'mp4' && track.video ? cropAxis(track.video, framing.shape) : undefined
+  const axis =
+    !importing && format === 'mp4' && track.video ? cropAxis(track.video, framing.shape) : undefined
   const upright = !!mp4Settings && mp4Settings.height > 1.6 * mp4Settings.width
   const style = useMemo(
     (): CloudCaptionStyle => ({
@@ -395,8 +407,19 @@ export function CloudJob({
   const wantBurn = !importing && format === 'mp4' && !!track.video && burn && timed.length > 0
   const needsConsent = wantBurn && !captionConsent
   const hasOriginalAudio = useMemo(() => !!qualityFor(track), [track])
-  const { input, previewBytes, problem: invalid, estimate } = useMemo(() => {
-    if (importing && !file) return {}
+  const candidate = importing ? file : undefined
+  const [metadata, setMetadata] = useState<{ file: File; seconds?: number }>()
+  // Guard even the render before the effect starts. A replacement can have the same filename.
+  const probing = !!candidate && metadata?.file !== candidate
+  const seconds = candidate && !probing ? metadata?.seconds : undefined
+  const long = !!candidate && !probing && chooseLong(candidate.size, seconds)
+  const {
+    input,
+    previewBytes,
+    problem: invalid,
+    estimate,
+  } = useMemo(() => {
+    if (importing && (!file || long || probing)) return {}
     try {
       if (!importing && plan.total > MEDIA_SECONDS) throw Error('duration')
       const baseOptions = {
@@ -433,6 +456,8 @@ export function CloudJob({
       return { problem: explanation(e instanceof Error ? e.message : '') }
     }
   }, [
+    long,
+    probing,
     captionConsent,
     cleanup,
     file,
@@ -449,18 +474,7 @@ export function CloudJob({
     track,
     wantBurn,
   ])
-  const candidate = importing && input ? file : undefined
-  const [metadata, setMetadata] = useState<{ file: File; seconds?: number }>()
-  // Guard even the render before the effect starts. A replacement can have the same filename.
-  const probing = !!candidate && metadata?.file !== candidate
-  const seconds = candidate && !probing ? metadata?.seconds : undefined
-  const tooLong = seconds !== undefined && seconds > MEDIA_SECONDS
-  const problem = tooLong
-    ? tr(
-        '原片超过 5 分钟，未上传。请先截短素材，或选择本机处理。',
-        'Longer than 5 minutes. Nothing was uploaded. Trim the source or use this device.',
-      )
-    : invalid
+  const problem = invalid
   useEffect(() => {
     if (!candidate) return
     const ac = new AbortController()
@@ -471,16 +485,14 @@ export function CloudJob({
     return () => ac.abort()
   }, [candidate])
   const bytes =
-    input?.files.reduce((sum, f) => sum + f.size, 0) ??
-    previewBytes ??
-    (importing ? (file?.size ?? 0) : 0)
+    input?.files.reduce((sum, f) => sum + f.size, 0) ?? previewBytes ?? (importing ? (file?.size ?? 0) : 0)
   useEffect(() => () => running.current?.abort(), [])
   const cancel = () => {
     running.current?.abort()
     close()
   }
   async function run() {
-    if (running.current || !input || probing || problem || needsConsent) return
+    if (running.current || (!input && !long) || probing || problem || needsConsent) return
     setError('')
     setProgress({ stage: 'connecting' })
     const ac = (running.current = new AbortController())
@@ -489,6 +501,28 @@ export function CloudJob({
     try {
       signal.throwIfAborted()
       if ((await cloud.access()) !== 'connected') throw Error('locked')
+      if (long && file) {
+        const { openLong } = await import('./longSpeech')
+        const { clear, ...opened } = await openLong(file, lang, signal, (step) => {
+          if (!signal.aborted) {
+            setProgress(step)
+            if (step.stage === 'processing' && step.fraction === 1) setChecking(true)
+          }
+        })
+        project = opened
+        signal.throwIfAborted()
+        load(
+          project,
+          tr(
+            '长片已转写。点文字试听，选中后删除即可剪片。',
+            'Transcript ready. Select and delete words to cut the recording.',
+          ),
+        )
+        project = undefined
+        void clear?.().catch(() => {})
+        return
+      }
+      if (!input) throw Error('protocol')
       const result = await runCloud(input, signal, setProgress)
       signal.throwIfAborted()
       if ('transcript' in result && file) {
@@ -505,7 +539,14 @@ export function CloudJob({
       } else throw Error('protocol')
     } catch (e) {
       if (!signal.aborted) {
-        setError(explanation(e instanceof Error ? e.message : ''))
+        setError(
+          long && e instanceof Error && e.message === 'network'
+            ? tr(
+                '转写中断。重新选择同一原片和语言，可从保存的位置继续。',
+                'Transcription interrupted. Retry with the same file and language to resume saved progress.',
+              )
+            : explanation(e instanceof Error ? e.message : ''),
+        )
         setProgress(undefined)
         setChecking(false)
         recheck((n) => n + 1)
@@ -534,7 +575,16 @@ export function CloudJob({
       className="wc-dialog cloud-job"
       close={cancel}
     >
-      <Quota revision={revision} />
+      {long ? (
+        <div className="wc-quota">
+          <span>
+            <Cloud size={16} /> Cloudflare
+          </span>
+          <span>{tr('长片 · 分段转写', 'Long recording · audio only')}</span>
+        </div>
+      ) : (
+        <Quota revision={revision} />
+      )}
       {importing ? (
         <div className="wc-stack">
           <label className="wc-media">
@@ -551,12 +601,14 @@ export function CloudJob({
             <strong>{file?.name || tr('选择录音或视频', 'Choose audio or video')}</strong>
             <span aria-live="polite">
               {!file
-                ? tr('最长 5 分钟 · 最大 64 MiB', 'Up to 5 minutes · 64 MiB')
+                ? tr('支持一小时以上录音和视频', 'Recordings and videos over an hour supported')
                 : (probing
                     ? tr('正在读取时长…', 'Checking duration…')
                     : seconds !== undefined
                       ? fmt(seconds, true)
-                      : tr('最长 5 分钟', 'Up to 5 minutes')) + ' · ' + size(bytes)}
+                      : tr('按段读取', 'Read in sections')) +
+                  ' · ' +
+                  size(bytes)}
             </span>
           </label>
           <label className="wc-setting">
@@ -779,28 +831,33 @@ export function CloudJob({
           <DeliveryButton track={track} tokens={tokens} plan={plan} disabled={busy} onError={setError} />
           <p className="wc-note">
             {tr(
-              'HDR 10 位硬件编码、烧录说话人姓名、FCPXML / Premiere XML 时间轴、Word 文档及超 5 分钟或 64 MiB 的素材需使用本机硬件或本地路径，可点下方「更多导出选项」一键切回本机导出。',
-              'HDR 10-bit hardware encoding, speaker-name caption burn-in, FCPXML / Premiere XML timelines, Word (.docx) files, and clips over 5 min or 64 MiB use local hardware or local file paths — click More export options below to switch to device export in one click.',
+              'HDR、说话人字幕、XML 时间轴和 Word 文档可在「更多导出选项」中找到。',
+              'Find HDR, speaker-name captions, XML timelines and Word documents under More export options.',
             )}
           </p>
         </>
       )}
       <p className="wc-note">
         <LockKeyhole size={14} />{' '}
-        {importing
+        {long
           ? tr(
-              '将原片发送至 Cloudflare 转写。处理会话结束即释放，工程保存在此设备。',
-              'Send the original to Cloudflare for transcription. WordCut releases the session after processing and keeps your draft on this device.',
+              '只把音频分段发送至 Cloudflare，视频画面留在本机。中断后选择相同原片和语言可续传。浏览器可保存最多 7 天的转写进度，请保留原片。',
+              'Send audio only to Cloudflare. Video stays on this device. Keep your original. This browser can save progress for up to 7 days. Use the same file and language to resume.',
             )
-          : wantBurn && captionConsent
+          : importing
             ? tr(
-                '上传所需原片（含已剪内容）、剪辑时间和已确认保留的字幕文字（不含已删内容与姓名）。Cloudflare 生成成片后释放会话。',
-                'Send originals (including cut material), timings, and consented retained caption text (without deleted words or speaker names) to Cloudflare. WordCut releases the processing session after rendering.',
+                '将原片发送至 Cloudflare 转写。处理会话结束即释放，工程保存在此设备。',
+                'Send the original to Cloudflare for transcription. WordCut releases the session after processing and keeps your draft on this device.',
               )
-            : tr(
-                '上传所需原片（含已剪内容）和剪辑时间，默认剥离全部文字与姓名。Cloudflare 生成成片后释放会话。',
-                'Send originals, including cut material, and timings to Cloudflare with all transcript text and speaker names stripped by default. WordCut releases the processing session after rendering.',
-              )}
+            : wantBurn && captionConsent
+              ? tr(
+                  '上传所需原片（含已剪内容）、剪辑时间和已确认保留的字幕文字（不含已删内容与姓名）。Cloudflare 生成成片后释放会话。',
+                  'Send originals (including cut material), timings, and consented retained caption text (without deleted words or speaker names) to Cloudflare. WordCut releases the processing session after rendering.',
+                )
+              : tr(
+                  '上传所需原片（含已剪内容）和剪辑时间，默认剥离全部文字与姓名。Cloudflare 生成成片后释放会话。',
+                  'Send originals, including cut material, and timings to Cloudflare with all transcript text and speaker names stripped by default. WordCut releases the processing session after rendering.',
+                )}
       </p>
       {(error || problem) && (
         <p role="alert" className="wc-error">
@@ -830,7 +887,9 @@ export function CloudJob({
           </button>
           <button
             className="btn primary"
-            disabled={!input || probing || !!problem || (!importing && !plan.total) || needsConsent}
+            disabled={
+              (!input && !long) || probing || !!problem || (!importing && !plan.total) || needsConsent
+            }
             onClick={run}
           >
             <CloudUpload size={16} />

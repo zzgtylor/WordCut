@@ -440,7 +440,7 @@ test('explicit cloud transcription, encrypted handoff and deletion preserve the 
   expect(tasks).toEqual(['transcribe', 'render'])
 })
 
-test('a known long source is blocked locally before the transfer and replacing it clears the warning', async ({
+test('a known long source offers audio-only windows before consent and switches back on replacement', async ({
   page,
 }) => {
   const jobs: string[] = []
@@ -463,10 +463,12 @@ test('a known long source is blocked locally before the transfer and replacing i
   const picker = dialog.locator('input[type=file]')
   const upload = button(page, 'Upload & transcribe')
   await picker.setInputFiles({ name: 'speech.wav', mimeType: 'audio/wav', buffer: silence(301) })
-  await expect(dialog.getByRole('alert')).toContainText('5 minutes')
+  await expect(dialog).toContainText('audio only')
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
   await expect(dialog).toContainText('05:01')
-  await expect(upload).toBeDisabled()
+  await expect(upload).toBeEnabled()
   await picker.setInputFiles({ name: 'speech.wav', mimeType: 'audio/wav', buffer: silence(300) })
+  await expect(dialog).not.toContainText('audio only')
   await expect(upload).toBeEnabled()
   await expect(dialog).toContainText('05:00')
   await expect(dialog.getByRole('alert')).toHaveCount(0)
@@ -693,3 +695,51 @@ for (const action of ['discard', 'backup']) {
     }
   })
 }
+
+test('a long import retries only the failed speech window and reaches the final minute', async ({
+  page,
+}) => {
+  let calls = 0
+  const jobs: string[] = []
+  await page.route('**/api/cloud/**', async (route) => {
+    const q = route.request(),
+      path = new URL(q.url()).pathname
+    if (path.endsWith('/session'))
+      return route.fulfill({ json: { ok: true, ready: true, drafts: true, longRender: true } })
+    if (path.endsWith('/quota'))
+      return route.fulfill({ json: { state: 'budget', remaining: 0, reserve: 125 } })
+    jobs.push(path)
+    if (!path.endsWith('/speech')) return route.abort()
+    const data = q.postDataBuffer()!
+    expect(data.subarray(0, 4).toString()).toBe('RIFF')
+    expect(data.readUInt32LE(24)).toBe(16000)
+    expect(data.length).toBeLessThanOrEqual(960044)
+    expect(q.headers()['x-wordcut-language']).toBe('en')
+    calls++
+    if (calls === 2) return route.fulfill({ status: 429, json: {} })
+    return route.fulfill({
+      json: { segments: [{ words: [{ start: 4, end: 5, word: 'passage' + calls }] }] },
+    })
+  })
+  await page.routeWebSocket('**/api/cloud/run', (s) => {
+    jobs.push('browser')
+    void s.close()
+  })
+  await page.goto('./')
+  await expect(page.locator('.rail-cloud.active')).toBeAttached()
+  await button(page, 'Import').click()
+  const dialog = page.getByRole('dialog')
+  await dialog
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'voice.wav', mimeType: 'audio/wav', buffer: silence(301) })
+  await expect(dialog).toContainText('audio only')
+  await dialog.getByLabel('Spoken language').selectOption('en')
+  expect(jobs).toEqual([])
+  await button(page, 'Upload & transcribe').click()
+  await expect(dialog.getByRole('alert')).toContainText('allowance')
+  await button(page, 'Upload & transcribe').click()
+  await expect(page.locator('.words').first()).toContainText('passage1', { timeout: 60000 })
+  await expect(page.locator('.words').last()).toContainText('passage16')
+  expect(calls).toBe(16)
+  expect(jobs.every((j) => j === '/api/cloud/speech')).toBe(true)
+})
