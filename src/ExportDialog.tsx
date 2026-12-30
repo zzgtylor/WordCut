@@ -181,22 +181,37 @@ export function ExportDialog({
     ((movie || kind === 'fcpxml') && loading) ||
     (kind === 'json' && !!track.pendingHash)
   const groups = [
-    ...(track.video ? [['mp4', Video, 'MP4', tr('剪辑后的视频', 'Edited video')] as const] : []),
-    ['wav', AudioLines, 'WAV', '16-bit PCM'],
-    ['mp3', Music, 'MP3', '128 kbps'],
-    ['srt', Captions, 'SRT', tr('剪辑版字幕', 'SubRip')],
-    ['vtt', Captions, 'WebVTT', tr('网页字幕', 'Web captions')],
-    ['fcpxml', Clapperboard, 'FCPXML', 'Final Cut Pro · Resolve'],
-    ['xml', Film, 'XML', 'Premiere · FCP 7'],
-    ['md', FileText, 'Markdown', tr('文稿与章节 (.md)', 'Show notes (.md)')],
-    ['txt', FileText, 'TXT', tr('纯文字稿', 'Transcript')],
-    ['json', FileJson, 'JSON', tr('剪辑项目', 'EDL project')],
-    [
-      'notes',
-      ListMusic,
-      tr('播客章节', 'Show notes'),
-      sample ? tr('预置示例', 'Demo chapters') : tr('AI 生成时间戳目录', 'AI chapters'),
-    ],
+    {
+      name: tr('音视频', 'Audio & video'),
+      formats: [
+        ...(track.video ? [['mp4', Video, 'MP4', tr('剪辑后的视频', 'Edited video')] as const] : []),
+        ['wav', AudioLines, 'WAV', '16-bit PCM'],
+        ['mp3', Music, 'MP3', '128 kbps'],
+      ],
+    },
+    {
+      name: tr('文稿与字幕', 'Text & captions'),
+      formats: [
+        ['srt', Captions, 'SRT', tr('剪辑版字幕', 'SubRip')],
+        ['vtt', Captions, 'WebVTT', tr('网页字幕', 'Web captions')],
+        ['md', FileText, 'Markdown', tr('文稿与章节 (.md)', 'Show notes (.md)')],
+        ['txt', FileText, 'TXT', tr('纯文字稿', 'Transcript')],
+        [
+          'notes',
+          ListMusic,
+          tr('播客章节', 'Show notes'),
+          sample ? tr('预置示例', 'Demo chapters') : tr('AI 生成时间戳目录', 'AI chapters'),
+        ],
+      ],
+    },
+    {
+      name: tr('工程与时间轴', 'Project & timeline'),
+      formats: [
+        ['json', FileJson, 'JSON', tr('剪辑项目', 'EDL project')],
+        ['fcpxml', Clapperboard, 'FCPXML', 'Final Cut Pro · Resolve'],
+        ['xml', Film, 'XML', 'Premiere · FCP 7'],
+      ],
+    },
   ] as const
   function cancel() {
     ref.current?.abort()
@@ -366,8 +381,32 @@ export function ExportDialog({
   }
   const disabled = (v: string) =>
     busy || (!plan.total && v !== 'json') || (!text && ['srt', 'vtt', 'txt', 'md', 'notes'].includes(v))
+  const footer = (
+    <>
+      <ErrorNote error={error} />
+      {busy && <progress max={1} value={Math.min(0.99, progress)} />}
+      <div className="actions">
+        {!busy && <FeedbackLink />}
+        <button className="btn" onClick={cancel}>
+          {tr('取消', 'Cancel')}
+        </button>
+        <button className="btn primary" disabled={disabled(kind) || !!unavailable} onClick={download}>
+          <Download size={17} />
+          {busy
+            ? progress >= 0.995
+              ? tr('正在写入…', 'Saving…')
+              : Math.floor(progress * 100) + '%'
+            : kind === 'notes'
+              ? tr('查看章节', 'Show notes')
+              : kind === 'json' && packed
+                ? tr('导出工程包', 'Export project package')
+                : tr('导出 ', 'Export ') + kind.toUpperCase()}
+        </button>
+      </div>
+    </>
+  )
   return (
-    <Modal title={tr('导出', 'Export')} close={cancel} className="export-panel">
+    <Modal footer={footer} title={tr('导出', 'Export')} close={cancel} className="export-panel">
       <div className="export-info">
         <span>{track.title}</span>
         <time>{fmt(plan.total, true)}</time>
@@ -410,40 +449,49 @@ export function ExportDialog({
           )}
         </p>
       )}
-      {openWord && !backup && (
-        <button className="word-entry link" disabled={busy} onClick={openWord}>
-          <FileText size={16} />
-          Word (.docx)
-        </button>
-      )}
-      {!backup && text && (
-        <DeliveryButton track={track} tokens={tokens} plan={plan} disabled={busy} onError={setError} />
-      )}
-      <div className="export-grid">
-        {groups
-          .filter(([kind]) => kind !== 'notes' || openNotes)
-          .map(([type, Icon, label, desc]) => (
-            <button
-              key={type}
-              aria-pressed={kind === type}
-              className={type === 'mp4' ? 'export-tile export-video' : 'export-tile'}
-              disabled={disabled(type)}
-              onClick={() => {
-                setKind(type)
-                setSection(0)
-                setCopiedMd(false)
-                setError('')
-              }}
-            >
-              <Icon size={19} />
-              <span>
-                <strong>{label}</strong>
-                <small>{desc}</small>
-              </span>
-              {type === kind && <Check size={15} />}
+      {(openWord || text) && !backup && (
+        <div className="direct-exports">
+          {openWord && !backup && (
+            <button className="word-entry link" disabled={busy} onClick={openWord}>
+              <FileText size={16} />
+              Word (.docx)
             </button>
-          ))}
-      </div>
+          )}
+          {!backup && text && (
+            <DeliveryButton track={track} tokens={tokens} plan={plan} disabled={busy} onError={setError} />
+          )}
+        </div>
+      )}
+      {groups.map(({ name, formats }) => (
+        <div className="format-group" key={name} role="group" aria-label={name}>
+          <h3>{name}</h3>
+          <div className="export-grid">
+            {formats
+              .filter(([kind]) => kind !== 'notes' || openNotes)
+              .map(([type, Icon, label, desc]) => (
+                <button
+                  key={type}
+                  aria-pressed={kind === type}
+                  className={type === 'mp4' ? 'export-tile export-video' : 'export-tile'}
+                  disabled={disabled(type)}
+                  onClick={() => {
+                    setKind(type)
+                    setSection(0)
+                    setCopiedMd(false)
+                    setError('')
+                  }}
+                >
+                  <Icon size={19} />
+                  <span>
+                    <strong>{label}</strong>
+                    <small>{desc}</small>
+                  </span>
+                  {type === kind && <Check size={15} />}
+                </button>
+              ))}
+          </div>
+        </div>
+      ))}
       {(audio || movie) && (
         <div className="audio-choice">
           <div className="audio-summary">
@@ -887,26 +935,6 @@ export function ExportDialog({
       {kind === 'json' && track.pendingHash && (
         <p className="warning">{tr('请先完成原片校验。', 'Finish file verification first.')}</p>
       )}
-      <ErrorNote error={error} />
-      {busy && <progress max={1} value={Math.min(0.99, progress)} />}
-      <div className="actions">
-        {!busy && <FeedbackLink />}
-        <button className="btn" onClick={cancel}>
-          {tr('取消', 'Cancel')}
-        </button>
-        <button className="btn primary" disabled={disabled(kind) || !!unavailable} onClick={download}>
-          <Download size={17} />
-          {busy
-            ? progress >= 0.995
-              ? tr('正在写入…', 'Saving…')
-              : Math.floor(progress * 100) + '%'
-            : kind === 'notes'
-              ? tr('查看章节', 'Show notes')
-              : kind === 'json' && packed
-                ? tr('导出工程包', 'Export project package')
-                : tr('导出 ', 'Export ') + kind.toUpperCase()}
-        </button>
-      </div>
     </Modal>
   )
 }

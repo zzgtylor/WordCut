@@ -264,6 +264,7 @@ interface Props {
   correct: () => void
   rename: (s: string) => void
   jump: { idx: number; focus?: true } | null
+  practice?: () => void
   resetGap: (i: number) => void
   history: History
   preview: Set<number> | null
@@ -285,8 +286,54 @@ interface Props {
   setShow: (s: boolean) => void
 }
 const emptyHits = new Set<number>()
+const tipPref = 'wordcut.practice.dismissed'
+
+function PracticeTip({ select }: { select: () => void }) {
+  const [dismissed, dismiss] = useState(() => {
+    try {
+      return localStorage.getItem(tipPref) === '1'
+    } catch {
+      return false
+    }
+  })
+  if (dismissed) return null
+  return (
+    <div className="practice-tip" onPointerDown={(event) => event.stopPropagation()}>
+      <span className="practice-mark">
+        <Scissors size={17} aria-hidden />
+      </span>
+      <div>
+        <strong>{tr('像改 Word 一样剪音视频', 'Edit the recording like a document')}</strong>
+        <p>
+          {tr(
+            '选中文字，点「删除」就能剪掉对应片段。校正只改文字。',
+            'Select words and choose Cut to remove the clip. Correct only changes the text.',
+          )}
+        </p>
+      </div>
+      <button className="practice-select" onClick={select}>
+        {tr('试选一处', 'Select a sample')}
+      </button>
+      <button
+        className="icon"
+        aria-label={tr('关闭提示', 'Dismiss tip')}
+        onClick={() => {
+          dismiss(true)
+          try {
+            localStorage.setItem(tipPref, '1')
+          } catch {
+            /* The tip can still be closed for this session. */
+          }
+        }}
+      >
+        <X size={15} />
+      </button>
+    </div>
+  )
+}
 export const Transcript = memo(function Transcript({
   editBar,
+  practice,
   locale,
   suggestions,
   review,
@@ -821,6 +868,7 @@ export const Transcript = memo(function Transcript({
             className={'icon' + (search ? ' on' : '')}
             title={tr('搜索文稿（⌘ / Ctrl + F）', 'Find (⌘ / Ctrl + F)')}
             aria-label={tr('搜索文稿', 'Find text')}
+            aria-expanded={search}
             onClick={() => (search ? hideSearch() : setSearch(true))}
           >
             <Search />
@@ -836,6 +884,8 @@ export const Transcript = memo(function Transcript({
           <i className="sep" />
           <button
             className="show-del"
+            title={tr('显示已删除的文字', 'Show deleted words')}
+            aria-label={tr('显示已删', 'Show cuts')}
             role="switch"
             aria-checked={show}
             onClick={() => {
@@ -878,6 +928,7 @@ export const Transcript = memo(function Transcript({
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
+              aria-label={tr('在文稿中查找', 'Search the transcript')}
               placeholder={tr('在文稿中查找', 'Search the transcript')}
               autoFocus
               ref={input}
@@ -1083,6 +1134,7 @@ export const Transcript = memo(function Transcript({
           if (j) seek(Number(j.dataset.jump))
         }}
       >
+        {practice && !large && !search && <PracticeTip select={practice} />}
         <div className="lines">
           {large ? (
             <div style={{ height: virtual.getTotalSize(), position: 'relative' }}>
@@ -1129,12 +1181,19 @@ export const Transcript = memo(function Transcript({
             </span>
           </span>
           {a === b && tokens[a].kind === 'word' && !tokens[a].deleted && !tokens[a].mediaOnly && (
-            <button onClick={correct}>
+            <button
+              title={tr('只改文字，保留原声', 'Change text only. Keep the recording.')}
+              onClick={correct}
+            >
               <Pencil size={14} /> {tr('校正文字', 'Correct word')}
             </button>
           )}
           {onCorrect && a !== b && !focusSuggestion && (
-            <button aria-label={tr('校正文字', 'Correct text')} onClick={beginCorrection}>
+            <button
+              title={tr('只改文字，保留原声', 'Change text only. Keep the recording.')}
+              aria-label={tr('校正文字', 'Correct text')}
+              onClick={beginCorrection}
+            >
               <Pencil size={14} />
               {tr('校正', 'Correct')}
               <span className="expanded-label">{tr('文字', 'text')}</span>
@@ -1179,7 +1238,15 @@ export const Transcript = memo(function Transcript({
               {a === b && tokens[a].keep && !tokens[a].deleted && (
                 <button onClick={() => resetGap(a)}>{tr('还原时长', 'Reset gap')}</button>
               )}
-              <button onClick={apply}>
+              <button
+                className="selection-edit"
+                title={
+                  restore
+                    ? tr('恢复选中的音视频', 'Restore the selected media')
+                    : tr('剪掉所选文字及对应音视频', 'Remove the selected words and matching media')
+                }
+                onClick={apply}
+              >
                 {restore ? <RotateCcw size={16} /> : <Scissors size={16} />}
                 {restore ? tr('恢复', 'Restore') : tr('删除', 'Cut')} <kbd>⌫</kbd>
               </button>

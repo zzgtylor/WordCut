@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { CloudUpload, Film, HardDrive, LoaderCircle, LockKeyhole } from 'lucide-react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { CloudUpload, Film, HardDrive, LockKeyhole } from 'lucide-react'
 import { tr } from './i18n'
 import { fmt, type Plan, type Token } from './edl'
 import { Modal } from './Modal'
+import { JobStatus } from './JobStatus'
 import { safeName, saveAs } from './Dialogs'
 import { DeliveryButton } from './DeliveryButton'
 import { activeSources } from './cloudProject'
@@ -172,8 +173,42 @@ export function MovieDialog({ track, plan, tokens, cloud, local, done, close, st
       running.current = null
     }
   }
+  const scopeId = useId()
+  const transferScope = cloud.longRender && (
+    <p id={scopeId} className="wc-note transfer-scope">
+      <LockKeyhole size={14} />{' '}
+      {tr(
+        '确认后，原片（含已剪内容）和剪辑时间经 Cloudflare 发送至 Railway。不另传文件名和文稿。临时分块加密，下载或取消后清理，断线约 4 分钟后过期。',
+        'Send the original, including cut material, and edit timings via Cloudflare to Railway. No transcript or filename is sent separately. Temporary chunks are encrypted. Files expire after download, cancellation or about 4 minutes offline.',
+      )}
+    </p>
+  )
+  const footer = progress ? (
+    <JobStatus label={stage(progress)} fraction={progress.fraction} cancel={cancel} />
+  ) : (
+    <>
+      {transferScope}
+      <div className="wc-bottom">
+        <button type="button" className="text-btn" onClick={() => local()}>
+          <HardDrive size={16} />
+          {tr('更多导出选项', 'More export options')}
+        </button>
+        {cloud.longRender && (
+          <button className="btn primary" aria-describedby={scopeId} disabled={!prepared} onClick={run}>
+            <CloudUpload size={16} />
+            {tr('上传至 Railway 并导出', 'Upload to Railway & export')}
+          </button>
+        )}
+      </div>
+    </>
+  )
   return (
-    <Modal title={tr('云端导出', 'Cloud export')} className="wc-dialog cloud-job" close={cancel}>
+    <Modal
+      footer={footer}
+      title={tr('云端导出', 'Cloud export')}
+      className="wc-dialog cloud-job"
+      close={cancel}
+    >
       <div className="wc-file">
         <strong>{track.title}</strong>
         <span>{fmt(plan.total, true)} · MP4</span>
@@ -202,47 +237,16 @@ export function MovieDialog({ track, plan, tokens, cloud, local, done, close, st
               'One source up to 3 hours and 8 GiB. The bitrate adapts to a 750 MiB output limit. One job at a time. Keep this tab open.',
             )}
           </p>
-          <p className="wc-note">
-            <LockKeyhole size={14} />{' '}
-            {tr(
-              '确认后，原片（含已剪内容）和剪辑时间经 Cloudflare 发送至 Railway。不另传文件名和文稿。临时分块加密，下载或取消后清理，断线约 4 分钟后过期。',
-              'Send the original, including cut material, and edit timings via Cloudflare to Railway. No transcript or filename is sent separately. Temporary chunks are encrypted. Files expire after download, cancellation or about 4 minutes offline.',
-            )}
-          </p>
         </>
       )}
+      {progress && transferScope}
       {(error || problem) && (
         <p role="alert" className="wc-error">
           {error || message(problem!, explain)}
         </p>
       )}
-      {progress ? (
-        <>
-          <div className="wc-progress" role="status">
-            <LoaderCircle size={17} className="spin" />
-            {stage(progress)}
-            {progress.fraction !== undefined && <strong>{Math.floor(progress.fraction * 100)}%</strong>}
-          </div>
-          <button className="btn" onClick={cancel}>
-            {tr('取消任务', 'Cancel job')}
-          </button>
-        </>
-      ) : (
-        <>
-          <DeliveryButton track={track} tokens={tokens} plan={plan} disabled={busy} onError={setError} />
-          <div className="wc-bottom">
-            <button type="button" className="text-btn" onClick={() => local()}>
-              <HardDrive size={16} />
-              {tr('更多导出选项', 'More export options')}
-            </button>
-            {cloud.longRender && (
-              <button className="btn primary" disabled={!prepared} onClick={run}>
-                <CloudUpload size={16} />
-                {tr('上传至 Railway 并导出', 'Upload to Railway & export')}
-              </button>
-            )}
-          </div>
-        </>
+      {!progress && (
+        <DeliveryButton track={track} tokens={tokens} plan={plan} disabled={busy} onError={setError} />
       )}
     </Modal>
   )

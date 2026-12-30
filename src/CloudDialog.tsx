@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Cloud,
   CloudCheck,
@@ -6,7 +6,6 @@ import {
   HardDrive,
   LockKeyhole,
   FileAudio2,
-  LoaderCircle,
   ArrowRight,
   RefreshCcw,
   ShieldCheck,
@@ -16,6 +15,7 @@ import {
 import { type Plan, type Token, fmt } from './edl'
 import { tr } from './i18n'
 import { Modal } from './Modal'
+import { JobStatus } from './JobStatus'
 import { safeName, saveAs, type Project } from './Dialogs'
 import { type Track } from './project'
 import { type useCloud } from './useCloud'
@@ -569,8 +569,64 @@ function StandardJob({
       {label}
     </button>
   )
+  const scopeId = useId()
+  const transferScope = (
+    <p id={scopeId} className="wc-note transfer-scope">
+      <LockKeyhole size={14} />{' '}
+      {long
+        ? tr(
+            '只把音频分段发送至 Cloudflare，视频画面留在本机。中断后选择相同原片和语言可续传。浏览器可保存最多 7 天的转写进度，请保留原片。',
+            'Send audio only to Cloudflare. Video stays on this device. Keep your original. This browser can save progress for up to 7 days. Use the same file and language to resume.',
+          )
+        : importing
+          ? tr(
+              '将原片发送至 Cloudflare 转写。处理会话结束即释放，工程保存在此设备。',
+              'Send the original to Cloudflare for transcription. WordCut releases the session after processing and keeps your draft on this device.',
+            )
+          : wantBurn && captionConsent
+            ? tr(
+                '上传所需原片（含已剪内容）、剪辑时间和已确认保留的字幕文字（不含已删内容与姓名）。Cloudflare 生成成片后释放会话。',
+                'Send originals (including cut material), timings, and consented retained caption text (without deleted words or speaker names) to Cloudflare. WordCut releases the processing session after rendering.',
+              )
+            : tr(
+                '上传所需原片（含已剪内容）和剪辑时间，默认剥离全部文字与姓名。Cloudflare 生成成片后释放会话。',
+                'Send originals, including cut material, and timings to Cloudflare with all transcript text and speaker names stripped by default. WordCut releases the processing session after rendering.',
+              )}
+    </p>
+  )
+  const footer = progress ? (
+    <JobStatus
+      label={checking ? tr('正在核对原片…', 'Verifying source…') : stageLabel(progress, importing)}
+      fraction={checking ? undefined : progress.fraction}
+      cancel={cancel}
+    />
+  ) : (
+    <>
+      {transferScope}
+      <div className="wc-bottom">
+        <button type="button" className="text-btn" onClick={() => local(file)}>
+          <HardDrive size={16} />
+          {importing
+            ? tr('本机或打开工程', 'Device or project')
+            : tr('更多导出选项', 'More export options')}
+        </button>
+        <button
+          className="btn primary"
+          aria-describedby={scopeId}
+          disabled={
+            (!input && !long) || probing || !!problem || (!importing && !plan.total) || needsConsent
+          }
+          onClick={run}
+        >
+          <CloudUpload size={16} />
+          {importing ? tr('上传并转写', 'Upload & transcribe') : tr('上传并生成', 'Upload & render')}
+        </button>
+      </div>
+    </>
+  )
   return (
     <Modal
+      footer={footer}
       title={importing ? tr('云端转写', 'Cloud transcription') : tr('云端导出', 'Cloud export')}
       className="wc-dialog cloud-job"
       close={cancel}
@@ -837,65 +893,12 @@ function StandardJob({
           </p>
         </>
       )}
-      <p className="wc-note">
-        <LockKeyhole size={14} />{' '}
-        {long
-          ? tr(
-              '只把音频分段发送至 Cloudflare，视频画面留在本机。中断后选择相同原片和语言可续传。浏览器可保存最多 7 天的转写进度，请保留原片。',
-              'Send audio only to Cloudflare. Video stays on this device. Keep your original. This browser can save progress for up to 7 days. Use the same file and language to resume.',
-            )
-          : importing
-            ? tr(
-                '将原片发送至 Cloudflare 转写。处理会话结束即释放，工程保存在此设备。',
-                'Send the original to Cloudflare for transcription. WordCut releases the session after processing and keeps your draft on this device.',
-              )
-            : wantBurn && captionConsent
-              ? tr(
-                  '上传所需原片（含已剪内容）、剪辑时间和已确认保留的字幕文字（不含已删内容与姓名）。Cloudflare 生成成片后释放会话。',
-                  'Send originals (including cut material), timings, and consented retained caption text (without deleted words or speaker names) to Cloudflare. WordCut releases the processing session after rendering.',
-                )
-              : tr(
-                  '上传所需原片（含已剪内容）和剪辑时间，默认剥离全部文字与姓名。Cloudflare 生成成片后释放会话。',
-                  'Send originals, including cut material, and timings to Cloudflare with all transcript text and speaker names stripped by default. WordCut releases the processing session after rendering.',
-                )}
-      </p>
+
+      {progress && transferScope}
       {(error || problem) && (
         <p role="alert" className="wc-error">
           {error || problem}
         </p>
-      )}
-      {progress ? (
-        <>
-          <div className="wc-progress" role="status">
-            <LoaderCircle size={17} className="spin" />
-            {checking ? tr('正在核对原片…', 'Verifying source…') : stageLabel(progress, importing)}
-            {!checking && progress.fraction !== undefined && (
-              <strong>{Math.round(progress.fraction * 100)}%</strong>
-            )}
-          </div>
-          <button className="btn" onClick={cancel}>
-            {tr('取消任务', 'Cancel job')}
-          </button>
-        </>
-      ) : (
-        <div className="wc-bottom">
-          <button type="button" className="text-btn" onClick={() => local(file)}>
-            <HardDrive size={16} />
-            {importing
-              ? tr('本机或打开工程', 'Device or project')
-              : tr('更多导出选项', 'More export options')}
-          </button>
-          <button
-            className="btn primary"
-            disabled={
-              (!input && !long) || probing || !!problem || (!importing && !plan.total) || needsConsent
-            }
-            onClick={run}
-          >
-            <CloudUpload size={16} />
-            {importing ? tr('上传并转写', 'Upload & transcribe') : tr('上传并生成', 'Upload & render')}
-          </button>
-        </div>
       )}
     </Modal>
   )

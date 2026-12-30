@@ -121,11 +121,13 @@ test('Timeline renders 25x max zoom control and culled canvas container', () => 
           sampleRate: 16000,
           numberOfChannels: 1,
           peaks: new Float32Array(32),
+          peaksReady: () => false,
           read: async () => [],
         },
         edited: plan,
         original: false,
         swap: noop,
+        navigate: noop,
         p: {
           playing: false,
           source: 0.5,
@@ -143,6 +145,7 @@ test('Timeline renders 25x max zoom control and culled canvas container', () => 
       }),
     ),
   )
+  assert.match(html, /Building waveform/)
   assert.match(html, /aria-label="Waveform zoom"/)
   assert.match(html, /max="25"/)
 })

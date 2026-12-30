@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Download,
-  FileText,
+  Check,
   Highlighter,
   Headphones,
   MessageSquare,
@@ -134,6 +134,8 @@ export function WordDialog(props: Props) {
       />
     )
   const result = review?.base === doc && !locked ? review : null
+  const step = result ? 2 : exported ? 1 : 0
+  const steps = [tr('下载文稿', 'Download'), tr('修改并导回', 'Edit & import'), tr('试听并应用', 'Review')]
   return (
     <Modal title={tr('用 Word 剪辑', 'Edit in Word')} close={close} className="word-dialog">
       <div
@@ -151,15 +153,20 @@ export function WordDialog(props: Props) {
           void run([...e.dataTransfer.files])
         }}
       >
+        <ol className="word-steps" aria-label={tr('Word 剪辑步骤', 'Word workflow')}>
+          {steps.map((label, index) => (
+            <li
+              key={label}
+              aria-current={step === index ? 'step' : undefined}
+              className={step > index ? 'done' : undefined}
+            >
+              <span aria-hidden>{step > index ? <Check size={14} /> : index + 1}</span>
+              {label}
+            </li>
+          ))}
+        </ol>
         {!result && (
           <div className="word-intro">
-            <div className="word-paper" aria-hidden="true">
-              <FileText size={24} />
-              <div>
-                <span>WordCut</span>
-                <span> / .docx</span>
-              </div>
-            </div>
             <p>
               {tr(
                 '在 Word 中打开导出的文稿，保留修订记录和段落编号。保存后将 .docx 拖回这里。',

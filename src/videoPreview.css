@@ -259,7 +259,7 @@
     max-height: none;
     height: auto;
   }
-  .workspace .video-preview:not(.collapsed) button {
+  .workspace .video-preview:not(.collapsed) .vp-title button {
     color: white;
     background: #1b1c2aab;
     border-color: #ffffff2e;

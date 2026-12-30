@@ -79,6 +79,7 @@ export const StudioRail = memo(function StudioRail({
 export interface StudioHeaderProps {
   title: string
   demo?: boolean
+  preferImport?: boolean
   locale: Language
   loadingDemo: boolean
   draftStatus: string
@@ -92,6 +93,7 @@ export interface StudioHeaderProps {
 export const StudioHeader = memo(function StudioHeader({
   title,
   demo,
+  preferImport,
   locale,
   loadingDemo,
   draftStatus,
@@ -153,6 +155,7 @@ export const StudioHeader = memo(function StudioHeader({
         <button
           className={'text-btn key-btn' + (hasKey ? ' configured' : '')}
           aria-label={tr('API 密钥', 'API key')}
+          title={tr('API 密钥', 'API key')}
           onClick={() => open('key')}
         >
           <KeyRound size={17} />
@@ -160,11 +163,20 @@ export const StudioHeader = memo(function StudioHeader({
         </button>
         <RepositoryLink inHeader />
         <i className="sep" />
-        <button className="btn" aria-label={tr('导入', 'Import')} onClick={() => open('import')}>
+        <button
+          className={preferImport ? 'btn primary' : 'btn'}
+          aria-label={tr('导入', 'Import')}
+          title={tr('导入音视频或打开项目', 'Import media or open a project')}
+          onClick={() => open('import')}
+        >
           <Upload size={17} />
           <span>{tr('导入', 'Import')}</span>
         </button>
-        <button className="btn primary" onClick={() => open('export')}>
+        <button
+          className={preferImport ? 'btn' : 'btn primary'}
+          onClick={() => open('export')}
+          title={tr('导出成片、字幕或项目', 'Export media, captions or a project')}
+        >
           <Download size={17} />
           {tr('导出', 'Export')}
         </button>

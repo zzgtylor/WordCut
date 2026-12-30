@@ -146,3 +146,23 @@ test('rough.css retains only first-screen sidebar styles while modal rules move 
   const roughDialogTsx = readFileSync('src/RoughDialog.tsx', 'utf8')
   assert.match(roughDialogTsx, /import ['"]\.\/roughDialog\.css['"]/)
 })
+
+test('cloud job status exposes measured progress, without guessing during verification', async () => {
+  const { JobStatus } = await import('../src/JobStatus')
+  const render = (fraction?: number) =>
+    renderToStaticMarkup(
+      createElement(JobStatus, {
+        label: 'Processing',
+        fraction,
+        cancel: () => {},
+      }),
+    )
+  assert.match(render(), /role="status"/)
+  assert.match(render(), /<progress aria-label="Processing" max="1"><\/progress>/)
+  assert.doesNotMatch(render(), /%/)
+  assert.match(render(0), />0%/)
+  assert.match(render(0.451), />45%/)
+  assert.match(render(0.451), /value="0.451"/)
+  assert.match(render(1.1), />100%/)
+  assert.doesNotMatch(render(NaN), /NaN|%/)
+})

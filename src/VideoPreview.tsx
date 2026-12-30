@@ -1,5 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronLeft, ChevronUp, Film, LoaderCircle, VideoOff } from 'lucide-react'
+import {
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Film,
+  Headphones,
+  LoaderCircle,
+  Pause,
+  Play,
+  VideoOff,
+} from 'lucide-react'
 import { editedAt, fmt, type Plan, type Token } from './edl'
 import { cues } from './exports'
 import { tr } from './i18n'
@@ -16,6 +26,9 @@ type Props = {
   tokens?: readonly Token[]
   compact?: boolean
   inspectingDeleted?: boolean
+  editedTotal?: number
+  toggle?: () => void
+  review?: { index: number; count: number; time: number; open: () => void }
 }
 
 /** A stand-in for files that the video element refuses, such as HEVC in many browsers. */
@@ -128,6 +141,9 @@ export function VideoPreview({
   tokens,
   compact = false,
   inspectingDeleted = false,
+  editedTotal,
+  toggle,
+  review,
 }: Props) {
   const [hidden, setHidden] = useState(false)
   const [liveCc, setLiveCc] = useState(false)
@@ -216,6 +232,23 @@ export function VideoPreview({
             ) : (
               <span>{tr('没有保留画面', 'No footage retained')}</span>
             )}
+            {toggle && cue && (
+              <button
+                className="picture-toggle"
+                onClick={toggle}
+                aria-label={
+                  p.playing
+                    ? tr('暂停视频预览', 'Pause video preview')
+                    : tr('播放视频预览', 'Play video preview')
+                }
+              >
+                {p.playing ? (
+                  <Pause size={20} fill="currentColor" />
+                ) : (
+                  <Play size={20} fill="currentColor" />
+                )}
+              </button>
+            )}
             {liveRows.length > 0 && (
               <div className={'vp-caption-overlay' + (compactCc ? ' compact' : '')} aria-live="off">
                 <div className="vp-caption-box">
@@ -240,6 +273,51 @@ export function VideoPreview({
               </time>
             )}
           </div>
+          {editedTotal !== undefined && (
+            <dl className="edit-summary">
+              <div>
+                <dt>{tr('原片时长', 'Original')}</dt>
+                <dd>
+                  <time>{fmt(track.duration, true)}</time>
+                </dd>
+              </div>
+              <div>
+                <dt>{tr('已剪去', 'Removed')}</dt>
+                <dd>
+                  <time>{fmt(Math.max(0, track.duration - editedTotal), true)}</time>
+                </dd>
+              </div>
+              <div>
+                <dt>{tr('成片时长', 'Edited')}</dt>
+                <dd>
+                  <time>{fmt(editedTotal, true)}</time>
+                </dd>
+              </div>
+            </dl>
+          )}
+          {review && (
+            <button
+              className="review-nearby"
+              onClick={review.open}
+              aria-label={tr('复核附近剪口', 'Review nearest cut')}
+              aria-description={
+                tr('剪口 ', 'Cut ') +
+                (review.index + 1) +
+                ' / ' +
+                review.count +
+                ' · ' +
+                fmt(review.time, true)
+              }
+            >
+              <Headphones size={16} />
+              {tr('复核附近剪口', 'Review nearest cut')}
+              <b>
+                {review.index + 1} / {review.count}
+              </b>
+              <time>{fmt(review.time, true)}</time>
+              <ChevronRight size={16} />
+            </button>
+          )}
         </>
       )}
     </section>

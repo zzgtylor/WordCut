@@ -29,18 +29,20 @@ import { reviewClip, applyReview, scanEdges, type Decision, type Suggestions } f
 const signed = (n: number) => (n > 0 ? '+' : '') + n
 
 export function CutReviewDialog({
+  initialIndex = 0,
   doc,
   track,
   close,
   apply,
 }: {
+  initialIndex?: number
   doc: Arrangement
   track: Track
   close: () => void
   apply: (d: Arrangement, i: number) => void
 }) {
   const cuts = useMemo(() => cutDetails(doc.tokens, track.duration), [doc, track.duration])
-  const [index, setIndex] = useState(0)
+  const [index, setIndex] = useState(() => (cuts[initialIndex] ? initialIndex : 0))
   const [decisions, setDecisions] = useState(new Map<number, Decision>())
   const [tips, setTips] = useState<Suggestions>(new Map())
   const [error, setError] = useState('')

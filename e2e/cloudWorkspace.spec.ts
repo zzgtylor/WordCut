@@ -864,3 +864,34 @@ test('a video over 64 MiB uses native browser requests only after explicit Railw
     await rm(dir, { force: true, recursive: true })
   }
 })
+
+test('short screens keep the upload scope with the action before any job starts', async ({ page }) => {
+  const sent: string[] = []
+  await page.route('**/api/cloud/**', (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (request.method() !== 'GET') sent.push(path)
+    return route.fulfill({
+      json: path.endsWith('/session')
+        ? { ok: true, ready: true, drafts: true, longRender: true }
+        : { state: 'available', reserve: 100, remaining: 500 },
+    })
+  })
+  await page.setViewportSize({ width: 390, height: 568 })
+  await Promise.all([
+    page.waitForResponse((response) => response.url().endsWith('/api/cloud/session')),
+    page.goto('./'),
+  ])
+  for (const [action, label, scope] of [
+    ['Import', 'Upload & transcribe', /original.*Cloudflare/i],
+    ['Export', 'Upload & render', /including cut material.*Cloudflare/i],
+  ] as const) {
+    await page.getByRole('button', { name: action, exact: true }).click()
+    const primary = page.getByRole('button', { name: label, exact: true })
+    await expect(primary).toHaveAccessibleDescription(scope, { timeout: 3500 })
+    await expect(primary).toBeInViewport({ ratio: 0.98 })
+    await expect(page.locator('.dialog-footer .transfer-scope')).toBeInViewport({ ratio: 0.98 })
+    await page.keyboard.press('Escape')
+  }
+  expect(sent).toEqual([])
+})

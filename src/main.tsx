@@ -29,7 +29,7 @@ import {
 } from './sequence'
 import { doubtful, nextDoubt } from './doubt'
 import { textOf } from './terms'
-import { sourceAt, type Arrangement, type Token } from './edl'
+import { sourceAt, editedAt, type Arrangement, type Token } from './edl'
 import { resolveNleKeyAction } from './nleShortcuts'
 import { Transcript, bounds, span, type Sel } from './Transcript'
 import { selectedText, copySelection, copied, noCopy } from './cleanCopy'
@@ -64,9 +64,10 @@ import './document.css'
 // SaveGuard and the warning bar can appear before the drafts dialog is loaded.
 import './drafts.css'
 import './workspace.css'
+import './workbench.css'
 import { Logo, StudioHeader, StudioRail } from './StudioRail'
 import { DialogHost } from './DialogHost'
-import { markers } from './studio'
+import { markers, nearestCut } from './studio'
 import { cloudEnabled, useCloud } from './useCloud'
 import { watchInstall } from './installation'
 import { tr, language, setLanguage, type Language } from './i18n'
@@ -1073,7 +1074,15 @@ function Editor({
     p.jump(d)
   })
   const stablePreviewJump = useCallback((d: number) => onPreviewJump(d), [])
-  const hasCuts = edited.cuts.length > 0
+  const cutCount = edited.cuts.length
+  const nearby = track.video && !locked ? nearestCut(edited.cuts, p.source) : -1
+  const practice = !locked && !suggestions.length && !cutCount ? preset?.suggestions.at(-1) : undefined
+  const onPractice = useStableCallback(() => {
+    if (!practice) return
+    review(practice, 'jump')
+    setJump({ idx: practice.start, focus: true })
+  })
+  const stablePractice = useCallback(() => onPractice(), [])
   const hasSelection = !!sel
   const hasClipboard = !!clipboard
   const editBarNode = useMemo(
@@ -1086,12 +1095,12 @@ function Editor({
         open={stableOpen}
         operate={stableOperate}
         selected={hasSelection}
-        hasCuts={hasCuts}
+        cutCount={cutCount}
         clipboard={hasClipboard}
         locked={locked}
       />
     ),
-    [locale, autoPause, pauses, stableOpen, stableOperate, hasSelection, hasCuts, hasClipboard, locked],
+    [locale, autoPause, pauses, stableOpen, stableOperate, hasSelection, cutCount, hasClipboard, locked],
   )
   const preview = {
     ...p,
@@ -1119,6 +1128,7 @@ function Editor({
       <StudioHeader
         title={track.title}
         demo={track.demo}
+        preferImport={track.demo && !cutCount && !history.undo.length}
         locale={locale}
         loadingDemo={!!loadingDemo}
         draftStatus={drafts.status}
@@ -1221,6 +1231,18 @@ function Editor({
             track={track}
             p={p}
             tokens={tokens}
+            editedTotal={edited.total}
+            toggle={original || edited.total ? stablePreviewToggle : undefined}
+            review={
+              nearby < 0
+                ? undefined
+                : {
+                    index: nearby,
+                    count: cutCount,
+                    time: editedAt(edited, edited.cuts[nearby].start),
+                    open: () => open('reviewHere'),
+                  }
+            }
             inspectingDeleted={!original && !p.playing && inDeletedCut(edited, p.source)}
             plan={activePreviewPlan(edited, uncut, {
               original,
@@ -1234,6 +1256,7 @@ function Editor({
         <Transcript
           locale={locale}
           editBar={editBarNode}
+          practice={practice ? stablePractice : undefined}
           repair={locked ? undefined : stableOpenRepair}
           align={canAlign ? stableAlignSelection : undefined}
           moveClip={locked || sel?.partial || sel?.mixed ? undefined : stableMoveClip}
@@ -1304,6 +1327,7 @@ function Editor({
         chapters={chapters}
         chapterItems={chapterItems}
         onChapterClick={stableChapterClick}
+        navigate={stableOpenCommands}
         suspendPeaks={modal === 'export'}
         waveCut={locked ? undefined : () => open('wave')}
         buffer={track.buffer}
@@ -1719,8 +1743,9 @@ function Editor({
             }}
           />
         )}
-        {modal === 'reviewCuts' && edited.cuts.length > 0 && (
+        {(modal === 'reviewCuts' || modal === 'reviewHere') && edited.cuts.length > 0 && (
           <CutReviewDialog
+            initialIndex={modal === 'reviewHere' ? nearby : 0}
             doc={doc}
             track={track}
             close={close}

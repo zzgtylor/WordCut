@@ -65,6 +65,7 @@ export type DialogName =
   | 'timing'
   | 'selection'
   | 'reviewCuts'
+  | 'reviewHere'
   | 'wave'
   | 'terms'
   | 'voices'
@@ -800,8 +801,61 @@ export function ImportDialog({
       }
     }
   }
+  const footer = status ? (
+    <div className="actions progress" role="status">
+      <LoaderCircle className="spin" size={19} />
+      {status}
+      <button className="btn" onClick={cancel}>
+        {tr('取消', 'Cancel')}
+      </button>
+    </div>
+  ) : (
+    <div className="actions import-actions">
+      <div className="demo-links">
+        <Headphones size={16} />
+        <button className="link" onClick={() => start('zh')}>
+          {tr('中文示例', '中文')}
+        </button>
+        <button className="link" onClick={() => start('en')}>
+          {tr('英文示例', 'EN demo')}
+        </button>
+      </div>
+      {mode === 'device' && recordings.length <= 1 && (
+        <button
+          className="btn"
+          disabled={!media}
+          onClick={() => start(undefined, true)}
+          title={tr(
+            '只转写前 60 秒，可以稍后继续。短素材会完整转写。',
+            'Transcribe the first minute and continue later. Shorter files are transcribed in full.',
+          )}
+        >
+          <Timer size={15} />
+          {tr('试剪前 60 秒', 'Try 60 s')}
+        </button>
+      )}
+      <button
+        className="btn primary"
+        disabled={
+          mode === 'json'
+            ? !data || (!!scriptMeta?.emergency && recordings.length < scriptMeta.emergency.length)
+            : !media || (mode === 'gemini' && !key.trim())
+        }
+        onClick={() => start()}
+      >
+        {mode === 'json'
+          ? scriptMeta?.emergency
+            ? tr('校验原片并恢复', 'Verify original & restore')
+            : tr('打开项目', 'Open project')
+          : mode === 'device'
+            ? tr('本地转写', 'Transcribe locally')
+            : tr('上传并转写', 'Upload & transcribe')}
+      </button>
+    </div>
+  )
   return (
     <Modal
+      footer={footer}
       className="import-dialog"
       title={tr('导入音频或视频', 'Import media')}
       close={() => {
@@ -809,35 +863,6 @@ export function ImportDialog({
         close()
       }}
     >
-      <div className="tabs">
-        {(['device', 'gemini', 'json'] as const).map((option) => (
-          <button
-            key={option}
-            disabled={!!status}
-            aria-pressed={mode === option}
-            onClick={() => {
-              setError('')
-              setMode(option)
-            }}
-          >
-            {option === 'device' ? (
-              <>
-                <Laptop size={15} />
-                {tr('本地转写', 'On device')}
-              </>
-            ) : option === 'gemini' ? (
-              'Gemini'
-            ) : (
-              tr('项目 / JSON', 'Project / JSON')
-            )}
-          </button>
-        ))}
-      </div>
-      {openWord && !status && (
-        <button type="button" className="word-entry link" onClick={() => openWord()}>
-          {tr('导入改过的 Word 文档', 'Edited Word document')}
-        </button>
-      )}
       <div
         onDragOver={(e) => {
           e.preventDefault()
@@ -891,6 +916,35 @@ export function ImportDialog({
             e.target.value = ''
           }}
         />
+        {openWord && !status && (
+          <button type="button" className="word-entry link" onClick={() => openWord()}>
+            {tr('导入改过的 Word 文档', 'Edited Word document')}
+          </button>
+        )}
+        <div className="tabs">
+          {(['device', 'gemini', 'json'] as const).map((option) => (
+            <button
+              key={option}
+              disabled={!!status}
+              aria-pressed={mode === option}
+              onClick={() => {
+                setError('')
+                setMode(option)
+              }}
+            >
+              {option === 'device' ? (
+                <>
+                  <Laptop size={15} />
+                  {tr('本地转写', 'On device')}
+                </>
+              ) : option === 'gemini' ? (
+                'Gemini'
+              ) : (
+                tr('项目 / JSON', 'Project / JSON')
+              )}
+            </button>
+          ))}
+        </div>
         {checking && (
           <p className="video-estimate">{tr('正在检查视频导出能力…', 'Checking video export…')}</p>
         )}
@@ -1141,58 +1195,6 @@ export function ImportDialog({
             'New here? Practice editing with a built-in demo. No model download needed.',
           )}
         </p>
-      )}
-      {status ? (
-        <div className="actions progress" role="status">
-          <LoaderCircle className="spin" size={19} />
-          {status}
-          <button className="btn" onClick={cancel}>
-            {tr('取消', 'Cancel')}
-          </button>
-        </div>
-      ) : (
-        <div className="actions import-actions">
-          <div className="demo-links">
-            <Headphones size={16} />
-            <button className="link" onClick={() => start('zh')}>
-              {tr('中文示例', '中文')}
-            </button>
-            <button className="link" onClick={() => start('en')}>
-              {tr('英文示例', 'EN demo')}
-            </button>
-          </div>
-          {mode === 'device' && recordings.length <= 1 && (
-            <button
-              className="btn"
-              disabled={!media}
-              onClick={() => start(undefined, true)}
-              title={tr(
-                '只转写前 60 秒，可以稍后继续。短素材会完整转写。',
-                'Transcribe the first minute and continue later. Shorter files are transcribed in full.',
-              )}
-            >
-              <Timer size={15} />
-              {tr('试剪前 60 秒', 'Try 60 s')}
-            </button>
-          )}
-          <button
-            className="btn primary"
-            disabled={
-              mode === 'json'
-                ? !data || (!!scriptMeta?.emergency && recordings.length < scriptMeta.emergency.length)
-                : !media || (mode === 'gemini' && !key.trim())
-            }
-            onClick={() => start()}
-          >
-            {mode === 'json'
-              ? scriptMeta?.emergency
-                ? tr('校验原片并恢复', 'Verify original & restore')
-                : tr('打开项目', 'Open project')
-              : mode === 'device'
-                ? tr('本地转写', 'Transcribe locally')
-                : tr('上传并转写', 'Upload & transcribe')}
-          </button>
-        </div>
       )}
     </Modal>
   )

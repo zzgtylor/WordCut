@@ -51,6 +51,7 @@ interface Props {
   original: boolean
   swap: () => void
   waveCut?: () => void
+  navigate: () => void
   p: Player
   selection?: { start: number; end: number }
 }
@@ -66,6 +67,7 @@ export function Timeline({
   p,
   selection,
   waveCut,
+  navigate,
 }: Props) {
   const [zoom, setZoom] = useState(1)
   const [rateMenu, setRateMenu] = useState(false)
@@ -337,11 +339,23 @@ export function Timeline({
               <b>5</b>
             </button>
           </div>
-          <div className="time">
+          <button
+            className="time"
+            aria-label={tr('跳转到成片时间', 'Go to edited time')}
+            aria-description={
+              (original ? tr('原片', 'Original') : tr('成片', 'Edited')) +
+              ' ' +
+              fmt(time, true) +
+              ' / ' +
+              fmt(len, true)
+            }
+            title={tr('输入时间跳转到成片位置（⌘ / Ctrl + K）', 'Enter a time in the edit (⌘ / Ctrl + K)')}
+            onClick={navigate}
+          >
             <strong>{fmt(time, true)}</strong>
             <span>/</span>
             {fmt(len, true)}
-          </div>
+          </button>
           <div className="speed">
             <button
               className="text-btn"
@@ -486,6 +500,11 @@ export function Timeline({
           </div>
         </div>
       </div>
+      {buffer.peaksReady?.() === false && !suspendPeaks && (
+        <span className="wave-loading" role="status">
+          {tr('正在生成波形…', 'Building waveform…')}
+        </span>
+      )}
       <div
         className="wave-scroll"
         ref={scroll}

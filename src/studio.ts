@@ -1,6 +1,7 @@
 import {
   buildPlan,
   editedAt,
+  lastBefore,
   fmt,
   needsSpace,
   validLabel,
@@ -12,6 +13,15 @@ import {
 import { tr } from './i18n'
 import { fromTrack, sequenceLength, validateArrangement } from './sequence'
 import type { Track } from './project'
+
+/** Source ranges are ordered and disjoint. Compare both edges, even inside a long removal. */
+export function nearestCut(cuts: Plan['cuts'], source: number) {
+  if (!cuts.length) return -1
+  const i = lastBefore(cuts, (cut) => cut.start <= source)
+  if (i < 0) return 0
+  const next = cuts[i + 1]
+  return next && next.start - source < source - cuts[i].end ? i + 1 : i
+}
 
 /** Resolve on the edited clock at read time. No stale timecodes after a move, trim or undo. */
 export function markers(tokens: readonly Token[], plan: Plan) {

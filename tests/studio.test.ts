@@ -300,6 +300,7 @@ test('Commands, Chapters, Versions and Timeline render live jump targets, copy t
         edited: plan,
         original: false,
         swap: noop,
+        navigate: noop,
         p: playerStub,
         chapterItems: pts,
         onChapterClick: noop,
@@ -310,6 +311,7 @@ test('Commands, Chapters, Versions and Timeline render live jump targets, copy t
   assert.match(timelineHtml, /translate3d\(/)
   assert.match(timelineHtml, /Jump to chapter.*出发/)
   assert.match(timelineHtml, /Play selection/i)
+  assert.match(timelineHtml, /aria-label="Go to edited time"/)
 })
 
 test('long Chinese search keeps code point offsets and short context', async () => {
@@ -342,4 +344,21 @@ test('long token snippets center the visible in-word match', async () => {
     assert.ok(Array.from(hit.snippet).length <= 38)
     assert.doesNotMatch(hit.snippet, /[\uD800-\uDFFF]/u)
   }
+})
+
+test('the closest cut uses source boundaries and resolves ties to the earlier cut', async () => {
+  const { nearestCut } = await import('../src/studio')
+  const cuts = [
+    { start: 1, end: 2 },
+    { start: 8, end: 18 },
+    { start: 20, end: 21 },
+  ]
+  assert.equal(nearestCut([], 0), -1)
+  assert.equal(nearestCut(cuts, 0), 0)
+  assert.equal(nearestCut(cuts, 2), 0)
+  assert.equal(nearestCut(cuts, 5), 0)
+  assert.equal(nearestCut(cuts, 5.01), 1)
+  assert.equal(nearestCut(cuts, 17.9), 1)
+  assert.equal(nearestCut(cuts, 21), 2)
+  assert.equal(nearestCut(cuts, 99), 2)
 })
