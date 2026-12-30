@@ -11,7 +11,7 @@ const render = JSON.stringify({
   files: [{ ext: 'json', bytes: 2 }, descriptor],
   format: 'wav',
 })
-function wire(fail?: string, gate?: Promise<void>) {
+function wire(fail?: string, gate?: Promise<void>, close?: () => void | Promise<void>) {
   const events: any[] = []
   const ops: string[] = []
   let closed = false
@@ -50,6 +50,7 @@ function wire(fail?: string, gate?: Promise<void>) {
       },
       close() {
         ops.push('close')
+        return close?.()
       },
     },
     {
@@ -87,6 +88,54 @@ test('the charged interval includes remote startup and never restarts when the p
     assert.deepEqual(w.events.at(-1), { kind: 'error', code: 'timeout' })
     assert.deepEqual(w.ops, blocked ? ['close'] : ['init', 'close'])
   }
+})
+test('cancellation waits for browser shutdown before disconnecting', async () => {
+  let acknowledge!: () => void
+  const w = wire(undefined, undefined, () => new Promise<void>((ok) => (acknowledge = ok)))
+  await w.run(speech)
+  let settled = false
+  const pending = w.run('cancel').then(() => {
+    settled = true
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(settled, false)
+  assert.equal(w.closed(), false)
+  acknowledge()
+  await pending
+  assert.equal(w.closed(), true)
+  assert.deepEqual(w.ops, ['init', 'close'])
+  assert.deepEqual(w.events, [{ kind: 'ready' }])
+})
+test('a rejected browser shutdown preserves the original transfer error', async () => {
+  const w = wire(undefined, undefined, async () => {
+    throw Error('private shutdown details')
+  })
+  await w.run(speech)
+  await w.run('read')
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(w.closed(), true)
+  assert.deepEqual(w.events, [{ kind: 'ready' }, { kind: 'error', code: 'protocol' }])
+})
+test('a synchronous browser shutdown failure cannot interrupt cancellation', async () => {
+  const w = wire(undefined, undefined, () => {
+    throw Error('private shutdown details')
+  })
+  await w.run(speech)
+  await w.run('cancel')
+  assert.equal(w.closed(), true)
+  assert.deepEqual(w.events, [{ kind: 'ready' }])
+})
+test('failed browser shutdown after transcription does not retry or report success', async () => {
+  const w = wire(undefined, undefined, () => {
+    throw Error('private shutdown details')
+  })
+  await w.run(speech)
+  await w.run(new Uint8Array([1, 2, 3]).buffer)
+  await w.run('finish')
+  assert.equal(w.closed(), true)
+  assert.equal(w.ops.filter((op) => op === 'close').length, 1)
+  assert.deepEqual(w.events.at(-1), { kind: 'error', code: 'render' })
+  assert.ok(!w.events.some((e) => e.kind === 'transcript'))
 })
 test('a cloud job checks the shared free allowance before opening the browser', () => {
   const ok = { usedBrowserTimeSeconds: 30, activeSessions: [], allowedBrowserAcquisitions: 1 }

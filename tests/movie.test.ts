@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
 import { once } from 'node:events'
-import { mkdtemp, readdir, rm, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, rename, rm, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { generateKeyPairSync, createHash } from 'node:crypto'
@@ -374,4 +374,83 @@ test('cloud service verifies an encrypted source, erases blocks before download 
     assert.equal(blocks.size, 0)
     assert.deepEqual(await readdir(root), [])
   }
+})
+
+test('failed block cleanup still removes scratch files and releases the renderer', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'wordcut-cleanup-'))
+  const blocks = new Set<string>()
+  let offline = true
+  let release!: () => void
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const server = movieServer({
+    root,
+    publicKey: publicKey.toString('base64'),
+    storage: {
+      async put(key) {
+        blocks.add(key)
+      },
+      async get() {
+        throw Error('unexpected read')
+      },
+      async remove(keys) {
+        if (offline && keys.length) {
+          await blocked
+          throw Error('storage')
+        }
+        for (const key of keys) blocks.delete(key)
+      },
+    },
+    run: async () => assert.fail('unexpected render'),
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(async () => {
+    release()
+    offline = false
+    server.close()
+    server.closeAllConnections()
+    await rm(root, { recursive: true, force: true })
+  })
+  const addr = server.address()
+  if (!addr || typeof addr === 'string') throw Error()
+  const call = (a: string, b?: Blob, job?: string) =>
+    proxyMovie(action(a, b, 0, job), config, (_url, init) =>
+      fetch('http://127.0.0.1:' + addr.port + '/job', init),
+    )
+  const { manifest, file } = movieEdit(source(), edits(), 480)
+  assert.equal((await call('create', manifest)).status, 200)
+  assert.equal((await call('push', file)).status, 200)
+  const [dir] = await readdir(root)
+  await writeFile(join(root, dir, 'result.mp4'), media)
+  const first = once(server, 'request')
+  const cancel = call('cancel')
+  await first
+  const second = once(server, 'request')
+  const duplicate = call('cancel')
+  await second
+  release()
+  assert.equal((await cancel).status, 502)
+  assert.equal((await duplicate).status, 502)
+  assert.equal(blocks.size, 1)
+  const scratch = await readdir(root)
+  const next = crypto.randomUUID()
+  const create = await call('create', manifest, next)
+  assert.deepEqual({ scratch, next: create.status }, { scratch: [], next: 200 })
+  offline = false
+  assert.equal((await call('cancel')).status, 404)
+  assert.equal((await call('push', file, next)).status, 200)
+  const held = root + '-held'
+  await rename(root, held)
+  try {
+    await writeFile(root, 'not a directory')
+    assert.equal((await call('cancel', undefined, next)).status, 502)
+    assert.equal((await call('create', manifest)).status, 409)
+  } finally {
+    await rm(root, { force: true })
+    await rename(held, root)
+  }
+  assert.equal((await call('cancel', undefined, next)).status, 200)
+  assert.deepEqual(await readdir(root), [])
 })
