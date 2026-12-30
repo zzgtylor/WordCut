@@ -58,7 +58,18 @@ export function loadTerms(storage?: Pick<Storage, 'getItem'>) {
 type Trie = { children: Map<string, Trie>; to?: string }
 const node = (): Trie => ({ children: new Map() })
 const latin = (s: string | undefined) => !!s && /[\p{Script=Latin}\p{M}\p{N}_]/u.test(s)
-const label = (t: Token) => t.kind === 'word' && !t.deleted && !t.protected && !t.mediaOnly
+function correctable(t: Token, previous?: Token) {
+  if (t.kind !== 'word' || t.deleted || t.protected || t.mediaOnly) return false
+  return (
+    !previous ||
+    (t.speaker === previous.speaker &&
+      !t.breakBefore &&
+      !t.chapter &&
+      !t.leadIn &&
+      !t.reviewBefore &&
+      !previous.reviewAfter)
+  )
+}
 export function textOf(tokens: Token[], a: number, b: number, raw = false) {
   let text = ''
   for (let i = a; i <= b; i++) {
@@ -86,7 +97,7 @@ export function suggestTerms(tokens: Token[], terms: Term[]): Correction[] {
   }
   const changes: Correction[] = []
   for (let i = 0; i < tokens.length;) {
-    if (!label(tokens[i])) {
+    if (!correctable(tokens[i])) {
       i++
       continue
     }
@@ -101,12 +112,7 @@ export function suggestTerms(tokens: Token[], terms: Term[]): Correction[] {
       text += part
       ends.push(text.length)
       i++
-    } while (
-      i < tokens.length &&
-      label(tokens[i]) &&
-      tokens[i].speaker === tokens[base].speaker &&
-      !tokens[i].breakBefore
-    )
+    } while (i < tokens.length && correctable(tokens[i], tokens[i - 1]))
     let cursor = 0,
       begin = -1,
       finish = -1,
@@ -166,11 +172,14 @@ export function applyTerms(tokens: Token[], changes: Correction[]): Token[] {
   let cursor = 0
   for (const { first, last, from, to } of changes) {
     if (
+      !Number.isInteger(first) ||
+      !Number.isInteger(last) ||
       first < cursor ||
       first > last ||
       last >= tokens.length ||
       !to.trim() ||
       /[\r\n]/.test(to) ||
+      !tokens.slice(first, last + 1).every((t, i, range) => correctable(t, range[i - 1])) ||
       textOf(tokens, first, last) !== from
     )
       throw new Error(
@@ -179,6 +188,7 @@ export function applyTerms(tokens: Token[], changes: Correction[]): Token[] {
     while (cursor < first) result.push(tokens[cursor++])
     const originalText = textOf(tokens, first, last, true)
     const t = { ...tokens[first], end: tokens[last].end, text: to, originalText } as Token
+    if (tokens[last].reviewAfter) t.reviewAfter = true
     if (first !== last) delete t.originalPart
     if (originalText === to && t.originalPart === undefined) delete t.originalText
     result.push(t)

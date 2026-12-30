@@ -68,6 +68,33 @@ const make = (...labels: string[]) =>
     ),
     labels.length,
   )
+test('correction and retiming keep the warning at the last word before unverified audio', () => {
+  const doc = fromTrack(
+    tokenize(
+      [
+        { text: 'Word', start: 0, end: 1, speaker: 'A' },
+        { text: 'cut', start: 1, end: 2, speaker: 'A', reviewAfter: true },
+      ],
+      2.1,
+    ),
+    2.1,
+  )
+  const merged = replaceText(doc, 0, 1, 'WordCut')
+  assert.equal(merged.tokens[0].reviewAfter, true)
+  const split = replaceText(merged, 0, 0, 'Word Cut')
+  const retimed = applyTiming(split, 0, 0, fineTiming(split, 0, 0))
+  assert.equal(retimed.tokens[0].reviewAfter, undefined)
+  assert.equal(retimed.tokens[1].reviewAfter, true)
+  assert.deepEqual(retimed.tokens[2], doc.tokens[2])
+  assert.deepEqual(buildPlan(retimed.tokens, 2.1), buildPlan(doc.tokens, 2.1))
+})
+test('text selection stops at a preceding review boundary', () => {
+  const doc = make('Stay', 'apart')
+  doc.tokens[0].reviewAfter = true
+  assert.throws(() => replaceText(doc, 0, 1, 'Together'))
+  assert.throws(() => fineTiming(doc, 0, 1))
+  assert.equal(replaceText(doc, 1, 1, 'here').tokens[0].reviewAfter, true)
+})
 test('split a sentence into timed Mandarin characters and English words, keeping numerals and punctuation', () => {
   assert.deepEqual(wordUnits('“明天见！”'), ['“明', '天', '见！”'])
   assert.deepEqual(wordUnits('Wait, let’s test WordCut 0.5.2!'), [

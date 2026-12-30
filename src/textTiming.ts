@@ -110,7 +110,7 @@ export function selectionIssue(doc: Arrangement, a: number, b: number) {
       t.mediaOnly ||
       t.protected ||
       t.trim ||
-      (i > a && t.reviewBefore) ||
+      (i > a && (t.reviewBefore || tokens[i - 1].reviewAfter)) ||
       t.keep !== undefined ||
       t.waveCut ||
       t.speaker !== tokens[a].speaker ||
@@ -134,6 +134,10 @@ function replaceRange(
   splits?: { first: number; last: number; count: number }[],
 ) {
   const tokens = doc.tokens.slice(0, a).concat(parts, doc.tokens.slice(b + 1))
+  if (doc.tokens[b].reviewAfter) {
+    const last = a + parts.length - 1
+    tokens[last] = { ...tokens[last], reviewAfter: true }
+  }
   if (parts.length !== b - a + 1)
     relinkOriginals(doc.tokens, tokens, splits ?? [{ first: a, last: b, count: parts.length }])
   const duration = sequenceLength(doc.sequence)
