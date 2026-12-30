@@ -223,6 +223,9 @@ test(
       execFileSync('ffprobe', ['-v', 'error', '-of', 'json', '-show_streams', path], { encoding: 'utf8' }),
     )
     assert.equal(info.streams[0].nb_frames, '240')
+    // The older stream-copy muxer on Debian applies setts at the MKV
+    // timescale even when it chooses a different MP4 output timescale.
+    assert.equal(info.streams[0].time_base, '1/1000')
     assert.ok(Math.abs(+info.streams[1].duration - (duration - 4)) < 0.005)
     execFileSync('ffmpeg', ['-v', 'error', '-xerror', '-i', path, '-f', 'null', '-'])
     await stage.close()

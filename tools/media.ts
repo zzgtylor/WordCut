@@ -528,6 +528,9 @@ export async function render(
         ...(movie?.stage ? ['-protocol_whitelist', 'file,http,tcp'] : []),
         ...['-f', 'concat', '-safe', movie?.stage ? '0' : '1', '-i', list, '-map', '1:v', '-c:v', 'copy', '-bsf:v'],
         `setts=ts=N/(${video.fps}*TB):duration=1/(${video.fps}*TB)`,
+        // FFmpeg 5.1 evaluates setts in the Matroska input clock but can
+        // mux at 16,000 Hz. Pin both sides to milliseconds on the worker.
+        ...(movie ? ['-video_track_timescale', '1000'] : []),
       )
     }
     args.push('-map', '0:a', ...encoding(output).map(x => movie && x === '192k' ? '128k' : x), ...stripTags, ...(movie ? ['-fs', String(MOVIE_OUTPUT)] : []), output)
@@ -548,7 +551,7 @@ export async function render(
       )
     )
       throw new Error(
-        `Expected ${result.duration}s, decoded ${durations.join(' / ')}s. Audio/video duration check failed.`,
+        movie ? 'timing' : `Expected ${result.duration}s, decoded ${durations.join(' / ')}s. Audio/video duration check failed.`,
       )
     // Link in the destination directory so an interrupted render cannot publish
     // a partial file, or replace an existing output created during rendering.
