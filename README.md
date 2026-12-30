@@ -18,7 +18,7 @@
 
 Use **⌘K** or **Ctrl+K** to find a command or jump to a time. Press **M** for chapters, keep up to ten local versions and export the retained transcript, captions and chapters together. Open **Install** to set up offline editing.
 
-The [private cloud build](./docs/cloud-workspace.md#english) adds opt-in Cloudflare transcription, media export and encrypted 24-hour transfers between devices. It requires its own deployment. The public links above still open the local editor.
+The [private cloud build](./docs/cloud-workspace.md#english) can transcribe an hour-long video in audio windows. Edit the transcript in Word or in the browser, then confirm a separate Railway upload to export one MP4. Cloudflare handles short jobs and optional encrypted 24-hour transfers. The public editor above runs on your device.
 
 ## Edit in Microsoft Word
 
@@ -229,7 +229,7 @@ Can you test a short timeline in your video editor, or share a case where a fill
 
 按 **⌘K** 或 **Ctrl+K** 搜索命令、跳到指定时间，按 **M** 管理章节。每份本机草稿可保留 10 个命名版本，剪完可把保留的文字、字幕和章节一起打包。点「安装」可配置离线编辑。
 
-[私人云端版](./docs/cloud-workspace.md#中文)需单独部署，可主动上传素材到 Cloudflare 转写、导出成片，或保存 24 小时加密云草稿，换一台设备继续剪。上方公开链接仍提供本地编辑。
+[私人云端版](./docs/cloud-workspace.md#中文)支持一小时以上的视频。把音频分段交给 Cloudflare 转写，在 Word 或浏览器中删改文稿，确认后由 Railway 合成一个 MP4。短片和可选的 24 小时加密草稿仍由 Cloudflare 处理。上方公开链接提供本机编辑。
 
 ### 直接用 Microsoft Word 剪辑
 
