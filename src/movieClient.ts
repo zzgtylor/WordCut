@@ -1,3 +1,10 @@
+import { splitPlan } from './sequence'
+import { activeSources } from './cloudProject'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
+import type { CloudProgress } from './cloudClient'
+import { MOVIE_PART, MOVIE_OUTPUT, MOVIE_CLIPS, type MovieState, type MovieAction } from './movieProtocol'
+
 import type { Track } from './project'
 import { buildPlan, type Token } from './edl'
 import { renderDocument } from './cloudClient'
@@ -9,10 +16,15 @@ export function movieEdit(track: Track, tokens: Token[], resolution: MovieResolu
   const { docText, media } = renderDocument(track, tokens, false, MOVIE_SECONDS)
   if (media.length !== 1) throw Error('sources')
   const file = media[0]
+  const { assets, sequence } = activeSources(track)
+  const plan = buildPlan(tokens, track.duration)
+  const count = sequence ? splitPlan(sequence, plan).length : plan.clips.length
+  if (count > MOVIE_CLIPS) throw Error('movie-clips')
   const data = movieManifest({
+    tracks: assets[0].movieTracks,
     version: 1,
     bytes: file.size,
-    expected: buildPlan(tokens, track.duration).total,
+    expected: plan.total,
     resolution,
     doc: JSON.parse(docText),
   })
@@ -20,11 +32,6 @@ export function movieEdit(track: Track, tokens: Token[], resolution: MovieResolu
   if (manifest.size > MOVIE_JSON) throw Error('document')
   return { file, manifest }
 }
-
-import { sha256 } from '@noble/hashes/sha2.js'
-import { bytesToHex } from '@noble/hashes/utils.js'
-import type { CloudProgress } from './cloudClient'
-import { MOVIE_PART, MOVIE_OUTPUT, type MovieState, type MovieAction } from './movieProtocol'
 
 function pause(ms: number, signal: AbortSignal) {
   signal.throwIfAborted()
@@ -220,8 +227,22 @@ export async function runMovie(
     if (!complete) await writer.abort().catch(() => {})
     writer.releaseLock()
     if (!interrupted && (accepted || signal.aborted)) {
-      await request('cancel').catch(() => {})
-      forget()
+      // A lost cancel response may mean the service already removed it.
+      // Retain the opaque handle until cleanup is acknowledged or has expired.
+      for (let n = 0; n < 3; n++) {
+        try {
+          await request('cancel')
+          forget()
+          break
+        } catch (error) {
+          if (error instanceof Error && error.message === 'expired') {
+            forget()
+            break
+          }
+          if (!transient(error) || n === 2) break
+          await net.wait(300 * (n + 1), new AbortController().signal)
+        }
+      }
     }
   }
 }

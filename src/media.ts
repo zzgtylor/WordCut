@@ -611,6 +611,13 @@ async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progre
     if (!audioTrack)
       throw new MediaError(tr('文件没有可读取的音轨。', 'The file has no readable audio track.'))
     const v = await input.getPrimaryVideoTrack()
+    // The selected track may be neither the first nor the first default.
+    // Keep its ordinal and the stream counts so cloud export can reject a
+    // demuxer mismatch instead of publishing the wrong picture or language.
+    const movieTracks = v ? {
+      audio: audioTrack.number, video: v.number,
+      audioCount: (await input.getAudioTracks()).length, videoCount: (await input.getVideoTracks()).length,
+    } : undefined
     // Keep the container clock for movies. The first picture can arrive after
     // speech starts, and the last picture need not be the end of the audio.
     const picture = v
@@ -675,7 +682,7 @@ async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progre
           buffer.sampleRate === outputRate(sampleRate) &&
           buffer.length === Math.round(duration * buffer.sampleRate)
         if (pcm ? exact : Math.abs(buffer.duration - duration) <= 0.05)
-          return { buffer, audio, video, picture, mp3 }
+          return { buffer, audio, video, picture, mp3, ...(movieTracks ? { movieTracks } : {}) }
       } catch (error) {
         signal?.throwIfAborted()
         if (error instanceof MediaError) throw error
@@ -759,7 +766,7 @@ async function readMedia(file: File, demo: boolean, signal?: AbortSignal, progre
     await buffer.read(0, Math.min(buffer.length, 1))
     signal?.throwIfAborted()
     keepInput = true
-    return { buffer, audio, video, picture, mp3 }
+    return { buffer, audio, video, picture, mp3, ...(movieTracks ? { movieTracks } : {}) }
   } finally {
     signal?.removeEventListener('abort', abort)
     if (!keepInput) input.dispose()

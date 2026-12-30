@@ -6,22 +6,25 @@ import { Modal } from './Modal'
 import { safeName, saveAs } from './Dialogs'
 import { DeliveryButton } from './DeliveryButton'
 import { activeSources } from './cloudProject'
-import { LIMIT, MEDIA_SECONDS } from './cloudProtocol'
-import type { CloudProgress } from './cloudClient'
+import { LIMIT, MAX_DOCUMENT, MEDIA_SECONDS } from './cloudProtocol'
+import { renderDocument, type CloudProgress } from './cloudClient'
 import type { Track } from './project'
 import type { useCloud } from './useCloud'
 import { movieEdit, runMovie } from './movieClient'
 import { canStageAudio, stageAudio } from './audioDownload'
 import type { MovieResolution } from './movieProtocol'
 
-export function isLongMovie(track: Track, seconds: number) {
+export function isLongMovie(track: Track, seconds: number, tokens?: Token[]) {
   if (!track.video) return false
   if (seconds > MEDIA_SECONDS || track.duration > MEDIA_SECONDS) return true
   try {
     const { assets } = activeSources(track)
-    return (
-      assets.some((t) => t.duration > MEDIA_SECONDS) || assets.reduce((s, t) => s + t.file.size, 0) > LIMIT
-    )
+    const total = assets.reduce((s, t) => s + t.file.size, 0)
+    if (assets.some((t) => t.duration > MEDIA_SECONDS) || total > LIMIT) return true
+    if (total + MAX_DOCUMENT <= LIMIT) return false
+    if (!tokens) return true
+    const { docText } = renderDocument(track, tokens, false, MEDIA_SECONDS)
+    return total + new Blob([docText]).size > LIMIT
   } catch {
     return false
   }
@@ -59,6 +62,11 @@ function message(code: string, explain: Props['explain']) {
       return tr(
         '原片上限 8 GiB，成片上限 3 GiB。请尝试 480p 或本机导出。',
         'Up to 8 GiB in and 3 GiB out. Try 480p or export on this device.',
+      )
+    case 'movie-clips':
+      return tr(
+        '时间线过于复杂，云端最多支持 4,096 个片段和 80,000 个文字或停顿。请分段或用本机导出。',
+        'Cloud export supports up to 4,096 clips and 80,000 words or pauses. Split this cut or use device export.',
       )
     case 'sources':
       return tr(

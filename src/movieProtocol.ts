@@ -4,6 +4,7 @@ import type { Token } from './edl'
 export const MOVIE_PART = 4 * 1024 * 1024
 export const MOVIE_BYTES = 8 * 1024 ** 3
 export const MOVIE_SECONDS = 3 * 3600
+export const MOVIE_CLIPS = 4096
 export const MOVIE_OUTPUT = 3 * 1024 ** 3
 export const MOVIE_JSON = MAX_DOCUMENT + 1024
 export type MovieResolution = 480 | 720
@@ -23,7 +24,10 @@ type MovieDoc = {
   sequence: { asset: number; start: number; end: number }[]
   tokens: Token[]
 }
+// One-based position among tracks of that kind. Never transmit labels or languages.
+export type MovieTracks = { audio: number; video: number; audioCount: number; videoCount: number }
 export type MovieManifest = {
+  tracks?: MovieTracks
   version: 1
   bytes: number
   expected: number
@@ -36,16 +40,31 @@ export function movieManifest(raw: unknown): MovieManifest {
   if (
     !job ||
     job.version !== 1 ||
-    Object.keys(job).some((k) => !['version', 'bytes', 'expected', 'resolution', 'doc'].includes(k))
+    Object.keys(job).some(
+      (k) => !['version', 'bytes', 'expected', 'resolution', 'doc', 'tracks'].includes(k),
+    )
   )
     throw Error('protocol')
   const { bytes, expected, resolution, doc } = job
   if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > MOVIE_BYTES) throw Error('movie-size')
   if (!Number.isFinite(expected) || expected <= 0 || expected > MOVIE_SECONDS) throw Error('movie-duration')
   if (resolution !== 480 && resolution !== 720) throw Error('protocol')
+  const t = job.tracks
+  if (
+    t !== undefined &&
+    (!t ||
+      typeof t !== 'object' ||
+      Object.keys(t).length !== 4 ||
+      ![t.audio, t.video, t.audioCount, t.videoCount].every(
+        (n) => Number.isInteger(n) && n >= 1 && n <= 16,
+      ) ||
+      t.audio > t.audioCount ||
+      t.video > t.videoCount)
+  )
+    throw Error('protocol')
   validateRenderDocument(doc, false, MOVIE_SECONDS)
-  if (doc.assets.length !== 1 || doc.sequence.length > 4096 || doc.tokens.length > 80000)
-    throw Error('sources')
+  if (doc.assets.length !== 1) throw Error('sources')
+  if (doc.sequence.length > MOVIE_CLIPS || doc.tokens.length > 80000) throw Error('movie-clips')
   let duration = 0
   for (const s of doc.sequence) {
     if (

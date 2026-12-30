@@ -343,7 +343,7 @@ type JobProps = Sound & {
   initialOptions?: CloudJobInitialOptions
 }
 export function CloudJob(props: JobProps) {
-  if (!props.importing && isLongMovie(props.track, props.plan.total))
+  if (!props.importing && isLongMovie(props.track, props.plan.total, props.tokens))
     return <MovieDialog {...props} explain={explanation} stage={(s) => stageLabel(s, false)} />
   return <StandardJob {...props} />
 }

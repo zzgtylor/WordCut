@@ -1,3 +1,4 @@
+import type { MovieTracks } from '../src/movieProtocol'
 import { DECODER_DRIFT } from '../src/mp3Recovery'
 import { frameAt, recordingRate, subFrameTail, type Rate } from '../src/frameRate'
 import { pictureRuns } from '../src/exports'
@@ -40,7 +41,7 @@ type Stream = {
   disposition?: { attached_pic?: number }
   side_data_list?: { rotation?: number }[]
 }
-export async function probe(file: string, format?: MovieFormat) {
+export async function probe(file: string, format?: MovieFormat, tracks?: MovieTracks) {
   const { stdout } = await execute('ffprobe', [
     '-v',
     'error',
@@ -52,9 +53,13 @@ export async function probe(file: string, format?: MovieFormat) {
     file,
   ])
   const raw = JSON.parse(stdout) as { streams: Stream[]; format: { duration: string; start_time: string } }
-  const audio = raw.streams.find((s) => s.codec_type === 'audio')
+  const sounds = raw.streams.filter((s) => s.codec_type === 'audio')
+  const pictures = raw.streams.filter((s) => s.codec_type === 'video' && !s.disposition?.attached_pic)
+  if (format && (sounds.length !== (tracks?.audioCount ?? 1) || pictures.length !== (tracks?.videoCount ?? 1)))
+    throw Error('source')
+  const audio = sounds[(tracks?.audio ?? 1) - 1]
   if (!audio) throw new Error('An audio stream is required in ' + basename(file))
-  const picture = raw.streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic)
+  const picture = pictures[(tracks?.video ?? 1) - 1]
   const duration = Number(raw.format.duration ?? audio.duration)
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('Cannot determine media duration')
   const rotation = picture?.side_data_list?.find((d) => d.rotation !== undefined)?.rotation ?? 0
@@ -92,18 +97,18 @@ export async function probe(file: string, format?: MovieFormat) {
     },
   }
 }
-async function identify(path: string, format?: MovieFormat) {
+async function identify(path: string, format?: MovieFormat, tracks?: MovieTracks) {
   const file = resolve(path)
   const h = createHash('sha256')
   for await (const chunk of createReadStream(file)) h.update(chunk)
   const sha256 = h.digest('hex')
-  const result = await probe(file, format)
+  const result = await probe(file, format, tracks)
   return { ...result, format, metadata: { ...result.metadata, sha256 } }
 }
 type Original = Awaited<ReturnType<typeof identify>>
-async function originals(paths: string[], refs?: { sha256?: string; duration?: number }[], format?: MovieFormat) {
+async function originals(paths: string[], refs?: { sha256?: string; duration?: number }[], format?: MovieFormat, tracks?: MovieTracks) {
   const files: Original[] = []
-  for (const path of paths) files.push(await identify(path, format))
+  for (const path of paths) files.push(await identify(path, format, tracks))
   if (!refs) return files
   const used = new Set<string>()
   const matching = refs.map((ref) => {
@@ -392,7 +397,7 @@ function encoding(out: string) {
   }
 }
 
-type MovieProfile = { format: MovieFormat; resolution: 480 | 720; progress: (fraction: number) => void }
+type MovieProfile = { tracks?: MovieTracks; format: MovieFormat; resolution: 480 | 720; progress: (fraction: number) => void }
 export async function render(
   job: Job,
   paths: string[],
@@ -413,7 +418,7 @@ export async function render(
   )
     throw new Error('Output already exists')
   const result = plan(job)
-  const files = await originals(paths, job.sources, movie?.format)
+  const files = await originals(paths, job.sources, movie?.format, movie?.tracks)
   const picture = files.find((f) => f.metadata.video)?.metadata.video
   const pictures = new Set(result.clips.map((c) => files[c.asset].picture).filter(Boolean))
   const rec709 =

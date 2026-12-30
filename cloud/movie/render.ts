@@ -2,7 +2,7 @@ import { open, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { probe, render } from '../../tools/media'
 import { plan, type Job } from '../../src/sdk'
-import { MOVIE_SECONDS, type MovieManifest } from '../../src/movieProtocol'
+import { MOVIE_CLIPS, MOVIE_SECONDS, type MovieManifest } from '../../src/movieProtocol'
 import { DECODER_DRIFT } from '../../src/mp3Recovery'
 
 export function container(bytes: Buffer) {
@@ -22,7 +22,7 @@ export async function renderMovie(dir: string, manifest: MovieManifest, progress
     await f.close()
   }
   const format = container(header)
-  const { metadata } = await probe(path, format)
+  const { metadata } = await probe(path, format, manifest.tracks)
   if (
     metadata.duration > MOVIE_SECONDS + DECODER_DRIFT ||
     Math.abs(metadata.duration - doc.assets[0].duration) > DECODER_DRIFT
@@ -40,14 +40,15 @@ export async function renderMovie(dir: string, manifest: MovieManifest, progress
       throw Error('source')
     }
   })()
-  if (Math.abs(result.duration - expected) > 0.001 || result.clips.length > 4096) throw Error('timing')
+  if (Math.abs(result.duration - expected) > 0.001 || result.clips.length > MOVIE_CLIPS)
+    throw Error('timing')
   progress(0.02)
   // render() hashes the complete file and verifies the EDL against the real
   // source and both output stream clocks before linking the finished MP4.
-  await render(job, [path], join(dir, 'result.mp4'), { movie: { format, resolution, progress } }).catch(
-    (e) => {
-      if (/matching original|sha-256/i.test(String(e))) throw Error('source')
-      throw e
-    },
-  )
+  await render(job, [path], join(dir, 'result.mp4'), {
+    movie: { format, resolution, progress, tracks: manifest.tracks },
+  }).catch((e) => {
+    if (/matching original|sha-256/i.test(String(e))) throw Error('source')
+    throw e
+  })
 }

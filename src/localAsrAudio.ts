@@ -77,7 +77,34 @@ function joinText(a: string, b: string) {
 
 // Remember the timed part of a merged word just for seam matching. This
 // evidence stays off the serialized transcript and cannot retain old jobs.
-const pointParts = new WeakMap<Word, { base: string; prefix: string; suffix: string }>()
+type PointParts = { base: string; prefix: string; suffix: string }
+const pointParts = new WeakMap<Word, PointParts>()
+
+// IndexedDB clones Word objects. Keep the timed/untimed split separately for
+// checkpoint replay, never in exported projects or the visible transcript.
+export type SeamEvidence = Array<[number, PointParts]>
+export function captureSeams(words: Word[]): SeamEvidence {
+  const parts: SeamEvidence = []
+  for (const [i, word] of words.entries()) {
+    const evidence = pointParts.get(word)
+    if (evidence) parts.push([i, { ...evidence }])
+  }
+  return parts
+}
+export function restoreSeams(words: Word[], parts: SeamEvidence = []) {
+  if (!Array.isArray(parts) || parts.length > words.length) return false
+  let previous = -1
+  for (const item of parts) {
+    if (!Array.isArray(item) || item.length !== 2) return false
+    const [i, p] = item
+    if (!Number.isInteger(i) || i <= previous || i >= words.length || !p ||
+      typeof p.base !== 'string' || typeof p.prefix !== 'string' || typeof p.suffix !== 'string' ||
+      p.prefix + p.base + p.suffix !== key(words[i])) return false
+    pointParts.set(words[i], { prefix: p.prefix, base: p.base, suffix: p.suffix })
+    previous = i
+  }
+  return true
+}
 
 // Whisper's 20 ms alignment grid occasionally assigns two pieces the same tick.
 // Keep them in one selectable unit, without inventing an extra audio interval.

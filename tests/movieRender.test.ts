@@ -106,3 +106,95 @@ test('a later video batch measures its offset in frames and reports seconds only
   assert.equal(videoProgress(0, 30, 0, 90), 0.05)
   assert.equal(videoProgress(2997, 29.97, 90, 160), 0.78)
 })
+
+test(
+  'cloud rendering uses the exact primary audio and video selected by the editor',
+  { skip: !ffmpeg },
+  async (t) => {
+    const { makeTrack } = await import('../src/media')
+    const dir = await mkdtemp(join(tmpdir(), 'wc-multitrack-'))
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const path = join(dir, 'source.bin')
+    execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=red:s=72x128:r=5:d=5',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=green:s=128x72:r=5:d=5',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=440:sample_rate=16000:duration=5',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=880:sample_rate=16000:duration=5',
+      '-map',
+      '0:v',
+      '-map',
+      '1:v',
+      '-map',
+      '2:a',
+      '-map',
+      '3:a',
+      '-c:v',
+      'libx264',
+      '-threads',
+      '1',
+      '-preset',
+      'ultrafast',
+      '-disposition:v:0',
+      '0',
+      '-disposition:v:1',
+      'default',
+      '-disposition:a:0',
+      '0',
+      '-disposition:a:1',
+      'default',
+      '-c:a',
+      'pcm_s16le',
+      '-f',
+      'mov',
+      path,
+    ])
+    const track = await makeTrack(new File([new Uint8Array(await readFile(path))], 'source.mov'))
+    t.after(() => track.buffer.dispose?.())
+    assert.equal(track.video?.width, 128)
+    const tokens: Token[] = [{ kind: 'word', text: 'kept', start: 0, end: 5, deleted: false, speaker: 'A' }]
+    const job = movieManifest(JSON.parse(await movieEdit(track, tokens, 480).manifest.text()))
+    await renderMovie(dir, job, () => {})
+    const result = join(dir, 'result.mp4')
+    const { streams } = JSON.parse(
+      execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-of', 'json', result], {
+        encoding: 'utf8',
+      }),
+    )
+    assert.equal(streams[0].width, 128)
+    assert.equal(streams[0].height, 72)
+    const data = execFileSync('ffmpeg', [
+      '-v',
+      'error',
+      '-i',
+      result,
+      '-map',
+      '0:a:0',
+      '-t',
+      '1',
+      '-ac',
+      '1',
+      '-ar',
+      '16000',
+      '-f',
+      's16le',
+      'pipe:1',
+    ])
+    const samples = new Int16Array(data.buffer, data.byteOffset, data.byteLength / 2)
+    const hz = samples.reduce((n, v, i) => n + Number(i > 0 && v > 0 && samples[i - 1] <= 0), 0)
+    assert.ok(Math.abs(hz - 880) < 5, String(hz))
+  },
+)

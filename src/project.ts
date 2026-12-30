@@ -26,6 +26,8 @@ import {
 } from './mp3Recovery'
 
 export interface Track {
+  /** Runtime selection from the immutable original, never the editable document. */
+  movieTracks?: import('./movieProtocol').MovieTracks
   /** A virtual document can reference the same source multiple times. */
   sequence?: import('./edl').Span[]
   assets?: Track[]

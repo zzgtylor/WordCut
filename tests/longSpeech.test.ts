@@ -222,3 +222,66 @@ test('an authenticated long-job transport rejects HTTP failures and uses a fixed
     result(),
   )
 })
+
+test('checkpoint replay preserves Mandarin and English negation across overlapping windows', async () => {
+  const cases = [
+    {
+      ph: [
+        [
+          { word: '我', start: 19.38, end: 19.7 },
+          { word: '不', start: 19.7, end: 19.7 },
+          { word: '同意', start: 19.7, end: 20.1 },
+        ],
+        [
+          { word: '我', start: 1.38, end: 1.7 },
+          { word: '同意', start: 1.7, end: 2.1 },
+        ],
+      ],
+      text: '我不同意',
+    },
+    {
+      ph: [
+        [
+          { word: 'I', start: 19.4, end: 19.8 },
+          { word: 'do', start: 19.8, end: 20.2 },
+          { word: 'not', start: 20.2, end: 20.2 },
+          { word: 'agree', start: 20.2, end: 20.6 },
+        ],
+        [
+          { word: 'I', start: 1.4, end: 1.8 },
+          { word: 'do', start: 1.8, end: 2.2 },
+          { word: 'agree', start: 2.2, end: 2.6 },
+          { word: 'today', start: 3, end: 3.2 },
+        ],
+      ],
+      text: 'Idonotagreetoday',
+    },
+  ]
+  for (const { ph, text } of cases) {
+    const run = (start: number, stop = false) =>
+      longSpeech(
+        audio(64),
+        'e'.repeat(64),
+        'auto',
+        signal(),
+        () => {},
+        async () => {
+          if (start === 1 && stop) throw Error('interrupted')
+          return { segments: [{ words: ph[start++] ?? [] }] }
+        },
+      )
+    const full = await run(0)
+    assert.equal(
+      full.words
+        .map((w) => w.text)
+        .join('')
+        .replaceAll(' ', ''),
+      text,
+    )
+    await full.clear?.()
+    await assert.rejects(run(0, true), /interrupted/)
+    const resumed = await run(1)
+    assert.deepEqual(resumed.words, full.words)
+    await resumed.clear?.()
+  }
+})

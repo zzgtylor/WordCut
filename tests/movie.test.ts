@@ -216,3 +216,70 @@ test('the dedicated service resumes complete chunks, refuses parallel jobs and c
   assert.equal((await call('status')).status, 404)
   assert.deepEqual(await readdir(temp), [])
 })
+
+test('the route includes document bytes and checks the actual number of kept clips before transfer', async () => {
+  const { isLongMovie } = await import('../src/MovieDialog')
+  const { LIMIT } = await import('../src/cloudProtocol')
+  const input = { ...source(300), file: { size: LIMIT - 65536 } as File }
+  const words: Token[] = Array.from({ length: 600 }, (_, i) => ({
+    kind: 'word',
+    text: 'hello',
+    start: i / 2,
+    end: (i + 1) / 2,
+    deleted: i === 100,
+    speaker: 'A',
+  }))
+  assert.equal(isLongMovie(input, 299.5, words), true)
+  assert.equal(isLongMovie({ ...input, file: { size: LIMIT - 1000000 } as File }, 299.5, words), false)
+  const many: Token[] = Array.from({ length: 8194 }, (_, i) => ({
+    kind: 'word',
+    start: i / 2,
+    end: (i + 1) / 2,
+    deleted: i % 2 === 1,
+    text: 'abc',
+    speaker: 'A',
+  }))
+  assert.throws(() => movieEdit(source(4097), many, 480), /movie-clips/)
+})
+test('cancel while receiving a part releases the job before a different upload', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'wc-cancel-'))
+  const server = movieServer({
+    root,
+    publicKey: publicKey.toString('base64'),
+    run: async () => {
+      throw Error('unexpected')
+    },
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(async () => {
+    server.close()
+    server.closeAllConnections()
+    await rm(root, { recursive: true, force: true })
+  })
+  const addr = server.address()
+  if (!addr || typeof addr === 'string') throw Error()
+  const base = 'http://127.0.0.1:' + addr.port + '/job'
+  const { manifest } = movieEdit(source(), edits(), 480)
+  const call = (a: string, b?: Blob, job?: string) =>
+    proxyMovie(action(a, b, 0, job), config, (_url, init) => fetch(base, init))
+  assert.equal((await call('create', manifest)).status, 200)
+  const part = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(new Uint8Array([1]))
+    },
+  })
+  const request = once(server, 'request')
+  const pending = proxyMovie(action('push', new Blob(['a'])), config, (_url, init) =>
+    fetch(base, { ...init, body: part }),
+  )
+  await request
+  const reply = await call('cancel')
+  assert.equal(reply.status, 200)
+  await pending
+  assert.equal((await call('status')).status, 404)
+  assert.deepEqual(await readdir(root), [])
+  const next = crypto.randomUUID()
+  assert.equal((await call('create', manifest, next)).status, 200)
+  await call('cancel', undefined, next)
+})

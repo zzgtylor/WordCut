@@ -103,6 +103,9 @@ export function movieServer(options: Options) {
   const verifyRequest = authorize(options.publicKey)
   let current: Work | undefined
   let busy = false
+  let pending:
+    | { id: string; req: IncomingMessage; res: ServerResponse; cancelled: boolean; done: Promise<void> }
+    | undefined
   const idle = options.idleMs ?? 10 * 60 * 1000,
     limit = options.limitMs ?? 6 * 3600 * 1000
   async function clear(work: Work) {
@@ -256,8 +259,28 @@ export function movieServer(options: Options) {
       } catch {
         return send(res, 401)
       }
+      // A cancel is allowed to interrupt its own request body or download.
+      // Wait for the writer to close before acknowledging deletion.
+      if (cmd.action === 'cancel' && pending?.id === cmd.id) {
+        const task = pending
+        task.cancelled = true
+        if (!task.req.complete) task.req.destroy()
+        else if (task.res.headersSent && !task.res.writableEnded) task.res.destroy()
+        await task.done
+        return send(res, current?.id === cmd.id ? 500 : 200, { ok: current?.id !== cmd.id })
+      }
       if (busy) return send(res, 429)
       busy = true
+      let release!: () => void
+      pending = {
+        id: cmd.id,
+        req,
+        res,
+        cancelled: false,
+        done: new Promise<void>((ok) => {
+          release = ok
+        }),
+      }
       try {
         await handle(req, res, cmd)
       } catch (e) {
@@ -266,7 +289,11 @@ export function movieServer(options: Options) {
           e instanceof Problem ? e.code : (e as NodeJS.ErrnoException)?.code === 'ENOSPC' ? 507 : 500,
         )
       } finally {
+        if (pending.cancelled && current?.id === cmd.id)
+          await clear(current).catch(() => console.error('Temporary file cleanup failed'))
+        pending = undefined
         busy = false
+        release()
       }
     },
   )
