@@ -78,7 +78,8 @@ export async function runMovie(
   signal: AbortSignal,
   report: (step: CloudProgress) => void,
   sink: WritableStream<Uint8Array>,
-  net: Network = { send: fetch, wait: pause },
+  // A bare fetch stored on an object receives that object as the Window receiver.
+  net: Network = { send: (...args) => fetch(...args), wait: pause },
 ) {
   const { id, forget } = await handle(manifest)
   const writer = sink.getWriter()

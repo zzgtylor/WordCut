@@ -161,8 +161,9 @@ async function memoryDrafts(baseURL: string) {
       const headers = new Headers(q.headers())
       if (owner) headers.set('cookie', cookie)
       requests.push(q.method())
+      const bytes = q.postDataBuffer()
       const response = await cloudGateway(
-        new Request(q.url(), { method: q.method(), headers, body: q.postDataBuffer() }),
+        new Request(q.url(), { method: q.method(), headers, body: bytes ? new Uint8Array(bytes) : null }),
         env,
       )
       await route.fulfill({
@@ -742,4 +743,95 @@ test('a long import retries only the failed speech window and reaches the final 
   await expect(page.locator('.words').last()).toContainText('passage16')
   expect(calls).toBe(16)
   expect(jobs.every((j) => j === '/api/cloud/speech')).toBe(true)
+})
+
+test('a video over 64 MiB uses native browser requests only after explicit Render consent', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== 'chrome', 'Chrome covers the disk-backed long-video download')
+  const dir = await mkdtemp(join(tmpdir(), 'wc-long-'))
+  const path = join(dir, 'restricted-name.mp4')
+  const fixture = await readFile('public/examples/before.mp4')
+  const padding = 64 * 1024 ** 2
+  const box = Buffer.alloc(8)
+  box.writeUInt32BE(padding)
+  box.write('free', 4)
+  const bytes = fixture.length + padding
+  const actions: string[] = []
+  let speech = 0,
+    offset = 0
+  try {
+    await writeFile(path, Buffer.concat([fixture, box]))
+    await (await import('node:fs/promises')).truncate(path, bytes)
+    await page.addInitScript(() =>
+      Object.defineProperty(window, 'showSaveFilePicker', { value: undefined }),
+    )
+    await page.route('**/api/cloud/**', async (r) => {
+      const q = r.request()
+      const name = new URL(q.url()).pathname.split('/').at(-1)
+      if (name === 'session') return r.fulfill({ json: { ok: true, ready: true, longRender: true } })
+      if (name === 'quota') return r.fulfill({ json: { state: 'budget', remaining: 0, reserve: 125 } })
+      if (name === 'speech') {
+        speech++
+        return r.fulfill({
+          json: {
+            segments: [
+              {
+                words: [
+                  { word: 'Confidential', start: 0.5, end: 1.4 },
+                  { word: 'testing', start: 1.45, end: 1.8 },
+                ],
+              },
+            ],
+          },
+        })
+      }
+      expect(name).toBe('movie')
+      const action = q.headers()['x-wordcut-action']
+      actions.push(action)
+      if (action === 'create') {
+        const raw = q.postDataBuffer()!.toString()
+        expect(raw).not.toContain('Confidential')
+        expect(raw).not.toContain('restricted-name')
+        expect(JSON.parse(raw).bytes).toBe(bytes)
+      } else if (action === 'push') {
+        expect(Number(q.headers()['x-wordcut-offset'])).toBe(offset)
+        offset = Math.min(bytes, offset + 4 * 1024 ** 2)
+      } else if (action === 'finish') {
+        expect(offset).toBe(bytes)
+        return r.fulfill({
+          json: {
+            phase: 'ready',
+            offset,
+            size: fixture.length,
+            sha256: createHash('sha256').update(fixture).digest('hex'),
+          },
+        })
+      } else if (action === 'read')
+        return r.fulfill({ contentType: 'application/octet-stream', body: fixture })
+      else if (action === 'cancel') return r.fulfill({ json: { ok: true } })
+      return r.fulfill({ json: { phase: 'uploading', offset } })
+    })
+    await page.goto('./')
+    await expect(page.locator('.rail-cloud.active')).toBeAttached()
+    await button(page, 'Import').click()
+    await page.locator('.cloud-job input[type=file]').setInputFiles(path)
+    await expect(page.getByRole('dialog')).toContainText('audio only')
+    expect(speech).toBe(0)
+    await button(page, 'Upload & transcribe').click()
+    await expect(page.locator('.words').first()).toContainText('Confidential', { timeout: 60000 })
+    expect(speech).toBe(1)
+    await button(page, 'Export').click()
+    const start = button(page, 'Upload to Render & export')
+    await expect(start).toBeEnabled()
+    expect(actions).toEqual([])
+    await start.click()
+    await expect.poll(() => actions[0], { timeout: 10000 }).toBe('create')
+    await expect.poll(() => actions.at(-1), { timeout: 60000 }).toBe('cancel')
+    await expect(page.locator('.cloud-job')).toHaveCount(0)
+    expect(actions.filter((a) => a === 'push')).toHaveLength(17)
+    expect(actions.slice(-3)).toEqual(['finish', 'read', 'cancel'])
+  } finally {
+    await rm(dir, { force: true, recursive: true })
+  }
 })
