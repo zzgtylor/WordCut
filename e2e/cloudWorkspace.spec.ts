@@ -1,3 +1,4 @@
+import { get } from 'node:http'
 import { createServer } from 'node:https'
 import { execFileSync } from 'node:child_process'
 import { readDraft } from '../src/cloudDraft'
@@ -8,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { listen } from './plainHost'
 import { button, silence } from './studioHelpers'
 import { cloudGateway, type Bindings } from '../cloud/worker'
 
@@ -699,50 +701,76 @@ for (const action of ['discard', 'backup']) {
 
 test('a long import retries only the failed speech window and reaches the final minute', async ({
   page,
+  baseURL,
 }) => {
-  let calls = 0
+  // WebKit's route.request().postDataBuffer() is null for Blob uploads.
+  // Receive the native request over loopback, including the retried window.
   const jobs: string[] = []
-  await page.route('**/api/cloud/**', async (route) => {
-    const q = route.request(),
-      path = new URL(q.url()).pathname
-    if (path.endsWith('/session'))
-      return route.fulfill({ json: { ok: true, ready: true, drafts: true, longRender: true } })
-    if (path.endsWith('/quota'))
-      return route.fulfill({ json: { state: 'budget', remaining: 0, reserve: 125 } })
+  const waves: Buffer[] = []
+  const preview = new URL(baseURL!)
+  const host = await listen(async (req, res) => {
+    const path = req.url!
+    if (!path.startsWith('/api/cloud/')) {
+      const asset = new URL(preview)
+      asset.pathname = path.split('?')[0]
+      get(asset, (upstream) => {
+        res.writeHead(upstream.statusCode!, upstream.headers)
+        upstream.pipe(res)
+      }).on('error', () => res.writeHead(502).end())
+      return
+    }
+    const reply = (value: object, status = 200) =>
+      res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value))
+    if (path === '/api/cloud/session')
+      return reply({ ok: true, ready: true, drafts: true, longRender: true })
+    if (path === '/api/cloud/quota') return reply({ state: 'budget', remaining: 0, reserve: 125 })
     jobs.push(path)
-    if (!path.endsWith('/speech')) return route.abort()
-    const data = q.postDataBuffer()!
-    expect(data.subarray(0, 4).toString()).toBe('RIFF')
-    expect(data.readUInt32LE(24)).toBe(16000)
-    expect(data.length).toBeLessThanOrEqual(960044)
-    expect(q.headers()['x-wordcut-language']).toBe('en')
-    calls++
-    if (calls === 2) return route.fulfill({ status: 429, json: {} })
-    return route.fulfill({
-      json: { segments: [{ words: [{ start: 4, end: 5, word: 'passage' + calls }] }] },
+    if (
+      path !== '/api/cloud/speech' ||
+      req.method !== 'POST' ||
+      req.headers['content-type'] !== 'audio/wav' ||
+      req.headers['x-wordcut-language'] !== 'en'
+    )
+      return reply({}, 400)
+    const parts: Buffer[] = []
+    for await (const chunk of req) parts.push(chunk)
+    waves.push(Buffer.concat(parts))
+    if (waves.length === 2) return reply({}, 429)
+    return reply({ segments: [{ words: [{ start: 4, end: 5, word: 'passage' + waves.length }] }] })
+  })
+  try {
+    await page.routeWebSocket('**/api/cloud/run', (s) => {
+      jobs.push('browser')
+      void s.close()
     })
-  })
-  await page.routeWebSocket('**/api/cloud/run', (s) => {
-    jobs.push('browser')
-    void s.close()
-  })
-  await page.goto('./')
-  await expect(page.locator('.rail-cloud.active')).toBeAttached()
-  await button(page, 'Import').click()
-  const dialog = page.getByRole('dialog')
-  await dialog
-    .locator('input[type=file]')
-    .setInputFiles({ name: 'voice.wav', mimeType: 'audio/wav', buffer: silence(301) })
-  await expect(dialog).toContainText('audio only')
-  await dialog.getByLabel('Spoken language').selectOption('en')
-  expect(jobs).toEqual([])
-  await button(page, 'Upload & transcribe').click()
-  await expect(dialog.getByRole('alert')).toContainText('allowance')
-  await button(page, 'Upload & transcribe').click()
-  await expect(page.locator('.words').first()).toContainText('passage1', { timeout: 60000 })
-  await expect(page.locator('.words').last()).toContainText('passage16')
-  expect(calls).toBe(16)
-  expect(jobs.every((j) => j === '/api/cloud/speech')).toBe(true)
+    await page.goto(new URL(preview.pathname, host.url).href)
+    await expect(page.locator('.rail-cloud.active')).toBeAttached()
+    await button(page, 'Import').click()
+    const dialog = page.getByRole('dialog')
+    await dialog
+      .locator('input[type=file]')
+      .setInputFiles({ name: 'voice.wav', mimeType: 'audio/wav', buffer: silence(301) })
+    await expect(dialog).toContainText('audio only')
+    await dialog.getByLabel('Spoken language').selectOption('en')
+    expect(jobs).toEqual([])
+    await button(page, 'Upload & transcribe').click()
+    await expect(dialog.getByRole('alert')).toContainText('allowance')
+    await button(page, 'Upload & transcribe').click()
+    await expect(page.locator('.words').first()).toContainText('passage1', { timeout: 60000 })
+    await expect(page.locator('.words').last()).toContainText('passage16')
+    expect(jobs).toEqual(Array(16).fill('/api/cloud/speech'))
+    expect(waves.map((w) => w.length)).toEqual([704044, ...Array(14).fill(768044), 736044])
+    for (const data of waves) {
+      expect(data.subarray(0, 4).toString()).toBe('RIFF')
+      expect(data.readUInt16LE(22)).toBe(1)
+      expect(data.readUInt32LE(24)).toBe(16000)
+      expect(data.readUInt16LE(34)).toBe(16)
+      expect(data.readUInt32LE(40)).toBe(data.length - 44)
+      expect(data.length).toBeLessThanOrEqual(960044)
+    }
+  } finally {
+    await host.close()
+  }
 })
 
 test('a video over 64 MiB uses native browser requests only after explicit Railway consent', async ({
