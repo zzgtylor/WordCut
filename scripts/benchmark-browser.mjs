@@ -157,6 +157,56 @@ async function downloadSections(page, button) {
   }
 }
 
+async function verifyCancellation(page, render, button) {
+  const save = await page.evaluateHandle(() => {
+    const pick = window.showSaveFilePicker
+    const gate = Promise.withResolvers()
+    const state = { paused: false, resume: gate.resolve, outcome: '' }
+    window.showSaveFilePicker = async () => {
+      window.showSaveFilePicker = pick
+      const file = await pick()
+      return {
+        name: file.name,
+        async createWritable() {
+          const disk = await file.createWritable()
+          return new WritableStream({
+            async write(bytes) {
+              await disk.write(bytes)
+              if (document.querySelector('.export-panel progress')?.value > 0) {
+                state.paused = true
+                await gate.promise
+              }
+            },
+            async abort(reason) {
+              state.outcome = await disk.abort(reason).then(
+                () => reason?.name ?? 'unknown',
+                () => 'abort failed',
+              )
+            },
+            async close() {
+              await disk.close()
+              state.outcome = 'committed'
+            },
+          })
+        },
+      }
+    }
+    return state
+  })
+  try {
+    await render()
+    await page.waitForFunction((s) => s.paused || s.outcome, save)
+    assert.equal(await save.evaluate((s) => s.paused), true, 'WAV finished before cancellation')
+    await button('Cancel').click()
+  } finally {
+    await save.evaluate((s) => s.resume())
+  }
+  await page.waitForFunction((s) => s.outcome, save, { timeout: 30000 })
+  assert.equal(await save.evaluate((s) => s.outcome), 'AbortError')
+  await save.dispose()
+  await page.locator('.export-panel').waitFor({ state: 'hidden' })
+}
+
 async function run(id, url, dir) {
   const [hours, codec] = id.split(':')
   const duration = Number(hours) * 3600
@@ -348,10 +398,7 @@ async function run(id, url, dir) {
       await button('Export').click()
       await button('Export WAV').click()
     }
-    await render()
-    await page.waitForFunction(() => document.querySelector('.export-panel progress')?.value > 0)
-    await button('Cancel').click()
-    await page.locator('.export-panel').waitFor({ state: 'hidden' })
+    await verifyCancellation(page, render, button)
     result.afterAbortBytes = await page.evaluate(
       async () => (await (await window.showSaveFilePicker()).getFile()).size,
     )

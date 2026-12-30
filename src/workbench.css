@@ -400,6 +400,9 @@ dialog:has(.dialog-footer) .modal-head {
 .dialog-footer .btn.primary {
   padding-inline: 18px;
 }
+.export-panel .dialog-footer .btn.primary {
+  min-inline-size: 9rem;
+}
 .dialog-body .drop,
 .cloud-job .wc-media {
   border-radius: 12px;

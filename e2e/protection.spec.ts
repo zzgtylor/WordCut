@@ -779,8 +779,25 @@ for (const zh of [false, true]) {
     await page.evaluate(() => {
       document.body.dataset.stage = 'retry'
     })
+    const movement = await dialog(page).evaluateHandle((panel) => {
+      const positions = new Map<string, number>()
+      const observer = new MutationObserver(() => {
+        const row = panel.querySelector('.dialog-footer progress + .actions')
+        const cancel = row?.querySelector('button')
+        const label = row?.querySelector('.primary')?.textContent
+        if (cancel && label && cancel.isConnected) positions.set(label, cancel.getBoundingClientRect().x)
+      })
+      observer.observe(panel, { childList: true, characterData: true, subtree: true })
+      return { positions, observer }
+    })
     await retry.click()
     await expect(dialog(page)).toHaveCount(0, { timeout: 90000 })
+    const left = await movement.evaluate(({ positions, observer }) => {
+      observer.disconnect()
+      return [...positions.values()]
+    })
+    expect(left.length).toBeGreaterThan(1)
+    expect(Math.max(...left) - Math.min(...left)).toBeLessThan(1)
     expect(await page.evaluate(() => document.body.dataset.committed)).toBe('yes')
     await expect(page.locator('.token.deleted[data-idx="0"]')).toHaveCount(1)
     expect(posts).toEqual([])
