@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { plan, exportEdit, type Job, type Operation } from '../src/sdk'
+import { plan, exportEdit, roughCut, type Job, type Operation } from '../src/sdk'
 import { buildPlan, edit, initial, tokenize } from '../src/edl'
 import { captions } from '../src/exports'
 import { language } from '../src/i18n'
@@ -208,4 +208,128 @@ test('export frame rates are only accepted for timeline XML', () => {
     assert.throws(() => exportEdit(request(), format, { fps: 25 }), /fps/i)
   assert.throws(() => exportEdit(request(), 'xml', { fps: 241 }), /fps/i)
   assert.match(exportEdit(request(), 'fcpxml', { fps: 25 }), /<fcpxml/)
+})
+
+test('Chapter labels and review flags survive a Studio v5 round trip through the SDK', () => {
+  const { name, sha256, duration } = source
+  const project = JSON.parse(exportEdit(request([cut]), 'edl'))
+  const input: Job = { version: 1, sources: [{ name, sha256, duration }], project }
+  project.tokens[0].chapter = '第 1 章 · Intro'
+  project.tokens[0].reviewAfter = true
+  assert.equal(plan(input).tokens[0].chapter, project.tokens[0].chapter)
+  assert.deepEqual(JSON.parse(exportEdit(input, 'edl')).tokens, project.tokens)
+  for (const bad of [' ', ' x', 'a'.repeat(121), '\nx', 4]) {
+    project.tokens[0].chapter = bad
+    assert.throws(() => plan(input))
+  }
+})
+
+test('source words accept optional boolean reviewAfter and keep the trailing audio protected through plan, roughCut, and v5 reopen', () => {
+  const shortTail: Job = {
+    version: 1,
+    sources: [
+      {
+        name: 'tail.wav',
+        duration: 1.2,
+        sha256: 'c'.repeat(64),
+        words: [
+          { text: 'Keep', start: 0, end: 0.4, speaker: 'Sam' },
+          { text: 'um', start: 0.4, end: 1, speaker: 'Sam', reviewAfter: true },
+        ],
+      },
+    ],
+  }
+  const planned = plan(shortTail)
+  assert.equal(planned.tokens[1].reviewAfter, true)
+  assert.equal(planned.tokens[2].kind, 'pause')
+  assert.equal(planned.tokens[2].reviewBefore, true)
+
+  const cutTail = plan({ ...shortTail, edits: [{ op: 'cut', indices: [1] }] })
+  assert.deepEqual(
+    cutTail.clips.map((c) => [c.start, c.end]),
+    [
+      [0, 0.4],
+      [1, 1.2],
+    ],
+  )
+
+  const rough = roughCut(shortTail)
+  const roughPlan = plan(rough.job)
+  assert.deepEqual(
+    roughPlan.clips.map((c) => [c.start, c.end]),
+    [
+      [0, 0.4],
+      [1, 1.2],
+    ],
+  )
+
+  const edl = JSON.parse(exportEdit(rough.job, 'edl'))
+  const reopened = plan({
+    version: 1,
+    project: edl,
+    sources: [{ name: 'tail.wav', duration: 1.2, sha256: 'c'.repeat(64) }],
+  })
+  assert.deepEqual(reopened.tokens, roughPlan.tokens)
+  assert.deepEqual(reopened.clips, roughPlan.clips)
+
+  const longTail: Job = {
+    version: 1,
+    listened: true,
+    sources: [
+      {
+        name: 'long-tail.wav',
+        duration: 3,
+        sha256: 'd'.repeat(64),
+        words: [
+          { text: 'Keep', start: 0, end: 0.4, speaker: 'Sam' },
+          { text: 'stop', start: 0.4, end: 1, speaker: 'Sam', reviewAfter: true },
+        ],
+      },
+    ],
+  }
+  const longRough = roughCut(longTail)
+  assert.deepEqual(longRough.applied, [])
+  assert.equal(longRough.review.some((r) => r.kind === 'gap' && r.reviewFirst), true)
+  assert.equal(plan(longRough.job).duration, 3)
+
+  assert.equal(
+    plan({
+      version: 1,
+      sources: [
+        {
+          name: 'false-flag.wav',
+          duration: 1.2,
+          words: [{ text: 'Keep', start: 0, end: 1, speaker: 'Sam', reviewAfter: false }],
+        },
+      ],
+    }).tokens.length,
+    1,
+  )
+
+  for (const bad of ['true', 1, null, {}]) {
+    assert.throws(() =>
+      plan({
+        version: 1,
+        sources: [
+          {
+            name: 'bad.wav',
+            duration: 1.2,
+            words: [{ text: 'Keep', start: 0, end: 1, reviewAfter: bad as unknown as boolean }],
+          },
+        ],
+      }),
+    )
+  }
+  assert.throws(() =>
+    roughCut({
+      version: 1,
+      sources: [
+        {
+          name: 'extra.wav',
+          duration: 1.2,
+          words: [{ text: 'Keep', start: 0, end: 1, extraFlag: true } as unknown as (typeof words)[number]],
+        },
+      ],
+    }),
+  )
 })

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { localMediaFile } from './media'
+import { localMediaFile, videoInfo } from './media'
 import { readOptions } from './source'
 import type { Plan } from './edl'
 import { hdrCodec, type HdrFormat } from './hdr'
@@ -141,11 +141,7 @@ export async function inspectVideos(
         codec = null
         continue
       }
-      video ??= {
-        width: await v.getDisplayWidth(),
-        height: await v.getDisplayHeight(),
-        fps: (await v.computePacketStats(240)).averagePacketRate,
-      }
+      video ??= await videoInfo(v)
       seconds ??= (await v.getDurationFromMetadata()) ?? 0
       const [canRead, kind, highRange] = await Promise.all([
         canDecodeVideo(v).catch(() => false),

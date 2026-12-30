@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { test, expect, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
-import { button, jsonFile, openMovie, pixels, timed, silence, exportMovie } from './studioHelpers'
+import { button, jsonFile, openMovie, pixels, timed, silence, exportMovie, ensureQuickEdits } from './studioHelpers'
 import { packWord, wordParts, docxType } from '../src/wordZip'
 import { mainNS, makeSheet, writeWord } from '../src/wordFile'
 import { tokenize } from '../src/edl'
@@ -378,7 +378,7 @@ test('auto pause Word preview can keep the original pause before applying and ex
 
 test('auto pause uses the same settings as global cleanup and reset keeps the cut', async ({ page }) => {
   await pauseRecording(page)
-  if (await button(page, 'Quick edits').isVisible()) await button(page, 'Quick edits').click()
+  await ensureQuickEdits(page)
   await expect(page.locator('#threshold')).toBeHidden()
   await page.getByText('Pause settings', { exact: false }).click()
   await button(page, '0.2 s').click()
@@ -425,4 +425,267 @@ test('auto pause and all narrow toolbar actions retain visible labels or icons',
   await button(page, 'Copy clip').click()
   await expect(button(page, 'Paste before')).toBeEnabled()
   await icons()
+})
+
+test('cross-token Chinese name merge plus later cut preserves intervening words and unrelated pauses in browser Word import', async ({
+  page,
+}) => {
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const input = page.locator('.import-dialog input[type=file]')
+  const wav = silence(4)
+  const wordsData = [
+    ['林', 0, 0.5],
+    ['夏', 0.5, 1.0],
+    ['前', 2.19, 2.69],
+    ['删', 2.69, 3.19],
+    ['后', 3.19, 3.69],
+  ] as const
+  for (const [, a, b] of wordsData) {
+    for (let i = Math.round(a * 8000); i < Math.round(b * 8000); i++) {
+      wav.writeInt16LE(Math.round(8000 * Math.sin((2 * Math.PI * i * 320) / 8000)), 44 + 2 * i)
+    }
+  }
+  await input.first().setInputFiles({ name: 'merge-pause.wav', mimeType: 'audio/wav', buffer: wav })
+  await button(page, 'Project / JSON').click()
+  await input
+    .last()
+    .setInputFiles(
+      jsonFile(wordsData.map(([text, start, end]) => ({ text, start, end, speaker: 'A' }))),
+    )
+  await button(page, 'Open project').click()
+  await expect(words(page)).toHaveText(['林', '夏', '前', '删', '后'])
+  await open(page)
+  const file = await download(page, 'Download .docx')
+  const edited = await change(file, (xml) =>
+    xml.replace(
+      '<w:t xml:space="preserve">林夏前删后</w:t>',
+      '<w:t/></w:r>' +
+        '<w:del w:id="1"><w:r><w:delText>林夏</w:delText></w:r></w:del>' +
+        '<w:ins w:id="2"><w:r><w:t>欧阳夏</w:t></w:r></w:ins>' +
+        '<w:r><w:t>前</w:t></w:r>' +
+        '<w:del w:id="3"><w:r><w:delText>删</w:delText></w:r></w:del>' +
+        '<w:r><w:t>后</w:t></w:r><w:r><w:t/>',
+    ),
+  )
+  await importEdited(page, edited)
+  await expect(button(page, 'Apply edits')).toBeEnabled()
+  await button(page, 'Apply edits').click()
+  await expect(words(page)).toHaveText(['欧阳夏', '前', '后'])
+  await expect(page.locator('.token.trimmed')).toHaveCount(0)
+})
+
+for (const [a, b, value, between, seconds = 1, gap = 0, tail = '继续', prefix = '', suffix = ''] of [
+  ['吹唢', '呐，', '喇叭', true, 1, 0, '吹得好。', '吹', '，'],
+  ['吹唢', '呐，', '喇叭', false, 1, 0, '吹得好。', '吹', '，'],
+  ['吹唢', '呐，', '喇叭，', true, 1, 0, '吹得好。', '吹'],
+  ['吹唢', '呐，', '喇叭，', false, 1, 0, '吹得好。', '吹'],
+  ['somebody', 'um,', 'one else', true, 1, 0, 'next.', 'some', ','],
+  ['somebody', 'um,', 'one else', false, 1, 0, 'next.', 'some', ','],
+  ['唢', '呐，', '喇叭，', true, 1, 0, '吹得好。'],
+  ['唢', '呐，', '喇叭，', false, 1, 0, '吹得好。'],
+  ['唢', '呐，', '喇叭，', true, 1, 0.25, '吹得好。'],
+  ['唢', '呐，', '喇叭，', false, 1, 0.25, '吹得好。'],
+  ['唢', '呐，', '喇叭，', true, 0.26, 0, '吹得好。'],
+  ['唢', '呐，', '喇叭，', false, 0.26, 0, '吹得好。'],
+  ['唢', '呐，', '喇叭，', true, 0.26, 0.25, '吹得好。'],
+  ['唢', '呐，', '喇叭，', false, 0.26, 0.25, '吹得好。'],
+  ['天', '啊，', '天哪，', true, 1, 0, '真棒。'],
+  ['天', '啊，', '天哪，', false, 1, 0, '真棒。'],
+  ['天', '啊，', '天哪，', true, 1, 0.25, '真棒。'],
+  ['天', '啊，', '天哪，', false, 1, 0.25, '真棒。'],
+  ['天', '啊，', '天哪，', true, 0.26, 0, '真棒。'],
+  ['天', '啊，', '天哪，', false, 0.26, 0, '真棒。'],
+  ['天', '啊，', '天哪，', true, 0.26, 0.25, '真棒。'],
+  ['天', '啊，', '天哪，', false, 0.26, 0.25, '真棒。'],
+  ['金', '额，', '经费，', true, 1, 0.21],
+  ['金', '额，', '经费，', false, 1, 0.21],
+  ['金', '额，', '经费，', true, 1, 0.4],
+  ['金', '额，', '经费，', false, 1, 0.4],
+  ['金', '额，', '经费，', true, 1, 0.25],
+  ['金', '额，', '经费，', false, 1, 0.25],
+  ['金', '额，', '经费，', true, 0.26, 0.24],
+  ['金', '额，', '经费，', false, 0.26, 0.24],
+  ['金', '额，', '经费，', true, 0.26],
+  ['名', '额，', '人数，', true, 0.26],
+  ['金', '额，', '经费，', false, 0.26],
+  ['名', '额，', '人数，', false, 0.26],
+  ['嗯，', '这是', '那是', false],
+  ['林', '夏', '林霞', true],
+  ['金', '额，', '经费，', true],
+  ['名', '额，', '人数，', true],
+  ['金', '额，', '经费，', false],
+  ['名', '额，', '人数，', false],
+  ['嗯，', '这是', '嗯，是', false],
+  ['啊', '明', '阿明哥', false],
+] as const) {
+  test(
+    'adjacent Chinese XML revisions keep audio or warn ' +
+      prefix +
+      value +
+      (between ? ' D/I/D ' : ' D/D/I ') +
+      seconds +
+      (gap ? ' gap ' + gap : ''),
+    async ({ page }) => {
+      await page.goto('./')
+      await button(page, 'Import').click()
+      const input = page.locator('.import-dialog input[type=file]')
+      await input
+        .first()
+        .setInputFiles({ name: 'names.wav', mimeType: 'audio/wav', buffer: silence(seconds * 3 + gap) })
+      await button(page, 'Project / JSON').click()
+      await input.last().setInputFiles(
+        jsonFile(
+          [a, b, tail].map((text, start) => ({
+            text,
+            start: start * seconds + (start ? gap : 0),
+            end: (start + 1) * seconds + (start ? gap : 0),
+            speaker: 'A',
+          })),
+        ),
+      )
+      await button(page, 'Open project').click()
+      await expect(words(page)).toHaveText([a, b, tail])
+      await open(page)
+      const file = await download(page, 'Download .docx')
+      const del = (text: string, id: number) =>
+        '<w:del w:id="' + id + '"><w:r><w:delText>' + text + '</w:delText></w:r></w:del>'
+      const ins = '<w:ins w:id="2"><w:r><w:t>' + value + '</w:t></w:r></w:ins>'
+      const space = /[a-z]$/i.test(a) ? ' ' : ''
+      const first = del(a.slice(prefix.length) + space, 1)
+      const second = del(b.slice(0, b.length - suffix.length), 3)
+      const xml = first + (between ? ins + second : second + ins)
+      await importEdited(
+        page,
+        await change(file, (s) =>
+          s.replace(
+            '<w:t xml:space="preserve">' + a + space + b + space + tail + '</w:t>',
+            '<w:t>' + prefix + '</w:t></w:r>' + xml + '<w:r><w:t>' + suffix + space + tail + '</w:t>',
+          ),
+        ),
+      )
+      const apply = button(page, 'Apply edits')
+      const warning = dialog(page).getByRole('alert')
+      await expect(apply.or(warning).first()).toBeVisible()
+      if (tail === '继续' && b !== '额，' && value !== '那是' && (await warning.isVisible()))
+        await expect(warning).toContainText(/paragraph 1/i)
+      else {
+        const times = dialog(page).locator('.word-times time')
+        const cut = value === '那是'
+        await expect(times.last()).toHaveText(
+          cut ? '00:02.0' : seconds === 1 && !gap ? '00:03.0' : await times.first().innerText(),
+        )
+        await apply.click()
+        await expect
+          .poll(async () => (await words(page).allTextContents()).join(''))
+          .toBe(prefix + value + suffix + space + tail)
+        if (cut) await expect(page.locator('.words .token.deleted')).toHaveText(['嗯，'])
+        else await expect(page.locator('.words .token.deleted')).toHaveCount(0)
+      }
+    },
+  )
+}
+
+for (const [mode, xmlBody] of [
+  [
+    'DID',
+    '<w:del w:id="1"><w:r><w:delText>吹唢</w:delText></w:r></w:del><w:ins w:id="3"><w:r><w:t>吹笛，</w:t></w:r></w:ins><w:del w:id="2"><w:r><w:delText>呐，</w:delText></w:r></w:del>',
+  ],
+  [
+    'DDI',
+    '<w:del w:id="1"><w:r><w:delText>吹唢</w:delText></w:r></w:del><w:del w:id="2"><w:r><w:delText>呐，</w:delText></w:r></w:del><w:ins w:id="3"><w:r><w:t>吹笛，</w:t></w:r></w:ins>',
+  ],
+  [
+    'IDD',
+    '<w:ins w:id="3"><w:r><w:t>吹笛，</w:t></w:r></w:ins><w:del w:id="1"><w:r><w:delText>吹唢</w:delText></w:r></w:del><w:del w:id="2"><w:r><w:delText>呐，</w:delText></w:r></w:del>',
+  ],
+] as const) {
+  test('multi-step compound suffix DOCX revision refuses ambiguity instead of cutting audio ' + mode, async ({
+    page,
+  }) => {
+    await page.goto('./')
+    await button(page, 'Import').click()
+    const input = page.locator('.import-dialog input[type=file]')
+    await input.first().setInputFiles({ name: 'suona.wav', mimeType: 'audio/wav', buffer: silence(3) })
+    await button(page, 'Project / JSON').click()
+    await input.last().setInputFiles(
+      jsonFile(
+        ['吹唢', '呐，', '吹得好。'].map((text, start) => ({
+          text,
+          start,
+          end: start + 1,
+          speaker: 'A',
+        })),
+      ),
+    )
+    await button(page, 'Open project').click()
+    await expect(words(page)).toHaveText(['吹唢', '呐，', '吹得好。'])
+    await open(page)
+    const file = await download(page, 'Download .docx')
+    await importEdited(
+      page,
+      await change(file, (s) =>
+        s.replace(
+          '<w:t xml:space="preserve">吹唢呐，吹得好。</w:t>',
+          '<w:t></w:t></w:r>' + xmlBody + '<w:r><w:t>吹得好。</w:t>',
+        ),
+      ),
+    )
+    await expect(dialog(page).getByRole('alert')).toBeVisible()
+    await expect(button(page, 'Apply edits')).toHaveCount(0)
+  })
+}
+
+test('Word preview notices retained review gaps between newly deleted words and lets user listen before applying', async ({
+  page,
+}) => {
+  await page.goto('./')
+  await button(page, 'Import').click()
+  const input = page.locator('.import-dialog input[type=file]')
+  const wav = silence(5)
+  for (let i = 0; i < 5 * 8000; i++) {
+    wav.writeInt16LE(Math.round(9000 * Math.sin((2 * Math.PI * i * 360) / 8000)), 44 + 2 * i)
+  }
+  await input.first().setInputFiles({ name: 'gaps.wav', mimeType: 'audio/wav', buffer: wav })
+  await button(page, 'Project / JSON').click()
+  await input.last().setInputFiles(
+    jsonFile([
+      { text: 'First', start: 0, end: 0.8, speaker: 'A' },
+      { text: 'dropOne', start: 0.8, end: 1.5, speaker: 'A' },
+      { text: 'dropTwo', start: 2.2, end: 3.0, speaker: 'A', reviewBefore: true },
+      { text: 'Kept.', start: 3.0, end: 4.5, speaker: 'A' },
+    ]),
+  )
+  await button(page, 'Open project').click()
+  await expect(words(page)).toHaveText(['First', 'dropOne', 'dropTwo', 'Kept.'])
+  await open(page)
+  const file = await download(page, 'Download .docx')
+  const edited = await change(file, (xml) =>
+    xml.replace(
+      '<w:t xml:space="preserve">First dropOne dropTwo Kept.</w:t>',
+      '<w:t xml:space="preserve">First Kept.</w:t>',
+    ),
+  )
+  await importEdited(page, edited)
+  const gapButtons = dialog(page).getByRole('button', { name: /Listen to gap/i })
+  await expect(gapButtons).toHaveCount(1)
+  await expect(gapButtons.first()).toBeVisible()
+  await expect(gapButtons.first()).toHaveAccessibleName(/Listen to gap\s+00:00\.8\s+0\.70s/i)
+  await gapButtons.first().click()
+  await expect(button(page, 'Stop preview')).toBeVisible()
+  await button(page, 'Stop preview').click()
+  await expect(button(page, 'Play edit')).toBeVisible()
+  await button(page, 'Apply edits').click()
+  await expect(words(page)).toHaveText(['First', 'Kept.'])
+  await expect(page.locator('.words .token.deleted')).toHaveText(['dropOne', 'dropTwo'])
+  await expect(page.locator('.words .token:not(.deleted)')).toHaveText([
+    'First',
+    'Check audio 0.7s',
+    'Kept.',
+    'Check audio 0.5s',
+  ])
+  const gaps = page.locator('.token.silence:not(.deleted)')
+  await expect(gaps).toHaveCount(2)
+  await expect(gaps.nth(0)).toHaveAccessibleName('Possible speech, review 0.7 second gap')
+  await expect(gaps.nth(1)).toHaveAccessibleName('Possible speech, review 0.5 second gap')
 })

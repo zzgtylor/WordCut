@@ -1,3 +1,4 @@
+import { appShell } from './scripts/appShell'
 import { edgeModels } from './scripts/edgeModels'
 import { defineConfig } from 'vite'
 import { chosenModels, onlyChosenModels } from './scripts/chosenModels'
@@ -11,16 +12,17 @@ export default defineConfig({
   // Do not expose any legacy VITE_ credentials to the browser.
   envPrefix: [],
   define: {
+    __WORDCUT_CLOUD__: false,
     __WORDCUT_LOCAL_METRICS__: false,
     __WORDCUT_MODELS__: JSON.stringify(chosenModels()),
   },
-  plugins: [localMetrics(), onlyChosenModels(), edgeModels(), contentPolicy()],
+  plugins: [localMetrics(), onlyChosenModels(), edgeModels(), contentPolicy(), appShell()],
   optimizeDeps: { exclude: ['onnxruntime-web'] },
   worker: {
     format: 'es',
     // ORT uses a stable relative URL in dev and production. Emit Vite's copy
     // at that same location so a self-hosted build contains only one runtime.
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         assetFileNames: (asset) =>
           asset.names.includes(manifest.runtime.name)
@@ -32,6 +34,6 @@ export default defineConfig({
   build: {
     target: 'es2022',
     assetsInlineLimit: (file) => (file.endsWith('.wasm') ? false : undefined),
-    rollupOptions: { input: ['index.html', 'listening.html', 'feedback.html'] },
+    rolldownOptions: { input: ['index.html', 'listening.html', 'feedback.html'] },
   },
 })

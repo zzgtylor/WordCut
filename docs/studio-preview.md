@@ -1,10 +1,20 @@
-# WordCut Studio · 文稿剪辑预览版
+# WordCut Studio · 文稿剪辑工作台
 
 [中文](#中文) · [English](#english)
 
 ## 中文
 
-[打开字剪](https://zzgtylor.github.io/WordCut/)，直接试剪内置示例。也可以在项目目录用 Node.js 24 依次运行 `npm ci` 和 `npm run dev`，打开终端显示的本地地址。首次准备模型需要联网。重排或拼接后的 v5 工程请用工作室预览版打开。
+[打开字剪](https://wordcut-studio-an7.pages.dev/)，用内置示例试剪。无需注册或下载模型。[离线使用方法](./hosting.md#中文)也适用于没有网络的设备。
+
+### 留两个版本对比
+
+1. 点「历史版本」，输入「原稿」，点「保存版本」。小屏幕可先打开「命令」。
+2. 在示例里点「试选一处」或拖选一句话。点「删除」剪掉对应的声音和画面。只想改错字时，点「校正」。
+3. 点「复核剪口」对听，再保存一个名为「短版」的版本。恢复「原稿」后可以撤销。每份草稿最多保存 10 个版本，共用原片。
+4. 点击播放器的时间，输入成片时间。也可用 **⌘K** 或 **Ctrl+K** 搜索命令。输入 `@关键词` 找文稿，`#标题` 找章节。
+5. 在保留的词上按 **M**，为章节命名并保存。重排段落时，章节随词移动。剪掉这个词，章节会从成片列表消失，撤销后恢复。
+
+「导出 → 文稿与字幕 ZIP」包含保留的文字、SRT 和 WebVTT。有章节时还会包含 `chapters.txt`。与他人分享前，请核对文字和章节名。需要恢复工程时用「导出 → JSON」，同时保留原片。该文件可能包含已删文字。导出提示会说明哪些历史版本依赖未打包的原片，只能留在本机。
 
 ### 用一段视频试剪
 
@@ -81,7 +91,17 @@
 
 ## English
 
-[Open WordCut](https://zzgtylor.github.io/WordCut/) and try the built-in sample. To run locally, use Node.js 24 and run `npm ci` and `npm run dev` from the project root. Open the URL printed by Vite. The first setup downloads the model files. Use the Studio preview to reopen v5 projects with reordered or joined clips.
+[Open WordCut](https://wordcut-studio-an7.pages.dev/) and try the built-in sample without signing in or downloading a model. You can also [work offline](./hosting.md#offline).
+
+### Compare two versions
+
+1. Open **Saved versions**, enter “Original” and choose **Save version**. On a narrow screen, open **Commands** first.
+2. Choose **Select a sample** in the demo or drag across a sentence. **Cut** removes the matching audio and video. **Correct** changes text only.
+3. Listen with **Review cuts**. Save a second version called “Short”. Restore “Original” and undo the restore. Each device draft can hold ten versions that share the recordings.
+4. Click the playback time and enter a time on the edited cut. You can also press **⌘K** or **Ctrl+K** to find a command. Type `@word` to find a phrase or `#title` for a chapter.
+5. Press **M** on a retained word and save a chapter name. The chapter follows its word when you move a paragraph. Cutting that word hides the chapter until you restore the word.
+
+Choose **Export → Transcript & captions ZIP** to download retained text, SRT and WebVTT. Chapters add a `chapters.txt` file. Check the text and chapter titles before sharing. To resume editing, use **Export → JSON** and keep your originals. A backup can include deleted words. Check the export notice for saved versions that need other recordings and will stay on this device.
 
 ### Try a real edit
 

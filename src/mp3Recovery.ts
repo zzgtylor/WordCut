@@ -1,4 +1,4 @@
-import { MIN_PAUSE, TAIL_LIMIT, type History, type Patch, type Token } from './edl'
+import { MIN_PAUSE, TAIL_LIMIT, TIME_EPSILON, type History, type Patch, type Token } from './edl'
 import { tr } from './i18n'
 import type { ProjectSource } from './project'
 
@@ -86,7 +86,14 @@ export function correctDuration(history: History, saved: number, actual: number,
     (last.kind === 'pause' ? last.end !== saved : !last.protected && saved - last.end > MIN_PAUSE + 1e-7)
   )
     throw unsafeRecovery(mp3)
-  if (actual > saved) {
+  // Equal clocks can differ after multiplying decimal timestamps. Snap their
+  // final pause below. Even one extra sample at 384 kHz still gets protection.
+  // If snapping would change how tokenize classifies the last gap, keep the old
+  // boundary explicit instead. Otherwise even the next open can change the edit.
+  const changesGap = !last.protected && (last.kind === 'pause'
+    ? actual - last.start > TAIL_LIMIT + TIME_EPSILON
+    : actual - last.end > MIN_PAUSE + TIME_EPSILON)
+  if (actual > saved && (actual - saved > TIME_EPSILON || changesGap)) {
     const next = extendProtected(tokens, saved, actual, mp3)
     if (next.length === tokens.length) return { ...history, tokens: next }
     function rename(patch: Patch): Patch {
@@ -94,7 +101,7 @@ export function correctDuration(history: History, saved: number, actual: number,
         ? { ...patch, indices: [...patch.indices, lastIndex + 1] }
         : patch
     }
-    return { tokens: next, undo: undo.map(rename), redo: redo.map(rename) }
+    return { ...history, tokens: next, undo: undo.map(rename), redo: redo.map(rename) }
   }
 
   // Returning to the original decoder can remove a previously appended,
@@ -106,7 +113,7 @@ export function correctDuration(history: History, saved: number, actual: number,
         : patch
     }
     return correctDuration(
-      { tokens: tokens.slice(0, -1), undo: undo.map(trim), redo: redo.map(trim) },
+      { ...history, tokens: tokens.slice(0, -1), undo: undo.map(trim), redo: redo.map(trim) },
       last.start,
       actual,
       false,

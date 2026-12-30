@@ -8,6 +8,8 @@ The main branch publishes a tested `wordcut-edge` Actions artifact with split mo
 
 ## Before merge
 
+Run `npm run build` and `npm run build:edge` in a fresh checkout. Verify the public builds have no cloud processing or draft controls, cloud API client, private renderer or gateway. Test the offline cache with `npm run test:browser -- e2e/publicWorkspace.spec.ts`. The separate `npm run build:cloud` target must leave public files untouched. Keep `build/cloud-preview/` and `build/cloud/` out of every public deployment and download.
+
 1. Update the project version in `package.json` and both version fields in `package-lock.json`. Run `npm run schemas` to refresh the versioned schema IDs. Update the [install examples](./developers.md), [README](../README.md) and [changelog](../CHANGELOG.md). Confirm old EDLs still open. Explain any migration and how to return to an older release.
 2. Follow the [test matrix](../CONTRIBUTING.md#choose-the-checks). Review all changes and third-party notices, including media rights. Record the OS, browser and input when reporting performance. List limits of native and listening checks.
 3. Get the latest revision through the build, package and container jobs. Wait for the merged commit's workflow to succeed, including Pages. Confirm the [public demo](https://zzgtylor.github.io/WordCut/) plays and the [listening page](https://zzgtylor.github.io/WordCut/listening.html) opens.

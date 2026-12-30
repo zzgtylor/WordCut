@@ -8,6 +8,7 @@ import { setLanguage } from '../src/i18n'
 import { readPartial } from '../src/partial'
 import {
   defaultModel,
+  asrDevice,
   isLocalModel,
   modelMB,
   modelPath,
@@ -186,4 +187,20 @@ test('a preview made with the withdrawn Small model still opens', () => {
     model: 'base',
   })
   assert.throws(() => readPartial({ seconds: 60, language: 'zh', model: 'other' }, 300))
+})
+
+test('speech processing detects software adapters in current and older WebGPU implementations', () => {
+  for (const adapter of [
+    false as const,
+    null,
+    undefined,
+    { isFallbackAdapter: true },
+    { info: { isFallbackAdapter: true } },
+    { isFallbackAdapter: false, info: { isFallbackAdapter: true } },
+    { info: { architecture: 'SwiftShader' } },
+    { info: { description: 'Mesa llvmpipe 64-bit' } },
+  ])
+    assert.equal(asrDevice(adapter), 'wasm')
+  assert.equal(asrDevice({ info: { isFallbackAdapter: false, architecture: 'apple' } }), 'webgpu')
+  assert.equal(asrDevice({ isFallbackAdapter: false }), 'webgpu')
 })

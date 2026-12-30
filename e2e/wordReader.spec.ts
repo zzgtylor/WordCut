@@ -69,3 +69,59 @@ test('Word reader accepts real run boundaries, deletions, moves, comments and hi
     await expect(read(invalid)).rejects.toThrow()
   }
 })
+
+test('browser DOMParser and prepareWord preserve split Chinese names across multi-del tags and cut standalone fillers next to replacements', async ({
+  page,
+}) => {
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `export { readXml } from './src/wordReader'; export { prepareWord } from './src/wordEdits';`,
+      resolveDir: process.cwd(),
+      loader: 'ts',
+    },
+    bundle: true,
+    write: false,
+    platform: 'browser',
+    format: 'iife',
+    globalName: 'WordBridge',
+  })
+  await page.addScriptTag({ content: outputFiles[0].text })
+  const nameDoc = fromTrack(
+    tokenize(
+      ['林', '夏', '。继续'].map((text, i) => ({
+        text,
+        speaker: 'A',
+        start: i * 0.5,
+        end: (i + 1) * 0.5,
+      })),
+      1.5,
+    ),
+    1.5,
+  )
+  const nameSheet = await makeSheet(nameDoc, ['A'])
+  const { document: nameXml } = await wordParts(await writeWord(nameSheet, 'zh'))
+  for (const body of [
+    '<w:del w:id="1"><w:r><w:delText>林</w:delText></w:r></w:del><w:del w:id="2"><w:r><w:delText>夏</w:delText></w:r></w:del><w:ins w:id="3"><w:r><w:t>林霞</w:t></w:r></w:ins><w:r><w:t>。继续</w:t></w:r>',
+    '<w:del w:id="1"><w:r><w:delText>林</w:delText></w:r></w:del><w:del w:id="1"><w:r><w:delText>夏</w:delText></w:r></w:del><w:ins w:id="2"><w:r><w:t>林霞</w:t></w:r></w:ins><w:r><w:t>。继续</w:t></w:r>',
+    '<w:ins w:id="1"><w:r><w:t>林霞</w:t></w:r></w:ins><w:del w:id="2"><w:r><w:delText>林</w:delText></w:r></w:del><w:del w:id="3"><w:r><w:delText>夏</w:delText></w:r></w:del><w:r><w:t>。继续</w:t></w:r>',
+  ]) {
+    const edited = nameXml.replace(
+      '<w:t xml:space="preserve">林夏。继续</w:t>',
+      `<w:t/></w:r>${body}<w:r><w:t/>`,
+    )
+    const res = await page.evaluate(
+      ({ edited, nameSheet, nameDoc }) => {
+        const bridge = (window as unknown as {
+          WordBridge: {
+            readXml: typeof import('../src/wordReader').readXml
+            prepareWord: typeof import('../src/wordEdits').prepareWord
+          }
+        }).WordBridge
+        return bridge.prepareWord(nameDoc, nameSheet, bridge.readXml(edited, '', nameSheet), [1.5])
+      },
+      { edited, nameSheet, nameDoc },
+    )
+    expect(res.removed).toBe(0)
+    expect(res.total).toBeCloseTo(1.5, 5)
+  }
+})

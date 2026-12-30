@@ -1,3 +1,4 @@
+import { inputOptions, type MovieFormat } from './ffmpegInput'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
@@ -16,6 +17,7 @@ export async function picturePackets(
   timeBase: string,
   end: number,
   times: number[],
+  format?: MovieFormat,
 ) {
   const points = [...new Set(times)].sort((a, b) => a - b)
   const buckets: Bucket[] = Array.from({ length: points.length + 1 }, () => ({}))
@@ -27,8 +29,7 @@ export async function picturePackets(
     [
       '-v',
       'error',
-      '-protocol_whitelist',
-      'file,pipe',
+      ...inputOptions(format, file),
       '-select_streams',
       String(index),
       '-show_entries',

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { tokenize, buildPlan, transcript, edit, initial } from '../src/edl'
 import { fromTrack } from '../src/sequence'
+import { delivery } from '../src/delivery'
+import { markers } from '../src/studio'
 import { parseTerms, suggestTerms, applyTerms, saveTerms, loadTerms } from '../src/terms'
 const tokens = (...words: string[]) =>
   tokenize(
@@ -63,8 +65,54 @@ test('do not add a second accent to a decomposed brand name during batch replace
   assert.equal(applyTerms(t, changes)[0].text, 'Nestle\u0301, Nestlé!')
   assert.equal(changes[0].count, 1)
 })
-test('a dictionary never crosses voices, protected speech, deleted words, gaps, paragraphs or media-only clips', () => {
+test('a chapter added after preview blocks stale merges ending at or spanning the chapter', () => {
+  const t = tokens('Word', 'cut', 'again')
+  const marked = edit(initial(t), { type: 'chapter', index: 1, label: 'Middle' }).tokens
+  for (const pair of ['Word cut => WordCut', 'Word cut again => Repeat']) {
+    const rules = parseTerms(pair)
+    const pending = suggestTerms(t, rules)
+    assert.equal(pending.length, 1)
+    assert.throws(() => applyTerms(marked, pending))
+    assert.deepEqual(suggestTerms(marked, rules), [])
+  }
+})
+test('shorter matches on both sides of a chapter keep its original time in the delivery ZIP', async () => {
+  const t = tokens('Word', 'cut', 'New', 'York')
+  t[2].chapter = 'Middle'
+  const rules = parseTerms('Word cut New York => Wrong\nWord cut => WordCut\nNew York => NYC')
+  const out = applyTerms(t, suggestTerms(t, rules))
+  assert.deepEqual(
+    out.map((w) => [w.text, w.start, w.end]),
+    [
+      ['WordCut', 0, 2],
+      ['NYC', 2, 4],
+    ],
+  )
+  const plan = buildPlan(out, 4)
+  assert.deepEqual(plan, buildPlan(t, 4))
+  assert.deepEqual(markers(out, plan), [{ index: 1, time: 2, title: 'Middle' }])
+  const zip = await (await delivery(out, plan)).text()
+  assert.match(zip, /chapters\.txt/)
+  assert.match(zip, /00:02 Middle/)
+})
+test('a merge keeps review warnings at the beginning and end of the corrected speech', () => {
+  const t = tokenize(
+    [
+      { text: 'Say', speaker: 'A', start: 0, end: 1 },
+      { text: 'Word', speaker: 'A', start: 1.1, end: 2, reviewBefore: true },
+      { text: 'cut', speaker: 'A', start: 2, end: 3, reviewAfter: true },
+    ],
+    3.1,
+  )
+  const out = applyTerms(t, suggestTerms(t, parseTerms('Word cut => WordCut')))
+  assert.equal(out[1].text, 'WordCut')
+  assert.equal(out[1].reviewBefore, true)
+  assert.equal(out[1].reviewAfter, true)
+  assert.deepEqual(out[2], t[3])
+})
+test('preview and apply both respect word locks, speaker changes, breaks and audio boundaries', () => {
   const rules = parseTerms('word cut => WordCut')
+  const pending = suggestTerms(tokens('word', 'cut'), rules)
   for (const patch of [
     { speaker: 'B' },
     { protected: true },
@@ -72,11 +120,18 @@ test('a dictionary never crosses voices, protected speech, deleted words, gaps, 
     { kind: 'pause' as const, text: '' },
     { breakBefore: true },
     { mediaOnly: true },
+    { reviewBefore: true, start: 1.1 },
+    { leadIn: 0.1, start: 1.1 },
   ]) {
     const t = tokens('word', 'cut')
     t[1] = { ...t[1], ...patch }
     assert.deepEqual(suggestTerms(t, rules), [])
+    assert.throws(() => applyTerms(t, pending))
   }
+  const tail = tokens('word', 'cut')
+  tail[0].reviewAfter = true
+  assert.deepEqual(suggestTerms(tail, rules), [])
+  assert.throws(() => applyTerms(tail, pending))
   const before = tokens('Word Cut')
   before[0].originalText = 'Werd Kut'
   const corrected = applyTerms(before, suggestTerms(before, rules))

@@ -2,6 +2,30 @@
 
 See [GitHub Releases](https://github.com/zzgtylor/WordCut/releases) for versioned downloads. Changes on `main` can precede a release.
 
+## v0.9.0 · 2026-12-30
+
+### Edit in the public workspace
+
+- Select a sample phrase, cut the matching audio or video and listen at the join. Correcting text leaves the recording intact. The [Word review](./docs/word.md) shows when to download, import and listen.
+- Jump to a time on the edited cut, search by phrase or chapter, and save up to ten named versions per device draft. You can undo a restore.
+- Re-transcribing a passage keeps chapter markers at their original times or asks you to select a smaller passage. Glossary corrections stop at chapter boundaries. Corrections and retiming preserve warnings about unverified audio.
+- Share the retained transcript, SRT, WebVTT and optional chapter times in one ZIP. The separate project backup can contain earlier versions and deleted words.
+- Install the editor and opt into offline editing. The [full offline ZIP](./docs/hosting.md#offline) includes transcription models.
+- Public builds exclude private cloud controls and clients. The [self-hosted build](./docs/cloud-workspace.md) uses separate authorization for remote processing and encrypted draft transfers.
+- WordCut checks uncertain speech around edits and protects words at caption boundaries. It also checks media timing and the selected tracks during export.
+- Keep each original and a copy of your project before upgrading. Existing projects open without conversion. Older tools can reject the new optional [EDL fields](./docs/developers.md). To go back, open the pre-upgrade copy in the [v0.8.1 offline editor](https://github.com/zzgtylor/WordCut/releases/tag/v0.8.1).
+
+### 中文
+
+- 在示例中试选一句话，删除对应音视频并复核剪口。校正文字会保留原声。[Word 剪辑](./docs/word.md#中文)按下载、导入和试听显示进度。
+- 直接跳到成片时间，搜索文稿和章节。每份本机草稿可保存最多 10 个命名版本。恢复后可以撤销。
+- 局部重新转写会保留章节位置，无法对齐时会提示重选。术语替换不会跨越章节，文字校正和时间微调会保留待试听提醒。
+- 用一个 ZIP 分享保留的文字、SRT、WebVTT 和章节时间。单独保存的工程备份可能包含历史版本和已删文字。
+- 安装工作台后可主动开启离线编辑。需要断网转写时，请下载[包含模型的完整离线包](./docs/hosting.md#中文)。
+- 公开版不打包私人云端操作入口和客户端。[自托管云端版](./docs/cloud-workspace.md#中文)的远程处理和加密草稿传输单独授权。
+- 复核剪口附近疑似漏转的人声，保护跨字幕边界的词。导出时检查素材时长和音视频轨道。
+- 旧工程可直接打开。升级前请保留原片和工程副本。旧工具可能拒绝[新增的可选字段](./docs/developers.md#中文)。需要回退时，用 [v0.8.1 离线版](https://github.com/zzgtylor/WordCut/releases/tag/v0.8.1)打开升级前的副本。
+
 ## v0.8.1 · 2026-12-27
 
 ### Shorter pauses after a cut

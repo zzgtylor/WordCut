@@ -90,3 +90,11 @@ export function wrapSubtitle(text: string) {
   }
   return result
 }
+
+export function cleanCaptionText(s: string) {
+  // Remove invalid XML characters and prevent a forged extra cue via newlines.
+  return s
+    .replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
+}

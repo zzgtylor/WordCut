@@ -27,6 +27,10 @@ test "$health" = healthy
 curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-connrefused "$url/health" | grep -Fx 'ok'
 curl -fsSI "$url/" | grep '200 OK'
 curl -fsS "$url/" | grep '<title>WordCut'
+curl -fsS "$url/manifest.webmanifest" | grep 'WordCut'
+curl -fsS "$url/service-worker.js" -o "$temp/service-worker.js"
+grep -q 'wordcut-shell:' "$temp/service-worker.js"
+curl -fsSI "$url/app-icon-192.png" | grep -i 'image/png'
 curl -fsS "$url/listening.html" | grep 'Blind listening'
 curl -fsS "$url/feedback.html" | grep 'WordCut · Feedback'
 curl -fsS "$url/voice/before.wav" -o "$temp/voice.wav"

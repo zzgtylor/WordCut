@@ -1,3 +1,4 @@
+import { guardWorker } from './workers'
 import { inspectMandarin } from './mandarinRepairs'
 import type { Suggestion } from './ai'
 import {
@@ -190,6 +191,51 @@ function endsAsQuestion(tokens: readonly Token[], start: number) {
   }
   return false
 }
+const maxRestartDistance = 36
+
+function secondTakeUncertain(tokens: readonly Token[], start: number, end: number, quoted: Uint8Array) {
+  for (let j = start; j <= end; j++) {
+    if (tokens[j].unsure || tokens[j].reviewBefore) return true
+  }
+  if (sentenceEnd.test(tokens[end].text) || emphasis.test(tokens[end].text)) return false
+  let tailWords = 0
+  for (let j = end + 1; j < tokens.length; j++) {
+    const t = tokens[j]
+    if (t.breakBefore || t.mediaOnly || t.speaker !== tokens[start].speaker) break
+    if (t.kind === 'pause') {
+      if (t.reviewBefore || needsGapReview(t)) return true
+      if (t.end - t.start > 2) break
+      continue
+    }
+    if (t.deleted || t.protected || quoted[j]) break
+    if (t.unsure || t.reviewBefore) return true
+    if (sentenceEnd.test(t.text) || emphasis.test(t.text)) break
+    if (++tailWords >= 18 || t.end - tokens[start].start > 18) break
+  }
+  return false
+}
+
+function shortUnprovenRepeat(tokens: readonly Token[], start: number, end: number, secondStart: number) {
+  let joined = ''
+  for (let i = start; i <= end; i++) {
+    const t = tokens[i]
+    if (t.kind !== 'word') continue
+    const text = t.text.trim().replace(/[\u2010\u2011]/gu, '-')
+    if (!text) continue
+    if (!joined) joined = text
+    else if (/[-'’]$/u.test(joined) || /^[-'’]/u.test(text)) joined += text
+    else joined += ' ' + text
+  }
+  const wordCount = units(joined).length
+  if (wordCount < 3) return true
+  if (wordCount > 4) return false
+  return (
+    secondStart === end + 1 &&
+    !sentenceEnd.test(tokens[end].text) &&
+    !interruptedEnd.test(tokens[end].text)
+  )
+}
+
 function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array, reserved: Uint8Array) {
   const found: (Suggestion & { retained: [number, number] })[] = []
   const keys: string[] = []
@@ -202,7 +248,7 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array, reserved:
       if (owners[i] === owners[i - 1]) continue
       const start = owners[i]
       // Look only a short distance forward, even in an hours-long recording.
-      for (let next = i + 3; next <= Math.min(i + 36, keys.length - 3); next++) {
+      for (let next = i + 3; next <= Math.min(i + maxRestartDistance, keys.length - 3); next++) {
         if (keys[i] !== keys[next] || owners[next] === owners[next - 1]) continue
         const end = owners[next - 1]
         if (tokens[end].end - tokens[start].start > 18) break
@@ -258,6 +304,8 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array, reserved:
           )
             continue
           if (tokens.slice(owners[next], otherEnd + 1).some((t) => emphasis.test(t.text))) continue
+          if (!prefix.some((k) => han.test(k)) && shortUnprovenRepeat(tokens, start, end, owners[next]))
+            reviewFirst = true
         } else {
           const tail = keys.slice(i + n, next)
           if (tail.length > 18) continue
@@ -269,6 +317,11 @@ function repeatedPhrases(tokens: readonly Token[], quoted: Uint8Array, reserved:
         }
         const take = tokens.slice(start, end + 1)
         if (take.some((t) => emphasis.test(t.text))) continue
+        if (
+          take.some((t) => t.unsure || t.reviewBefore) ||
+          secondTakeUncertain(tokens, owners[next], owners[next + n - 1], quoted)
+        )
+          reviewFirst = true
         // In a correction the amount can be in the differing tail, not the common prefix.
         if (containsQuantity(take)) reviewFirst = true
         // Never absorb a separate intervening sentence as part of a repair.
@@ -356,6 +409,7 @@ export function selectedFiller(
   i: number,
   enabled: Set<string>,
   guards?: CleanupGuards,
+  options?: { allowUnsure?: boolean },
 ) {
   const t = tokens[i]
   const key = fillerKey(t)
@@ -364,6 +418,7 @@ export function selectedFiller(
     t.mediaOnly ||
     t.deleted ||
     t.protected ||
+    (!options?.allowUnsure && (t.unsure || t.reviewBefore)) ||
     t.kind !== 'word' ||
     t.end - t.start > 2.5 ||
     t.text.toLowerCase().replace(/^\p{P}+|\p{P}+$/gu, '') !== key
@@ -412,20 +467,188 @@ export function selectedFiller(
     return false
   // A character-level transcript may split 金额 or 额度 into separate tokens.
   if (key === '额') {
-    if (prev?.speaker === t.speaker && /\p{Script=Han}$/u.test(prev.text) && t.start - prev.end < 0.2)
+    if (prev?.speaker === t.speaker && /\p{Script=Han}$/u.test(prev.text) && t.start - prev.end <= MIN_PAUSE + TIME_EPSILON)
       return false
     if (
       next?.speaker === t.speaker &&
       /额$/u.test(t.text) &&
       /^\p{Script=Han}/u.test(next.text) &&
-      next.start - t.end < 0.2
+      next.start - t.end <= MIN_PAUSE + TIME_EPSILON
     )
       return false
   }
   return true
 }
 
-type CleanupGuards = { quoted: Uint8Array; reserved: Uint8Array }
+export type CleanupGuards = { quoted: Uint8Array; reserved: Uint8Array }
+
+const guardCache = new WeakMap<readonly Token[], CleanupGuards>()
+let recent: WeakRef<readonly Token[]> | undefined
+
+// repeatedPhrases can skip quiet pauses. Every accepted match (including
+// protectedLead) needs two equal triples of normalized units. Neither triple
+// can straddle a pause, since the owner indices must be consecutive. Include
+// even deleted and quoted words here: they stop runs, never join their sides.
+function independentGap(tokens: readonly Token[], i: number) {
+  const gap = tokens[i]
+  if (
+    gap.kind !== 'pause' ||
+    gap.text ||
+    gap.deleted ||
+    gap.mediaOnly ||
+    gap.end - gap.start <= 0.75 + TIME_EPSILON ||
+    gap.end - gap.start > 2
+  )
+    return false
+  const before = tokens[i - 1],
+    after = tokens[i + 1]
+  if (
+    before?.kind !== 'word' ||
+    after?.kind !== 'word' ||
+    after.start - before.end <= 0.75 + TIME_EPSILON ||
+    /^[我你他她I][,，]?$/u.test(after.text.trim())
+  )
+    return false
+
+  // Use the matcher's own maximum offset, in normalized units, solely
+  // to rule out crossing starts. A possible match keeps the turn intact.
+  const left: string[] = [],
+    right: string[] = []
+  for (const step of [-1, 1]) {
+    const keys = step < 0 ? left : right
+    for (let j = i + step; tokens[j] && keys.length < maxRestartDistance; j += step) {
+      const t = tokens[j]
+      if (t.kind === 'pause') continue
+      // The same unconditional run terminators as repeatedPhrases.
+      if (t.text.length > 128) break
+      const parts = units(t.text)
+      if (!parts.length || parts.length > 36) break
+      if (step < 0) keys.unshift(...parts)
+      else keys.push(...parts)
+    }
+  }
+  const triples = new Set<string>()
+  for (let j = 2; j < left.length; j++) triples.add(left.slice(j - 2, j + 1).join(' '))
+  for (let j = 2; j < right.length; j++) if (triples.has(right.slice(j - 2, j + 1).join(' '))) return false
+  return true
+}
+
+function reusableGuards(tokens: readonly Token[]) {
+  const previous = recent?.deref()
+  if (!previous || previous.length !== tokens.length) return
+  const cached = guardCache.get(previous)
+  if (!cached) return
+  let changed = -1
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i] === previous[i]) continue
+    // Only reuse across a single flag edit. In particular quotationMask
+    // ignores deletion, but text, speaker or splice edits can change it
+    // arbitrarily far away.
+    const t = tokens[i],
+      old = previous[i]
+    if (
+      changed >= 0 ||
+      t.kind !== 'word' ||
+      old.kind !== 'word' ||
+      t.text !== old.text ||
+      t.speaker !== old.speaker ||
+      t.mediaOnly !== old.mediaOnly ||
+      t.breakBefore !== old.breakBefore ||
+      t.start !== old.start ||
+      t.end !== old.end
+    )
+      return
+    changed = i
+  }
+  return { changed, cached }
+}
+
+// Only the immutable identity check requires the editor's token objects.
+// All context checks and recomputation can also run in the worker.
+export function computeGuards(tokens: readonly Token[], reuse?: ReturnType<typeof reusableGuards>) {
+  if (!reuse) return uncachedQuickEditGuards(tokens)
+  const { changed, cached } = reuse
+  if (changed < 0) return cached
+  let start = changed,
+    end = changed
+  while (start > 0 && !independentGap(tokens, start)) start--
+  while (end < tokens.length - 1 && !independentGap(tokens, end)) end++
+  if (!start && end === tokens.length - 1) return uncachedQuickEditGuards(tokens)
+  // Include both separator pauses. They establish a cleanup candidate
+  // and preserve non-initial context for the word following the gap.
+  const quoted = cached.quoted.slice()
+  const reserved = cached.reserved.slice()
+  const local = inspectRetakes(tokens.slice(start, end + 1), quoted.subarray(start, end + 1), [])
+  reserved.set(local.reserved, start)
+  return { quoted, reserved }
+}
+
+function hasCleanupCandidates(tokens: readonly Token[]) {
+  return tokens.some(
+    (t) =>
+      !t.deleted &&
+      !t.mediaOnly &&
+      (t.kind === 'pause' ? t.end - t.start <= 2 : fillerWords.includes(fillerKey(t))),
+  )
+}
+
+export function uncachedQuickEditGuards(tokens: readonly Token[]): CleanupGuards {
+  const quoted = quotationMask(tokens)
+  return {
+    quoted,
+    reserved: hasCleanupCandidates(tokens)
+      ? inspectRetakes(tokens, quoted, []).reserved
+      : new Uint8Array(tokens.length),
+  }
+}
+
+export function cachedQuickEditGuards(tokens: readonly Token[]) {
+  return guardCache.get(tokens)
+}
+
+export function quickEditGuards(tokens: readonly Token[]): CleanupGuards {
+  const cached = guardCache.get(tokens)
+  const result = cached ?? computeGuards(tokens, reusableGuards(tokens))
+  guardCache.set(tokens, result)
+  recent = new WeakRef(tokens)
+  return result
+}
+
+export function scheduleQuickEditGuards(
+  tokens: readonly Token[],
+  onReady: (resolvedTokens: readonly Token[], guards: CleanupGuards) => void,
+): () => void {
+  let cancelled = false
+  let worker: Worker | undefined
+  let timer: ReturnType<typeof setTimeout>
+  function finish(guards: CleanupGuards) {
+    worker?.terminate()
+    if (cancelled) return
+    guardCache.set(tokens, guards)
+    recent = new WeakRef(tokens)
+    onReady(tokens, guards)
+  }
+  function fallback() {
+    worker?.terminate()
+    if (!cancelled) timer = setTimeout(() => finish(quickEditGuards(tokens)), 0)
+  }
+  if (typeof Worker === 'undefined' || guardCache.has(tokens)) fallback()
+  else {
+    try {
+      worker = guardWorker()
+      worker.onmessage = (event: MessageEvent<CleanupGuards>) => finish(event.data)
+      worker.onerror = fallback
+      worker.postMessage({ tokens, reuse: reusableGuards(tokens) })
+    } catch {
+      fallback()
+    }
+  }
+  return () => {
+    cancelled = true
+    worker?.terminate()
+    clearTimeout(timer)
+  }
+}
 
 // Protect both sides of a possible restart before wider local or model
 // suggestions compete for display. Quick edits uses the same protection.
@@ -511,22 +734,6 @@ function classifyRetakes(tokens: readonly Token[], quoted: Uint8Array) {
   return { review, repeats, reserved, alternatives, discardStarts }
 }
 
-export function quickEditGuards(tokens: readonly Token[]): CleanupGuards {
-  const quoted = quotationMask(tokens)
-  // Large, densely timed transcripts often have no cleanup candidates.
-  // Do not build an entire rough cut on every keystroke in that case.
-  const needed = tokens.some(
-    (t) =>
-      !t.deleted &&
-      !t.mediaOnly &&
-      (t.kind === 'pause' ? t.end - t.start <= 2 : fillerWords.includes(fillerKey(t))),
-  )
-  return {
-    quoted,
-    reserved: needed ? inspectRetakes(tokens, quoted, []).reserved : new Uint8Array(tokens.length),
-  }
-}
-
 // The model can propose both syllables even if the platform has no
 // dictionary, or a longer pair took precedence in the optional review.
 // Compare timestamps independently of the display list.
@@ -556,7 +763,11 @@ function protectRepeatedSyllables(tokens: readonly Token[], candidates: readonly
       }
     }
     if (conflict) continue
-    if (confirm || containsQuantity(tokens.slice(item.start, item.end + 1)))
+    if (
+      confirm ||
+      containsQuantity(tokens.slice(item.start, item.end + 1)) ||
+      tokens.slice(item.start, item.end + 1).some((t) => t.unsure || t.reviewBefore)
+    )
       safe.push({ ...item, reviewFirst: true })
     else safe.push(item)
   }
@@ -731,8 +942,17 @@ export function roughItems(
           reviewFirst,
         )
       }
-    } else if (remaining > 1 && selectedFiller(tokens, i, enabled, { quoted, reserved })) {
-      add('filler', i, i, tr('匹配已勾选的语气词。', 'Matches a selected filler word.'))
+    } else if (remaining > 1 && selectedFiller(tokens, i, enabled, { quoted, reserved }, { allowUnsure: true })) {
+      const reviewFirst = !!(t.unsure || t.reviewBefore)
+      add(
+        'filler',
+        i,
+        i,
+        reviewFirst
+          ? tr('识别或时间不确定，请先试听。', 'Uncertain timing or recognition. Listen first.')
+          : tr('匹配已勾选的语气词。', 'Matches a selected filler word.'),
+        reviewFirst,
+      )
       remaining--
     }
   })
@@ -818,12 +1038,20 @@ export function refreshSelection(
 export function roughAction(
   items: readonly RoughItem[],
   keep = 0.3,
-  options: { threshold?: number; confirmedGaps?: number[]; confirmedRepeats?: string[] } = {},
+  options: {
+    threshold?: number
+    confirmedGaps?: number[]
+    confirmedRepeats?: string[]
+    confirmedFillers?: string[]
+  } = {},
 ): Edit {
   const indices: number[] = [],
     gaps: number[] = []
   const confirmed = new Set(options.confirmedRepeats)
+  const confirmedFillers = new Set(options.confirmedFillers)
   for (const { kind, start, end, reviewFirst, id } of items) {
+    if (kind === 'filler' && reviewFirst && (!confirmedFillers.has(id) || id !== `filler-${start}-${end}`))
+      continue
     if (kind === 'repeat' && reviewFirst && (!confirmed.has(id) || id !== `repeat-${start}-${end}`))
       continue
     if (

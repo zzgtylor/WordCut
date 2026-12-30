@@ -14,8 +14,9 @@ import {
   activeTail,
 } from '../src/localAsrAudio'
 import type { AudioSource } from '../src/source'
-import { roughItems, roughAction } from '../src/rough'
+import { roughItems, roughAction, selectRows } from '../src/rough'
 import { repairWindow } from '../src/repair'
+import { captions } from '../src/exports'
 
 function source(duration: number, rate = 24000): AudioSource {
   return {
@@ -975,4 +976,1454 @@ test('a slight overlap with a repeated word cannot transfer its punctuation', ()
     mergeWindow(alone, [other], 20)
     assert.deepEqual(alone, [first])
   }
+})
+
+test('a seam cannot collapse a different speaker or a distinct repeat after a pause', () => {
+  for (const [speaker, start] of [
+    ['B', 20.02],
+    ['A', 20.36],
+  ] as const) {
+    const first = { text: 'again', start: 19.6, end: 19.9, speaker: 'A' }
+    const next = { text: 'again', start, end: start + 0.2, speaker }
+    const out = [first]
+    mergeWindow(out, [next], 20)
+    assert.deepEqual(out, [first, next])
+  }
+})
+
+test('a shifted reading cannot attach a point across speakers or across a pause', () => {
+  for (const [speaker, start] of [
+    ['B', 19.8],
+    ['A', 20.5],
+  ] as const) {
+    const head = { text: '我不', start: 19.4, end: 19.8, speaker: 'A', unsure: true }
+    const tail = { text: '同意', start, end: start + 0.2, speaker }
+    const out = [head]
+    mergeWindow(out, [{ ...head, start: 19.42 }, tail], 20)
+    assert.deepEqual(out, [head, tail])
+  }
+})
+
+test('conflicting continuous readings use a single observed sentence and flag it for review', () => {
+  const a = [
+    { text: '我不', start: 19.4, end: 19.92, speaker: 'A' },
+    { text: '同意', start: 19.92, end: 20.2, speaker: 'A' },
+  ]
+  const b = [
+    { text: '我', start: 19.42, end: 19.92, speaker: 'A' },
+    { text: '赞成', start: 19.92, end: 20.2, speaker: 'A' },
+  ]
+  for (const [left, right] of [
+    [a, b],
+    [b, a],
+  ]) {
+    const out: Word[] = left.slice()
+    mergeWindow(out, right, 20)
+    assert.ok(
+      [a, b].some((run) =>
+        run.every((w, i) => out[i].text === w.text && out[i].start === w.start && out[i].end === w.end),
+      ),
+    )
+    assert.ok(out.some((w) => w.unsure))
+  }
+})
+
+test('two contiguous speakers keep their own repeated word and punctuation at the seam', () => {
+  const a = { speaker: 'A', start: 19.8, end: 20, text: 'go' }
+  const b = { speaker: 'B', start: 20, end: 20.2, text: 'go!' }
+  for (const at of [19.88, 20, 20.12]) {
+    const out = [a]
+    mergeWindow(out, [b], at)
+    assert.deepEqual(out, [a, b])
+  }
+})
+
+test('a continuous reading keeps the independent clocks, decimals, punctuation and review boundary', () => {
+  const timed = [
+    { text: '收', start: 19.4, end: 19.7, speaker: 'A' },
+    { text: '到', start: 19.7, end: 19.8, speaker: 'A' },
+    { text: '1.2元。', start: 19.8, end: 20.2, speaker: 'A' },
+  ]
+  const merged = [
+    { text: '收到', start: 19.44, end: 19.88, speaker: 'A', reviewBefore: true },
+    { text: '1.2元。', start: 19.88, end: 20.24, speaker: 'A' },
+  ]
+  for (const [left, right] of [[merged, timed], [timed, merged]]) {
+    const out: Word[] = left.slice()
+    mergeWindow(out, right, 20)
+    assert.deepEqual(out, [{ ...timed[0], reviewBefore: true }, ...timed.slice(1)])
+  }
+})
+
+test('contradictory seam readings with 40-60ms drift keep one complete flagged reading and preserve continuation', () => {
+  const [one, two] = windows(0, 42)
+  const make = (win: typeof one, items: [string, number, number][]) =>
+    alignedWords(
+      items.map(([text, a, b]) => ({ text, timestamp: [a - win.start, b - win.start] })),
+      win,
+      'A',
+    )
+  for (const delta of [-0.06, -0.04, 0, 0.02, 0.04, 0.06, 0.1]) {
+    for (const swap of [false, true]) {
+      const a: [string, number, number][] = [
+        ['我', 19.4, 19.92],
+        ['反对。', 19.92, 20.2],
+      ]
+      const b: [string, number, number][] = [
+        ['我不', 19.4 + delta, 19.92],
+        ['同意。', 19.92, 20.2],
+        ...(swap ? [] : ([['谢谢。', 20.2, 20.6]] as [string, number, number][])),
+      ]
+      const [first, second] = swap ? [b, a] : [a, b]
+      const out: Word[] = []
+      mergeWindow(out, make(one, first), one.from)
+      mergeWindow(out, make(two, second), two.from)
+      const text = out.map((w) => w.text).join('')
+      const expected = swap ? ['我反对。', '我不同意。'] : ['我反对。谢谢。', '我不同意。谢谢。']
+      assert.ok(expected.includes(text), `delta=${delta} swap=${swap} produced hybrid text: ${text}`)
+      assert.ok(out.some((w) => w.unsure), `delta=${delta} swap=${swap} must flag uncertain conflict`)
+      if (!swap) assert.equal(out.at(-1)?.text, '谢谢。')
+    }
+  }
+
+  for (const swap of [false, true]) {
+    const a: [string, number, number][] = [
+      ['我', 19.4, 19.92],
+      ['反对。', 19.92, 20.2],
+    ]
+    const b: [string, number, number][] = [
+      ['我不', 19.4, 19.92],
+      ['同意。', 19.92, 20.24],
+    ]
+    const [first, second] = swap ? [b, a] : [a, b]
+    const out: Word[] = []
+    mergeWindow(out, make(one, first), one.from)
+    mergeWindow(out, make(two, second), two.from)
+    const text = out.map((w) => w.text).join('')
+    assert.ok(text === '我反对。' || text === '我不同意。', `end-drift swap=${swap} produced hybrid text: ${text}`)
+    assert.ok(out.some((w) => w.unsure))
+  }
+
+  const enLeft: Word[] = [
+    { text: 'I', start: 19.3, end: 19.85, speaker: 'A' },
+    { text: 'disagree.', start: 19.85, end: 20.25, speaker: 'A' },
+  ]
+  const enRight: Word[] = [
+    { text: "I don't", start: 19.36, end: 19.88, speaker: 'A' },
+    { text: 'agree.', start: 19.88, end: 20.29, speaker: 'A' },
+    { text: 'Today.', start: 20.29, end: 20.7, speaker: 'A' },
+  ]
+  const enOut = enLeft.slice()
+  mergeWindow(enOut, enRight, 20)
+  const enText = enOut.map((w) => w.text).join(' ')
+  assert.ok(
+    enText === 'I disagree. Today.' || enText === "I don't agree. Today.",
+    `English drift produced hybrid text: ${enText}`,
+  )
+  assert.ok(enOut.slice(0, -1).some((w) => w.unsure))
+})
+
+test('sharedReading preserves reviewBefore and reviewAfter warnings from replaced words', () => {
+  for (const suffix of [false, true]) {
+    const out: Word[] = [
+      { text: '之前', start: 17, end: 17.4, speaker: 'S1' },
+      { text: '不同意', start: 19.5, end: 20, speaker: 'S1', unsure: true, reviewBefore: true, reviewAfter: true },
+    ]
+    const right: Word[] = [
+      { text: '不', start: 19.5, end: 19.7, speaker: 'S1' },
+      { text: '同意', start: 19.7, end: 20, speaker: 'S1' },
+      ...(suffix ? [{ text: '吗', start: 20, end: 20.3, speaker: 'S1' }] : []),
+    ]
+    mergeWindow(out, right, 20)
+    assert.equal(out[1].text, '不')
+    assert.equal(out[1].reviewBefore, true, `suffix=${suffix} dropped reviewBefore`)
+    assert.equal(out.at(-1)?.reviewAfter, true, `suffix=${suffix} dropped reviewAfter`)
+    const tokens = tokenize(out, 22.4)
+    const gaps = tokens.filter((t) => t.kind === 'pause' && t.start >= 17.3)
+    assert.deepEqual(
+      gaps.map((g) => !!g.reviewBefore),
+      [true, true],
+    )
+  }
+})
+
+test('shared-head, early-midpoint, and single-word seam conflicts keep one intact reading, flag unsure, and preserve neighbours', () => {
+  const [one, two] = windows(0, 42)
+  const make = (win: typeof one, items: [string, number, number][]) =>
+    alignedWords(
+      items.map(([text, a, b]) => ({ text, timestamp: [a - win.start, b - win.start] })),
+      win,
+      'A',
+    )
+  const base: [string, number, number][] = [
+    ['我', 19.4, 19.92],
+    ['反对。', 19.92, 20.2],
+  ]
+  const shapes: [string, [string, number, number][]][] = [
+    [
+      'shared-head-3',
+      [
+        ['我', 19.44, 19.74],
+        ['不', 19.74, 19.92],
+        ['同意。', 19.92, 20.2],
+      ],
+    ],
+    [
+      'shared-head-2',
+      [
+        ['我', 19.44, 19.82],
+        ['不同意。', 19.82, 20.2],
+      ],
+    ],
+    [
+      'early-midpoint',
+      [
+        ['我不', 19.44, 19.88],
+        ['同意。', 19.88, 20.08],
+      ],
+    ],
+    ['single-word', [['我不同意。', 19.44, 20.2]]],
+  ]
+  const sig = (ws: Word[]) => ws.map((w) => [w.text, Math.round(w.start * 1000), Math.round(w.end * 1000), w.speaker])
+  for (const [name, other] of shapes) {
+    for (const rev of [false, true]) {
+      for (const surround of [false, true]) {
+        const [a, b] = rev ? [other, base] : [base, other]
+        const leftItems: [string, number, number][] = surround ? [['听好。', 18.88, 19.32], ...a] : a
+        const rightItems: [string, number, number][] = surround ? [...b, ['谢谢。', 20.24, 20.62]] : b
+        const left = make(one, leftItems)
+        const right = make(two, rightItems)
+        const out: Word[] = []
+        mergeWindow(out, left, one.from)
+        mergeWindow(out, right, two.from)
+        const wantA = surround ? [left[0], ...make(one, a), right.at(-1)!] : make(one, a)
+        const wantB = surround ? [left[0], ...make(two, b), right.at(-1)!] : make(two, b)
+        const got = sig(out)
+        assert.ok(
+          JSON.stringify(got) === JSON.stringify(sig(wantA)) || JSON.stringify(got) === JSON.stringify(sig(wantB)),
+          `${name} rev=${rev} surround=${surround}: unexpected ${JSON.stringify(got)}`,
+        )
+        const conflictSlice = surround ? out.slice(1, -1) : out
+        assert.ok(
+          conflictSlice.some((w) => w.unsure),
+          `${name} rev=${rev} surround=${surround}: missing unsure flag`,
+        )
+        if (surround) {
+          assert.equal(out[0].unsure, undefined)
+          assert.equal(out.at(-1)?.unsure, undefined)
+        }
+      }
+    }
+  }
+})
+
+test('seam conflict preserves review warnings and does not regress matching runs, repeats, pauses, speakers, or zero-length words', () => {
+  const left: Word[] = [
+    { text: '我', start: 19.4, end: 19.92, speaker: 'A', reviewBefore: true },
+    { text: '反对。', start: 19.92, end: 20.2, speaker: 'A' },
+  ]
+  const right: Word[] = [
+    { text: '我不', start: 19.24, end: 19.88, speaker: 'A' },
+    { text: '同意。', start: 19.88, end: 20.08, speaker: 'A', reviewAfter: true },
+  ]
+  const out = left.slice()
+  mergeWindow(out, right, 20)
+  assert.deepEqual(
+    out.map((w) => [w.text, w.start, w.end, !!w.unsure, !!w.reviewBefore, !!w.reviewAfter]),
+    [
+      ['我', 19.4, 19.92, true, true, false],
+      ['反对。', 19.92, 20.2, true, false, true],
+    ],
+  )
+
+  const same: Word[] = [
+    { text: '我', start: 19.4, end: 19.92, speaker: 'A' },
+    { text: '反对。', start: 19.92, end: 20.2, speaker: 'A' },
+  ]
+  const sameOut = same.slice()
+  mergeWindow(sameOut, structuredClone(same), 20)
+  assert.equal(sameOut.some((w) => w.unsure), false)
+
+  const zeroOut: Word[] = [
+    { text: '零', start: 20, end: 20, speaker: 'A' },
+    { text: '词', start: 20, end: 20.2, speaker: 'A' },
+  ]
+  mergeWindow(zeroOut, [{ text: '词', start: 20, end: 20.2, speaker: 'A' }], 20)
+  assert.deepEqual(
+    zeroOut.map((w) => w.text),
+    ['零', '词'],
+  )
+  assert.equal(zeroOut.some((w) => w.unsure), false)
+})
+
+test('shared-middle seam conflicts keep one intact sentence, flag unsure, and respect sentence, pause, and speaker boundaries', () => {
+  const [one, two] = windows(0, 42)
+  const make = (win: typeof one, items: [string, number, number, string?][]) =>
+    alignedWords(
+      items.map(([text, a, b]) => ({ text, timestamp: [a - win.start, b - win.start] })),
+      win,
+      'A',
+    ).map((w, i) => (items[i][3] ? { ...w, speaker: items[i][3]! } : w))
+
+  for (const drift of [-0.06, 0, 0.06]) {
+    for (const rev of [false, true]) {
+      const zhA: [string, number, number][] = [
+        ['听好。', 18.72, 19.08],
+        ['我', 19.2, 19.5],
+        ['会', 19.5, 19.95],
+        ['马上', 20.05, 20.4],
+        ['反对。', 20.4, 20.8],
+      ]
+      const zhB: [string, number, number][] = [
+        ['我不', 19.2 + drift, 19.5],
+        ['会', 19.5, 19.95],
+        ['马上', 20.05, 20.4],
+        ['同意。', 20.4, 20.8 + drift],
+        ['谢谢。', 20.9, 21.17],
+      ]
+      const out: Word[] = []
+      mergeWindow(out, make(one, rev ? [zhA[0], ...zhB.slice(0, -1)] : zhA), one.from)
+      mergeWindow(out, make(two, rev ? [...zhA.slice(1), zhB.at(-1)!] : zhB), two.from)
+      const text = out.map((w) => w.text).join('')
+      assert.ok(
+        text === '听好。我会马上反对。谢谢。' || text === '听好。我不会马上同意。谢谢。',
+        `zh drift=${drift} rev=${rev} hybrid: ${text}`,
+      )
+      assert.equal(out[0].unsure, undefined)
+      assert.equal(out.at(-1)?.unsure, undefined)
+      assert.ok(out.slice(1, -1).some((w) => w.unsure))
+
+      const enA: [string, number, number][] = [
+        ['Listen.', 18.72, 19.08],
+        ['I', 19.2, 19.56],
+        ['think', 19.56, 19.85],
+        ['we', 19.85, 20.1],
+        ['should', 20.1, 20.37],
+        ['refuse.', 20.37, 20.72],
+      ]
+      const enB: [string, number, number][] = [
+        ['I', 19.2 + drift, 19.34 + drift],
+        ["don't", 19.34 + drift, 19.56],
+        ['think', 19.56, 19.85],
+        ['we', 19.85, 20.1],
+        ['should', 20.1, 20.37],
+        ['accept.', 20.37, 20.72 + drift],
+        ['Thanks.', 20.9, 21.17],
+      ]
+      const enOut: Word[] = []
+      mergeWindow(enOut, make(one, rev ? [enA[0], ...enB.slice(0, -1)] : enA), one.from)
+      mergeWindow(enOut, make(two, rev ? [...enA.slice(1), enB.at(-1)!] : enB), two.from)
+      const enText = enOut.map((w) => w.text).join(' ')
+      assert.ok(
+        enText === 'Listen. I think we should refuse. Thanks.' ||
+          enText === "Listen. I don't think we should accept. Thanks.",
+        `en drift=${drift} rev=${rev} hybrid: ${enText}`,
+      )
+      assert.equal(enOut[0].unsure, undefined)
+      assert.equal(enOut.at(-1)?.unsure, undefined)
+      assert.ok(enOut.slice(1, -1).some((w) => w.unsure))
+    }
+  }
+
+  const same: [string, number, number][] = [
+    ['我', 19.2, 19.5],
+    ['会', 19.5, 19.95],
+    ['马上', 20.05, 20.4],
+    ['反对。', 20.4, 20.8],
+  ]
+  const sameOut: Word[] = []
+  mergeWindow(sameOut, make(one, same), one.from)
+  mergeWindow(sameOut, make(two, same), two.from)
+  assert.equal(sameOut.map((w) => w.text).join(''), '我会马上反对。')
+  assert.equal(sameOut.some((w) => w.unsure), false)
+})
+
+test('internal reviewBefore warnings survive matching, conflicting, and right-only untimed merges', () => {
+  const [one, two] = windows(0, 42)
+  const make = (win: typeof one, items: [string, number, number, boolean?][]) =>
+    alignedWords(
+      items.map(([text, a, b, reviewBefore]) => ({
+        text,
+        timestamp: [a - win.start, b - win.start],
+        ...(reviewBefore ? { reviewBefore: true as const } : {}),
+      })),
+      win,
+      'A',
+    )
+
+  for (const conflict of [false, true]) {
+    for (const gap of [0.04, 0.2, 0.4]) {
+      const left = make(one, [
+        ['我', 19.26, 19.5],
+        ['反对。', 19.5 + gap, 20.22],
+      ])
+      const right = make(two, [
+        [conflict ? '我不' : '我', 19.26, 19.5],
+        [conflict ? '同意。' : '反对。', 19.5 + gap, 20.22, true],
+      ])
+      const out: Word[] = []
+      mergeWindow(out, left, one.from)
+      mergeWindow(out, right, two.from)
+      assert.equal(out.length, 2)
+      assert.equal(out[1].reviewBefore, true, `conflict=${conflict} gap=${gap} dropped internal reviewBefore`)
+    }
+  }
+
+  const leftWords = alignedWords(
+    [
+      { text: 'whether', timestamp: [19.4, 19.74] },
+      { text: 'Frederick', timestamp: [19.94, 20.2] },
+    ],
+    one,
+    'A',
+  )
+  const rightWords = alignedWords(
+    [
+      { text: 'whether', timestamp: [1.4, 1.74] },
+      { text: 'Sir Frederick', timestamp: [1.94, 2.2], reviewBefore: true, unsure: true, timedText: 'Frederick' },
+    ],
+    two,
+    'A',
+  )
+  const out = leftWords.slice()
+  mergeWindow(out, rightWords, two.from)
+  assert.deepEqual(
+    out.map((w) => [w.text, !!w.reviewBefore]),
+    [
+      ['whether', false],
+      ['Sir Frederick', true],
+    ],
+  )
+})
+
+test('short-tail seam conflicts with duration drift keep one reading and the following word', () => {
+  const [one, two] = windows(0, 42)
+  const make = (win: typeof one, items: [string, number, number][]) =>
+    alignedWords(
+      items.map(([text, a, b]) => ({ text, timestamp: [a - win.start, b - win.start] })),
+      win,
+      'A',
+    )
+  const cases: [[string, number, number][], [string, number, number][]][] = [
+    [
+      [
+        ['我', 19.4, 19.96],
+        ['反对。', 19.96, 20.06],
+      ],
+      [
+        ['我不', 19.44, 19.96],
+        ['同意。', 19.96, 20.16],
+        ['谢谢。', 20.18, 20.55],
+      ],
+    ],
+    [
+      [
+        ['我', 19.4, 19.96],
+        ['反对。', 19.96, 20.06],
+      ],
+      [
+        ['我不', 19.4, 19.96],
+        ['同意。', 19.96, 20.16],
+        ['谢谢。', 20.18, 20.55],
+      ],
+    ],
+    [
+      [
+        ['我', 19.4, 19.96],
+        ['反对。', 19.96, 20.02],
+      ],
+      [
+        ['我不', 19.4, 19.96],
+        ['同意。', 19.96, 20.08],
+        ['谢谢。', 20.1, 20.55],
+      ],
+    ],
+  ]
+  for (const [l, r] of cases) {
+    const out: Word[] = []
+    mergeWindow(out, make(one, l), one.from)
+    mergeWindow(out, make(two, r), two.from)
+    const text = out.map((w) => w.text).join('')
+    assert.ok(text === '我反对。谢谢。' || text === '我不同意。谢谢。', `unexpected duplicated seam: ${text}`)
+    assert.ok(out.slice(0, -1).some((w) => w.unsure))
+    assert.equal(out.at(-1)?.text, '谢谢。')
+  }
+})
+
+test('adjacent non-overlapping same-word across a window seam requires review and protects trailing audio', () => {
+  const w = (text: string, start: number, end: number, speaker = 'A'): Word => ({ text, start, end, speaker })
+  for (const form of ['bare', 'follow'] as const) {
+    for (const shift of [0, 0.04, 0.08, 0.26]) {
+      const first = w('um', 19.6, 20)
+      const next = w('um', 20 + shift, 20.28 + shift)
+      const out: Word[] = [w('Hi.', 18.96, 19.3), first]
+      const right: Word[] = [next, ...(form === 'bare' ? [] : [w('here.', next.end + 0.02, next.end + 0.4)])]
+      mergeWindow(out, right, 20)
+      assert.equal(out.filter((x) => x.text === 'um').length, 1)
+      const kept = out.find((x) => x.text === 'um')!
+      assert.deepEqual([kept.start, kept.end], [19.6, 20])
+      assert.equal(kept.unsure, true)
+      if (form === 'bare') assert.equal(kept.reviewAfter, true)
+      else assert.equal(out.at(-1)?.reviewBefore, true)
+
+      const duration = next.end + (form === 'bare' ? 0.02 : 0.4)
+      const tokens = tokenize(out, duration)
+      const rows = roughItems(tokens)
+      const selected = selectRows(new Set(), rows, true)
+      assert.deepEqual([...selected], [])
+      const autoCuts = buildPlan(edit(initial(tokens), roughAction(rows.filter((r) => selected.has(r.id)))).tokens, duration).cuts
+      assert.deepEqual(autoCuts, [])
+
+      const umIdx = tokens.findIndex((t) => t.text === 'um')
+      const manualCuts = buildPlan(edit(initial(tokens), { type: 'toggle', indices: [umIdx] }).tokens, duration).cuts
+      const taken = manualCuts.reduce(
+        (a, c) => a + Math.max(0, Math.min(c.end, next.end) - Math.max(c.start, next.start)),
+        0,
+      )
+      assert.equal(taken, 0)
+    }
+  }
+
+  for (const shift of [0, 0.04, 0.08, 0.26, 0.41]) {
+    const first = w('um', 19.6, 20)
+    const next = w('um', 20 + shift, 20.28 + shift)
+    const out: Word[] = [w('Hi.', 18.96, 19.3), first, next]
+    const right: Word[] = [first, next, w('here.', next.end + 0.02, next.end + 0.4)]
+    mergeWindow(out, right, 20)
+    assert.equal(out.filter((x) => x.text === 'um').length, 2)
+    assert.equal(out.some((x) => x.unsure || x.reviewBefore || x.reviewAfter), false)
+  }
+
+  for (const form of ['bare', 'follow'] as const) {
+    const first = w('um', 19.6, 20)
+    const next = w('um', 20.41, 20.69)
+    const out: Word[] = [w('Hi.', 18.96, 19.3), first]
+    const right: Word[] = [next, ...(form === 'bare' ? [] : [w('here.', next.end + 0.02, next.end + 0.4)])]
+    mergeWindow(out, right, 20)
+    assert.equal(out.filter((x) => x.text === 'um').length, 2)
+    assert.equal(out.some((x) => x.unsure || x.reviewBefore || x.reviewAfter), false)
+  }
+})
+
+test('weak-overlap cross-seam same-word keeps review evidence and protects trailing audio beyond the kept word', () => {
+  const w = (text: string, start: number, end: number, speaker = 'A'): Word => ({ text, start, end, speaker })
+  for (const form of ['bare', 'follow'] as const) {
+    for (const shift of [-0.08, -0.04, -0.02, -0.001]) {
+      const first = w('um', 19.6, 20)
+      const next = w('um', 20 + shift, 20.28 + shift)
+      const out: Word[] = [w('Hi.', 18.96, 19.3), first]
+      const right: Word[] = [next, ...(form === 'bare' ? [] : [w('here.', next.end + 0.02, next.end + 0.4)])]
+      mergeWindow(out, right, 20)
+      assert.equal(out.filter((x) => x.text === 'um').length, 1)
+      const kept = out.find((x) => x.text === 'um')!
+      assert.deepEqual([kept.start, kept.end], [19.6, 20])
+      assert.equal(kept.unsure, true, `form=${form} shift=${shift}`)
+      if (form === 'bare') assert.equal(kept.reviewAfter, true, `shift=${shift}`)
+      else assert.equal(out.at(-1)?.reviewBefore, true, `shift=${shift}`)
+
+      const duration = next.end + (form === 'bare' ? 0.02 : 0.4)
+      const tokens = tokenize(out, duration)
+      const rows = roughItems(tokens)
+      const selected = selectRows(new Set(), rows, true)
+      assert.deepEqual([...selected], [], `form=${form} shift=${shift}`)
+      const autoCuts = buildPlan(
+        edit(initial(tokens), roughAction(rows.filter((r) => selected.has(r.id)))).tokens,
+        duration,
+      ).cuts
+      assert.deepEqual(autoCuts, [], `form=${form} shift=${shift}`)
+
+      const umIdx = tokens.findIndex((t) => t.text === 'um')
+      const manualCuts = buildPlan(edit(initial(tokens), { type: 'toggle', indices: [umIdx] }).tokens, duration).cuts
+      const beyondKept = manualCuts.reduce(
+        (a, c) => a + Math.max(0, Math.min(c.end, next.end) - Math.max(c.start, kept.end)),
+        0,
+      )
+      assert.equal(beyondKept, 0, `form=${form} shift=${shift}`)
+    }
+  }
+
+  const highOut: Word[] = [w('Hi.', 18.96, 19.3), w('um', 19.6, 20)]
+  mergeWindow(highOut, [w('um', 19.74, 20.02)], 20)
+  assert.equal(highOut.some((x) => x.unsure || x.reviewAfter), false)
+
+  const sameSide: Word[] = [w('go', 20.2, 20.5)]
+  mergeWindow(sameSide, [w('go!', 20.22, 20.52)], 20)
+  assert.deepEqual(sameSide, [w('go!', 20.2, 20.5)])
+})
+
+test('truncated left window at at+CONTEXT chooses complete right evidence without sacrificing unique left audio or splitting opposite sentences', () => {
+  const mk = (text: string, times: number[], extra?: Record<number, Partial<Word>>): Word[] =>
+    text.split(' ').map((word, i) => ({
+      text: word,
+      start: times[i],
+      end: times[i + 1],
+      speaker: 'A',
+      ...extra?.[i],
+    }))
+
+  const l1 = mk(
+    'section in the report that looks useful to our team and',
+    [17.38, 17.86, 18.1, 18.22, 18.82, 19.16, 20.66, 21.1, 21.28, 21.42, 21.78, 22],
+    { 10: { reviewAfter: true } },
+  )
+  const r1 = mk(
+    'and the report that looks useful to our team, they will present',
+    [18.06, 18.12, 18.22, 18.66, 19.16, 20.66, 21.08, 21.3, 21.4, 21.9, 22.1, 22.24, 22.54],
+  )
+  const out1 = structuredClone(l1)
+  mergeWindow(out1, structuredClone(r1), 20)
+  assert.equal(out1.map((w) => w.text).join(' '), 'section in the report that looks useful to our team and will present')
+  assert.equal(out1[0].text, 'section')
+  assert.equal(out1[0].start, 17.38)
+  assert.equal(out1[0].unsure, undefined)
+  assert.equal(out1[1].start, 17.86)
+  assert.equal(out1[1].unsure, true)
+  assert.equal(out1[10].end, 22)
+  assert.equal(out1[10].unsure, true)
+  assert.equal(out1[10].reviewAfter, true)
+  assert.equal(out1[11].text, 'will')
+  assert.equal(out1[11].start, 22.1)
+  assert.equal(out1[11].reviewBefore, true)
+  assert.equal(out1.at(-1)?.text, 'present')
+
+  const lUnique = mk("never I say it's been", [18.36, 19.6, 19.94, 20.2, 21.96, 22])
+  const rUnique = mk("so I say it's basically with", [19.56, 19.6, 19.94, 20.2, 21.96, 22.3, 22.7])
+  const outUnique = structuredClone(lUnique)
+  mergeWindow(outUnique, structuredClone(rUnique), 20)
+  assert.equal(outUnique.map((w) => w.text).join(' '), "never I say it's been with")
+  assert.equal(outUnique[0].text, 'never')
+  assert.equal(outUnique[0].start, 18.36)
+  assert.equal(outUnique[0].unsure, true)
+  assert.equal(outUnique[4].text, 'been')
+  assert.equal(outUnique[4].end, 22)
+  assert.equal(outUnique[4].unsure, true)
+  assert.equal(outUnique.at(-1)?.text, 'with')
+  assert.equal(outUnique.at(-1)?.start, 22.3)
+  assert.equal(outUnique.at(-1)?.reviewBefore, true)
+
+  const l2 = mk(
+    "site I work with that's the plans I do make sense and it's been",
+    [18.04, 18.4, 18.66, 18.86, 19.04, 19.42, 20, 20.26, 20.74, 20.92, 21.1, 21.46, 21.76, 21.96, 22],
+    { 4: { reviewBefore: true }, 13: { reviewAfter: true } },
+  )
+  const r2 = mk(
+    "I work with that the plans I do make sense and it's basically ready",
+    [18.06, 18.66, 18.86, 19.04, 19.24, 20, 20.34, 20.7, 20.92, 21.1, 21.44, 21.76, 21.96, 22.44, 22.86],
+  )
+  const out2 = structuredClone(l2)
+  mergeWindow(out2, structuredClone(r2), 20)
+  const text2 = out2.map((w) => w.text).join(' ')
+  assert.ok(text2.startsWith('site I work with '))
+  assert.ok(text2.endsWith(" the plans I do make sense and it's basically ready"))
+  assert.equal(out2.find((w) => w.text === 'that')?.reviewBefore, true)
+  assert.equal(out2.find((w) => w.text === 'basically')?.unsure, true)
+  assert.equal(out2.find((w) => w.text === 'basically')?.end, 22.44)
+  assert.equal(out2.find((w) => w.text === 'basically')?.reviewAfter, true)
+
+  for (const rev of [false, true]) {
+    const a = rev ? '我不' : '我'
+    const b = rev ? '我' : '我不'
+    const u = rev ? '同意。' : '反对。'
+    const v = rev ? '反对。' : '同意。'
+    const left = mk(`${a} 愿意 在 明天 开会 之前 再 一次 明确 ${u}`, [19.04, 19.42, 20, 20.26, 20.74, 20.92, 21.1, 21.46, 21.76, 21.96, 22])
+    const right = mk(`${b} 愿意 在 明天 开会 之前 再 一次 明确 ${v} 谢谢。`, [19.04, 19.24, 20, 20.34, 20.7, 20.92, 21.1, 21.44, 21.76, 21.96, 22.44, 22.86])
+    const out = structuredClone(left)
+    mergeWindow(out, structuredClone(right), 20)
+    const got = out.map((w) => w.text).join(' ')
+    assert.ok(
+      [left.map((w) => w.text).join(' ') + ' 谢谢。', right.map((w) => w.text).join(' ')].includes(got),
+      `hybrid opposite sentence: ${got}`,
+    )
+    assert.equal(out[0].unsure, true)
+    assert.equal(out[9].unsure, true)
+  }
+})
+
+test('weak right start with truncated left tail keeps one intact sentence without independent clause evidence', () => {
+  const mk = (words: string[], times: number[], extra?: Record<number, Partial<Word>>): Word[] =>
+    words.map((text, i) => ({
+      text,
+      start: times[i],
+      end: times[i + 1],
+      speaker: 'A',
+      ...extra?.[i],
+    }))
+
+  const cases: [string, string, string, string, string, string[], string][] = [
+    ['听好。', '我', '我不', '反对', '同意', '会 在 下次 开会 的 时候 坚决'.split(' '), '谢谢。'],
+    ['Listen.', 'We', "We won't", 'reject', 'accept', 'after careful consideration of all the arguments'.split(' '), 'Thanks.'],
+  ]
+  for (const [intro, one, two, end1, end2, mid, after] of cases) {
+    for (const rev of [false, true]) {
+      for (const drift of [0, 0.02, 0.04]) {
+        const left = mk(
+          [intro, rev ? two : one, ...mid, rev ? end2 : end1],
+          [17.38, 17.86, 18.1, 18.22, 18.82, 19.16, 20.66, 21.1, 21.42, 21.78, 22],
+          { 1: { reviewBefore: true }, 9: { reviewAfter: true } },
+        )
+        const right = mk(
+          [rev ? one : two, ...mid, rev ? end1 : end2, after],
+          [18.06 - drift, 18.12, 18.22, 18.66, 19.16, 20.66, 21.08, 21.4, 21.9, 22.1, 22.54],
+        )
+        const out = structuredClone(left)
+        mergeWindow(out, structuredClone(right), 20)
+        const line = (xs: Word[]) => xs.map((w) => w.text).join(' ')
+        assert.ok(
+          [line(left) + ' ' + after, intro + ' ' + line(right)].includes(line(out)),
+          `hybrid output: ${line(out)}`,
+        )
+        assert.equal(out[0].text, intro)
+        assert.equal(out[0].unsure, undefined)
+        assert.equal(out[1].reviewBefore, true)
+        assert.equal(out[1].unsure, true)
+        assert.equal(out[9].unsure, true)
+        assert.equal(out[9].reviewAfter, true)
+        assert.equal(out.at(-1)?.text, after)
+        assert.equal(out.at(-1)?.reviewBefore, true)
+      }
+    }
+  }
+
+  const coveredLeft = mk(
+    ['我', '会', '马上', '坚决', '反对'],
+    [19.2, 19.5, 20, 20.4, 21.4, 22],
+  )
+  const coveredRight = mk(
+    ['我不', '会', '马上', '坚决，', '同意', '谢谢。'],
+    [19.2, 19.5, 20, 20.4, 21.4, 22.12, 22.6],
+  )
+  const coveredOut = structuredClone(coveredLeft)
+  mergeWindow(coveredOut, structuredClone(coveredRight), 20)
+  const coveredText = coveredOut.map((w) => w.text).join(' ')
+  assert.ok(
+    coveredText === '我 会 马上 坚决 反对 谢谢。' || coveredText === '我不 会 马上 坚决， 同意 谢谢。',
+    `single comma split covered negation: ${coveredText}`,
+  )
+  assert.equal(coveredOut[0].unsure, true)
+  assert.equal(coveredOut[4].unsure, true)
+
+  const sharedCommaLeft = mk(
+    ['听好。', '我', '会', '在', '下次', '开会', '的', '时候', '坚决，', '反对'],
+    [17.38, 17.86, 18.1, 18.22, 18.82, 19.16, 20.66, 21.1, 21.42, 21.78, 22],
+  )
+  const sharedCommaRight = mk(
+    ['我不', '会', '在', '下次', '开会', '的', '时候', '坚决，', '同意', '谢谢。'],
+    [18.06, 18.12, 18.22, 18.66, 19.16, 20.66, 21.08, 21.4, 21.9, 22.1, 22.54],
+  )
+  const sharedCommaOut = structuredClone(sharedCommaLeft)
+  mergeWindow(sharedCommaOut, structuredClone(sharedCommaRight), 20)
+  const sharedCommaText = sharedCommaOut.map((w) => w.text).join(' ')
+  assert.ok(
+    sharedCommaText === '听好。 我 会 在 下次 开会 的 时候 坚决， 反对 谢谢。' ||
+      sharedCommaText === '听好。 我不 会 在 下次 开会 的 时候 坚决， 同意 谢谢。',
+    `shared comma split double-edge negation: ${sharedCommaText}`,
+  )
+})
+
+test('unilateral clause punctuation or early left lead cannot splice opposite sentences across a truncated seam', () => {
+  const mk = (words: string[], times: number[]): Word[] =>
+    words.map((text, i) => ({ text, start: times[i], end: times[i + 1], speaker: 'A' }))
+  const line = (xs: Word[]) => xs.map((w) => w.text).join(' ')
+
+  const punctuated: [string, string, string, string, string, string[], string][] = [
+    ['听好。', '我', '我不', '反对', '同意', '会 在 认真 比较 两个 方案 后'.split(' '), '谢谢。'],
+    ['Listen.', 'We', "We won't", 'reject', 'accept', 'after careful consideration of all the arguments'.split(' '), 'Thanks.'],
+  ]
+  for (const [intro, one, two, end1, end2, mid, after] of punctuated) {
+    for (const rev of [false, true]) {
+      for (const mark of ['，', '：', '—', ',']) {
+        const rightMid = [...mid]
+        rightMid[rightMid.length - 1] += mark
+        const left = mk(
+          [intro, rev ? two : one, ...mid, rev ? end2 : end1],
+          [17.38, 17.86, 18.1, 18.22, 18.82, 19.16, 20.66, 21.1, 21.42, 21.78, 22],
+        )
+        const right = mk(
+          [rev ? one : two, ...rightMid, rev ? end1 : end2, after],
+          [18.06, 18.12, 18.22, 18.66, 19.16, 20.66, 21.08, 21.4, 21.9, 22.1, 22.54],
+        )
+        const out = structuredClone(left)
+        mergeWindow(out, structuredClone(right), 20)
+        assert.equal(line(out), line(left) + ' ' + after)
+        assert.equal(out[0].unsure, undefined)
+        assert.equal(out[1].start, 17.86)
+        assert.equal(out[1].unsure, true)
+        assert.equal(out[out.length - 2].end, 22)
+        assert.equal(out[out.length - 2].unsure, true)
+        assert.equal(out.at(-1)?.reviewBefore, true)
+      }
+    }
+  }
+
+  const earlyLead: [string, string, string, string, string, string[], string][] = [
+    ['听好。', '我', '我不', '反对', '同意', ['会', '认真', '考虑后'], '谢谢。'],
+    ['Listen.', 'We', "We won't", 'reject', 'accept', ['after', 'a', 'review'], 'Thanks.'],
+  ]
+  for (const [intro, one, two, end1, end2, mid, after] of earlyLead) {
+    for (const rev of [false, true]) {
+      const left = mk(
+        [intro, rev ? two : one, ...mid, rev ? end2 : end1],
+        [17.78, 18.36, 19.6, 19.94, 20.2, 21.96, 22],
+      )
+      const right = mk(
+        [rev ? one : two, ...mid, rev ? end1 : end2, after],
+        [19.56, 19.6, 19.94, 20.2, 21.96, 22.3, 22.7],
+      )
+      const out = structuredClone(left)
+      mergeWindow(out, structuredClone(right), 20)
+      assert.equal(line(out), line(left) + ' ' + after)
+      assert.equal(out[0].unsure, undefined)
+      assert.equal(out[1].text, left[1].text)
+      assert.equal(out[1].start, 18.36)
+      assert.equal(out[1].unsure, true)
+      assert.equal(out[out.length - 2].end, 22)
+      assert.equal(out[out.length - 2].unsure, true)
+      assert.equal(out.at(-1)?.reviewBefore, true)
+    }
+  }
+})
+
+test('truncated left tail overlapping right continuation is not dropped by unrelated earlier unsure or mid-sentence bridge', () => {
+  const mk = (texts: string[], ms: number[], flags: number[], offset: number, extra?: Record<number, Partial<Word>>): Word[] =>
+    texts.map((text, i) => ({
+      text,
+      start: offset + ms[i] / 1000,
+      end: offset + ms[i + 1] / 1000,
+      speaker: 'A',
+      ...(flags.includes(i) ? { unsure: true as const } : {}),
+      ...extra?.[i],
+    }))
+
+  for (const shift of [-20, 0, 20]) {
+    for (const flags of [[0], [0, 3]]) {
+      for (const [tail, word] of [
+        ['非', '常'],
+        ['不', '再'],
+      ]) {
+        const at = 20
+        const left = mk(
+          ['加', '男', '没', '有', '打', '森', '林，', '所', '以', '木', '材。'],
+          [-550, -310, -70, 50, 170, 410, 590, 1010, 1130, 1430, 1550, 1990],
+          [0, 1, 4],
+          at,
+          { 0: { reviewBefore: true }, 10: { reviewAfter: true } },
+        )
+        const right = mk(
+          ['家', '南', '没', '有', '大', '森', '林，', '所', '以', '木', '材', tail, word, '昂', '贵。'],
+          [-530, -290, -50, 70, 190, 370, 550, 970, 1150, 1450, 1570, 1870, 2050, 2230, 2410, 2690].map((x) => x + shift),
+          flags,
+          at,
+        )
+        const out: Word[] = [{ text: '前。', start: at - 3, end: at - 2.5, speaker: 'A' }, ...left]
+        const next: Word = { text: '后。', start: at + 3.5, end: at + 4, speaker: 'B' }
+        mergeWindow(out, [...right, next], at)
+        assert.equal(
+          out.map((w) => w.text).join(''),
+          `前。家南没有大森林，所以木材${tail}${word}昂贵。后。`,
+          `shift=${shift} flags=${flags} tail=${tail}`,
+        )
+        assert.equal(out[0].unsure, undefined)
+        assert.equal(out.at(-1)?.unsure, undefined)
+        assert.equal(out[1].reviewBefore, true)
+        assert.ok(out.slice(1, -1).some((w) => w.unsure))
+        assert.equal(out.find((w) => w.text === tail)?.reviewAfter, true)
+        assert.ok(out.every((w, i) => w.end > w.start && (!i || w.start + 1e-6 >= out[i - 1].end)))
+      }
+    }
+  }
+})
+
+test('both-fuzzy truncated seam keeps overlapping right negation with certain continuation, while guarding unsure-only tails and weak right heads', () => {
+  const mk = (texts: string[], ms: number[], flags: number[], offset = 20): Word[] =>
+    texts.map((text, i) => ({
+      text,
+      start: offset + ms[i] / 1000,
+      end: offset + ms[i + 1] / 1000,
+      speaker: 'A',
+      ...(flags.includes(i) ? { unsure: true as const } : {}),
+    }))
+
+  // Both sides fuzzy (including the overlapping negation itself), but right has a certain continuation past at+CONTEXT.
+  const fuzzyLeft = mk(
+    ['加', '男', '没', '有', '打', '森', '林，', '所', '以', '木', '材。'],
+    [-550, -310, -70, 50, 170, 410, 590, 1010, 1130, 1430, 1550, 1990],
+    [0, 1, 4, 10],
+  )
+  const fuzzyRight = mk(
+    ['家', '南', '没', '有', '大', '森', '林，', '所', '以', '木', '材', '不', '再', '昂', '贵。'],
+    [-530, -290, -50, 70, 190, 370, 550, 970, 1150, 1450, 1570, 1870, 2050, 2230, 2410, 2690],
+    [0, 11],
+  )
+  const fuzzyOut: Word[] = [{ text: '前。', start: 17, end: 17.5, speaker: 'A' }, ...fuzzyLeft]
+  mergeWindow(fuzzyOut, [...fuzzyRight, { text: '后。', start: 23.5, end: 24, speaker: 'B' }], 20)
+  assert.equal(fuzzyOut.map((w) => w.text).join(''), '前。家南没有大森林，所以木材不再昂贵。后。')
+  assert.ok(fuzzyOut.slice(1, -1).some((w) => w.unsure))
+
+  // Unsure-only right tail with no certain continuation must not replace a clean left reading.
+  const cleanLeft = mk(
+    ['加', '男', '没', '有', '打', '森', '林，', '所', '以', '木', '材。'],
+    [-550, -310, -70, 50, 170, 410, 590, 1010, 1130, 1430, 1550, 1990],
+    [],
+  )
+  const unsureOnlyRight = mk(
+    ['家', '南', '没', '有', '大', '森', '林，', '所', '以', '木', '材', '非'],
+    [-530, -290, -50, 70, 190, 370, 550, 970, 1150, 1450, 1570, 1870, 2050],
+    [11],
+  )
+  const unsureOnlyOut = structuredClone(cleanLeft)
+  mergeWindow(unsureOnlyOut, unsureOnlyRight, 20)
+  assert.equal(unsureOnlyOut.map((w) => w.text).join(''), '加男没有打森林，所以木材。')
+  assert.equal(unsureOnlyOut.at(-1)?.reviewAfter, true)
+  assert.ok(unsureOnlyOut.some((w) => w.unsure))
+
+  // Weak right head with both sides fuzzy still protects unique left head audio.
+  const weakLeft: Word[] = [
+    { text: '听好。', start: 17.38, end: 17.86, speaker: 'A' },
+    { text: '我', start: 17.86, end: 18.1, speaker: 'A', unsure: true },
+    { text: '会', start: 18.1, end: 19.16, speaker: 'A' },
+    { text: '坚决', start: 19.16, end: 21.78, speaker: 'A' },
+    { text: '反对', start: 21.78, end: 22, speaker: 'A' },
+  ]
+  const weakRight: Word[] = [
+    { text: '我不', start: 18.06, end: 18.12, speaker: 'A', unsure: true },
+    { text: '会', start: 18.12, end: 19.16, speaker: 'A' },
+    { text: '坚决', start: 19.16, end: 21.9, speaker: 'A' },
+    { text: '同意', start: 21.9, end: 22.1, speaker: 'A' },
+    { text: '谢谢。', start: 22.1, end: 22.54, speaker: 'A' },
+  ]
+  const weakOut = structuredClone(weakLeft)
+  mergeWindow(weakOut, weakRight, 20)
+  assert.equal(weakOut.map((w) => w.text).join(' '), '听好。 我 会 坚决 反对 谢谢。')
+  assert.equal(weakOut[1].start, 17.86)
+  assert.equal(weakOut.at(-1)?.reviewBefore, true)
+})
+
+test('minor tail overlap on an independently timed right continuation does not flip an earlier settled seam conflict', () => {
+  const mk = (words: string[], times: number[], offset: number, extra?: Record<number, Partial<Word>>): Word[] =>
+    words.map((text, i) => ({
+      text,
+      start: offset + times[i],
+      end: offset + times[i + 1],
+      speaker: 'A',
+      ...extra?.[i],
+    }))
+
+  const cases: [string[], string[], string[], string, string, string[], string, string][] = [
+    [
+      ['If', 'I', 'was', 'like', 'walking'],
+      ['like', 'travel'],
+      'back in time forty years and I'.split(' '),
+      'would',
+      'will',
+      'be the person to'.split(' '),
+      'create',
+      'that',
+    ],
+    [
+      ['Now', 'we', 'are', 'back', 'home'],
+      ['back', 'there'],
+      'after a trip of two years I'.split(' '),
+      'cannot',
+      'can',
+      'be the one to'.split(' '),
+      'confirm',
+      'this',
+    ],
+    [
+      ['先', '请', '大家', '听', '我们'],
+      ['听', '他们'],
+      '说 从 前 很 多 年 我'.split(' '),
+      '不能',
+      '能',
+      '替 对 方 来'.split(' '),
+      '确认',
+      '结果',
+    ],
+  ]
+
+  for (const [leftHead, rightHead, mid, leftVerb, rightVerb, tail, nextWord, lastWord] of cases) {
+    for (const at of [20, 2780]) {
+      for (const delta of [-0.02, 0, 0.02]) {
+        const left = mk(
+          [...leftHead, ...mid, leftVerb, ...tail],
+          [-2.92, -2.7, -2.52, -1.98, -1.48, -1.2, -0.88, -0.76, -0.58, -0.26, 0.16, 0.44, 0.62, 1, 1.18, 1.28, 1.58, 2],
+          at,
+          { 4: { reviewBefore: true } },
+        )
+        const right = mk(
+          [...rightHead, ...mid, rightVerb, ...tail, nextWord, lastWord],
+          [-1.78, -1.48, -1.12, -0.88, -0.74, -0.58, -0.26, 0.16, 0.44, 0.62, 1, 1.18, 1.3, 1.58, 1.84 + delta, 2.46, 2.68],
+          at,
+          { 9: { reviewAfter: true } },
+        )
+        const out = structuredClone(left)
+        mergeWindow(out, structuredClone(right), at)
+        const text = out.map((w) => w.text).join(' ')
+        const wanted = [...left.map((w) => w.text), nextWord, lastWord].join(' ')
+        assert.equal(text, wanted, `at=${at} delta=${delta}`)
+        assert.equal(out[3].unsure, undefined)
+        assert.equal(out[4].unsure, true)
+        assert.equal(out[4].reviewBefore, true)
+        assert.equal(out[12].unsure, true)
+        assert.equal(out[12].reviewAfter, true)
+        assert.equal(out.at(-2)?.text, nextWord)
+        assert.equal(out.at(-2)?.unsure, undefined)
+        assert.equal(out.at(-1)?.text, lastWord)
+        assert.ok(out.every((w, i) => w.end > w.start && (!i || w.start >= out[i - 1].end - 1e-6)))
+      }
+    }
+  }
+})
+
+test('straddling first-word conflict followed by post-boundary shared or short words keeps one intact sentence through captions', () => {
+  const [one, two] = Array.from(windows(0, 40))
+  const toWords = (
+    items: [string, number, number, Partial<Chunk>?][],
+    win: (typeof one),
+    speaker = 'A',
+  ) =>
+    alignedWords(
+      items.map(([text, startMs, endMs, extra]) => ({
+        text,
+        timestamp: [startMs / 1000 - win.start, endMs / 1000 - win.start],
+        ...extra,
+      })),
+      win,
+      speaker,
+    )
+  const captionText = (out: Word[]) => {
+    const tokens = tokenize(out, 40)
+    const srt = captions(tokens, buildPlan(tokens, 40), 'srt')
+    return srt
+      .split('\n')
+      .filter((line) => line.startsWith('[A] '))
+      .map((line) => line.slice(4).replaceAll(' ', ''))
+      .join('')
+  }
+
+  const cases: [string[], string[], number, number, number][] = [
+    [['我', '会', '反对。'], ['我不', '会', '同意。'], 19840, 280, 540],
+    [['我', '反对。'], ['我不', '同意。'], 19860, 100, 100],
+  ]
+
+  for (const [leftPhrase, rightPhrase, first, duration, end] of cases) {
+    for (const gap of [0, 40, 80]) {
+      for (const offset of [40, 60]) {
+        for (const reverse of [false, true]) {
+          const buildRow = (
+            arr: string[],
+            shift: number,
+            markHead?: boolean,
+            markTail?: boolean,
+          ): [string, number, number, Partial<Chunk>?][] =>
+            arr.map((text, i) => {
+              const x = first + shift + i * (duration + gap)
+              const extra: Partial<Chunk> = {}
+              if (markHead && i === 0) extra.reviewBefore = true
+              if (markTail && i === arr.length - 1) extra.reviewAfter = true
+              return [text, x, x + (i === arr.length - 1 ? end : duration), extra]
+            })
+          const leftWords = toWords(
+            [['听好。', 18300, 18850], ...buildRow(reverse ? rightPhrase : leftPhrase, 0, true, false)],
+            one,
+          )
+          const rightWords = toWords(
+            [...buildRow(reverse ? leftPhrase : rightPhrase, offset, false, true), ['谢谢。', 21560, 21960]],
+            two,
+          )
+          const out = structuredClone(leftWords)
+          mergeWindow(out, rightWords, two.from)
+          const actual = out.map((w) => w.text).join('')
+          const valid = [leftPhrase, rightPhrase].map((p) => '听好。' + p.join('') + '谢谢。')
+          assert.ok(
+            valid.includes(actual),
+            `spliced sentence (gap=${gap}, offset=${offset}, reverse=${reverse}): ${actual}`,
+          )
+          assert.equal(captionText(out), actual)
+          assert.equal(out[0].text, '听好。')
+          assert.equal(out[0].unsure, undefined)
+          assert.equal(out[1].reviewBefore, true)
+          assert.equal(out[1].unsure, true)
+          assert.equal(out[out.length - 2].reviewAfter, true)
+          assert.equal(out[out.length - 2].unsure, true)
+          assert.equal(out.at(-1)?.text, '谢谢。')
+          assert.equal(out.at(-1)?.unsure, undefined)
+          assert.ok(out.every((w, i) => w.end > w.start && (!i || w.start >= out[i - 1].end - 1e-7)))
+        }
+      }
+    }
+  }
+})
+
+test('straddling shared edge words anchor bridged seam conflicts without splicing or swallowing unrelated words', () => {
+  const [one, two] = Array.from(windows(0, 40))
+  const toWords = (
+    items: [string, number, number, Partial<Chunk>?, string?][],
+    win: (typeof one),
+    defaultSpeaker = 'A',
+  ) =>
+    items.flatMap(([text, startMs, endMs, extra, speaker]) =>
+      alignedWords(
+        [{ text, timestamp: [startMs / 1000 - win.start, endMs / 1000 - win.start], ...extra }],
+        win,
+        speaker ?? defaultSpeaker,
+      ),
+    )
+  const captionText = (out: Word[], speaker = 'A') => {
+    const tokens = tokenize(out, 40)
+    const srt = captions(tokens, buildPlan(tokens, 40), 'srt')
+    return srt
+      .split('\n')
+      .filter((line) => line.startsWith(`[${speaker}] `))
+      .map((line) => line.slice(speaker.length + 3).replaceAll(' ', ''))
+      .join('')
+  }
+  const buildRow = (
+    arr: string[],
+    first: number,
+    width: number,
+    gap: number,
+    shift: number,
+    markHead?: boolean,
+    markTail?: boolean,
+    unsureAt?: number,
+  ): [string, number, number, Partial<Chunk>?][] =>
+    arr.map((text, i) => {
+      const x = first + shift + i * (width + gap)
+      const extra: Partial<Chunk> = {}
+      if (markHead && i === 0) extra.reviewBefore = true
+      if (markTail && i === arr.length - 1) extra.reviewAfter = true
+      if (unsureAt === i) extra.unsure = true
+      return [text, x, x + width + (i === arr.length - 1 ? 65 : 0), extra]
+    })
+
+  // 1. Leading shared word(s) straddling the 20s seam, divergence starting after 20s (both directions)
+  const leadingCases: [string[], string[], number, number][] = [
+    [['我', '会', '立刻', '拒绝。'], ['我', '不会', '立刻', '接受。'], 19950, 155],
+    [['今天', '我', '会', '立刻', '拒绝。'], ['今天', '我', '不会', '立刻', '接受。'], 19920, 155],
+  ]
+  for (const [a, b, first, width] of leadingCases) {
+    for (const gap of [0, 20, 80]) {
+      for (const offset of [-40, -20, 20, 40]) {
+        for (const rev of [false, true]) {
+          const leftPhrase = rev ? b : a
+          const rightPhrase = rev ? a : b
+          const out = toWords(
+            [['请听。', 18030, 18230], ...buildRow(leftPhrase, first, width, gap, 0, true, false)],
+            one,
+          )
+          const right = toWords(
+            [...buildRow(rightPhrase, first, width, gap, offset, false, true), ['谢谢。', 22410, 22960]],
+            two,
+          )
+          mergeWindow(out, right, two.from)
+          const actual = out.map((w) => w.text).join('')
+          const valid = [a, b].map((p) => '请听。' + p.join('') + '谢谢。')
+          assert.ok(valid.includes(actual), `spliced leading-shared sentence: ${actual}`)
+          assert.equal(captionText(out), actual)
+          assert.equal(out[0].text, '请听。')
+          assert.equal(out[0].unsure, undefined)
+          assert.equal(out[1].reviewBefore, true)
+          assert.ok(out.slice(1, -1).some((w) => w.unsure))
+          assert.equal(out[out.length - 2].reviewAfter, true)
+          assert.equal(out.at(-1)?.text, '谢谢。')
+          assert.equal(out.at(-1)?.unsure, undefined)
+          assert.ok(out.every((w, i) => w.speaker === 'A' && w.end > w.start && (!i || w.start >= out[i - 1].end - 1e-7)))
+        }
+      }
+    }
+  }
+
+  // 2. Adjacent split vs joined words on shared head, divergent negation, and shared middle bridge
+  const splitJoinedCases: [
+    [string, number, number, Partial<Chunk>?][],
+    [string, number, number, Partial<Chunk>?][],
+    string,
+    string,
+  ][] = [
+    // Split/joined shared head: 我们 vs 我 们
+    [
+      [
+        ['我', 19900, 19980, { reviewBefore: true }],
+        ['们', 19990, 20080],
+        ['会', 20100, 20240],
+        ['立刻', 20260, 20400],
+        ['拒绝。', 20420, 20640],
+      ],
+      [
+        ['我们', 19890, 20070],
+        ['不会', 20090, 20230],
+        ['立刻', 20250, 20390],
+        ['接受。', 20410, 20630, { reviewAfter: true }],
+      ],
+      '请听。我们会立刻拒绝。谢谢。',
+      '请听。我们不会立刻接受。谢谢。',
+    ],
+    // Split/joined divergent negation: 会 vs 不 会 (不 overlaps 会)
+    [
+      [
+        ['我', 19930, 20070, { reviewBefore: true }],
+        ['会', 20110, 20270],
+        ['立刻', 20290, 20440],
+        ['拒绝。', 20460, 20680],
+      ],
+      [
+        ['我', 19910, 20050],
+        ['不', 20090, 20160],
+        ['会', 20160, 20260],
+        ['立刻', 20280, 20430],
+        ['接受。', 20450, 20670, { reviewAfter: true }],
+      ],
+      '请听。我会立刻拒绝。谢谢。',
+      '请听。我不会立刻接受。谢谢。',
+    ],
+    // Split/joined middle bridge: 立 刻 vs 立刻
+    [
+      [
+        ['我', 19940, 20090, { reviewBefore: true }],
+        ['会', 20110, 20260],
+        ['立', 20280, 20350],
+        ['刻', 20360, 20440],
+        ['拒绝。', 20460, 20680],
+      ],
+      [
+        ['我', 19920, 20070],
+        ['不会', 20090, 20240],
+        ['立刻', 20260, 20420],
+        ['接受。', 20440, 20660, { reviewAfter: true }],
+      ],
+      '请听。我会立刻拒绝。谢谢。',
+      '请听。我不会立刻接受。谢谢。',
+    ],
+  ]
+  for (const [lItems, rItems, expectedA, expectedB] of splitJoinedCases) {
+    for (const rev of [false, true]) {
+      const out = toWords([['请听。', 18030, 18230], ...(rev ? rItems : lItems)], one)
+      const right = toWords([...(rev ? lItems : rItems), ['谢谢。', 22410, 22960]], two)
+      mergeWindow(out, right, two.from)
+      const actual = out.map((w) => w.text).join('')
+      assert.ok(actual === expectedA || actual === expectedB, `spliced split/joined sentence: ${actual}`)
+      assert.equal(captionText(out), actual)
+      assert.equal(out[0].unsure, undefined)
+      assert.equal(out.at(-1)?.unsure, undefined)
+      assert.ok(out.slice(1, -1).some((w) => w.unsure))
+      assert.ok(out.every((w, i) => w.end > w.start && (!i || w.start >= out[i - 1].end - 1e-7)))
+    }
+  }
+
+  // 3. Window-left mirror: divergence ends before 20s, trailing shared word(s) straddle 20s
+  const trailingCases: [string[], string[], number, number][] = [
+    [['会', '立刻', '拒绝', '方案。'], ['不会', '立刻', '接受', '方案。'], 19380, 155],
+    [['会', '立刻', '拒绝', '这个', '方案。'], ['不会', '立刻', '接受', '这个', '方案。'], 19220, 155],
+  ]
+  for (const [a, b, first, width] of trailingCases) {
+    for (const offset of [20, 40]) {
+      for (const rev of [false, true]) {
+        const leftPhrase = rev ? b : a
+        const rightPhrase = rev ? a : b
+        const out = toWords(
+          [['请听。', 18030, 18230], ...buildRow(leftPhrase, first, width, 20, 0, true, false, 2)],
+          one,
+        )
+        const right = toWords(
+          [...buildRow(rightPhrase, first, width, 20, offset, false, true), ['谢谢。', 22410, 22960]],
+          two,
+        )
+        mergeWindow(out, right, two.from)
+        const actual = out.map((w) => w.text).join('')
+        const valid = [a, b].map((p) => '请听。' + p.join('') + '谢谢。')
+        assert.ok(valid.includes(actual), `spliced trailing-shared sentence: ${actual}`)
+        assert.equal(captionText(out), actual)
+        assert.equal(out[0].unsure, undefined)
+        assert.equal(out[1].reviewBefore, true)
+        assert.equal(out[out.length - 2].reviewAfter, true)
+        assert.equal(out.at(-1)?.unsure, undefined)
+        assert.ok(out.slice(1, -1).some((w) => w.unsure))
+        assert.ok(out.every((w, i) => w.end > w.start && (!i || w.start >= out[i - 1].end - 1e-7)))
+      }
+    }
+  }
+
+  // 4. Guardrails: different speaker or real pause before divergence must not be swallowed
+  const diffSpeakerOut = toWords(
+    [
+      ['请听。', 18030, 18230, undefined, 'A'],
+      ['我', 19950, 20105, undefined, 'B'],
+      ['会', 20125, 20280, undefined, 'A'],
+      ['立刻', 20300, 20455, undefined, 'A'],
+      ['拒绝。', 20475, 20695, undefined, 'A'],
+    ],
+    one,
+  )
+  const diffSpeakerRight = toWords(
+    [
+      ['我', 19930, 20085, undefined, 'B'],
+      ['不会', 20105, 20260, undefined, 'A'],
+      ['立刻', 20280, 20435, undefined, 'A'],
+      ['接受。', 20455, 20675, undefined, 'A'],
+      ['谢谢。', 22410, 22960, undefined, 'A'],
+    ],
+    two,
+  )
+  mergeWindow(diffSpeakerOut, diffSpeakerRight, two.from)
+  assert.equal(diffSpeakerOut[1].speaker, 'B')
+  assert.equal(diffSpeakerOut[1].text, '我')
+  assert.equal(diffSpeakerOut[1].unsure, undefined)
+  assert.equal(diffSpeakerOut.map((w) => w.text).join(''), '请听。我不会立刻接受。谢谢。')
+
+  const pausedOut = toWords(
+    [
+      ['请听。', 18030, 18230],
+      ['我', 19500, 19660],
+      ['会', 20150, 20300],
+      ['立刻', 20320, 20470],
+      ['拒绝。', 20490, 20700],
+    ],
+    one,
+  )
+  const pausedRight = toWords(
+    [
+      ['我', 19490, 19650],
+      ['不会', 20140, 20290],
+      ['立刻', 20310, 20460],
+      ['接受。', 20480, 20690],
+      ['谢谢。', 22410, 22960],
+    ],
+    two,
+  )
+  mergeWindow(pausedOut, pausedRight, two.from)
+  assert.equal(pausedOut[1].text, '我')
+  assert.equal(pausedOut[1].unsure, undefined)
+  assert.equal(pausedOut.map((w) => w.text).join(''), '请听。我不会立刻接受。谢谢。')
+})
+
+test('shared sentence-ending word before the seam does not pull post-boundary conflicts into a spliced reading', () => {
+  const word = (text: string, startMs: number, endMs: number, speaker = 'A'): Word => ({
+    text,
+    start: startMs / 1000,
+    end: endMs / 1000,
+    speaker,
+  })
+  const clauses = ['会立刻拒绝。', '不会立刻接受。']
+  for (const gap of [100, 290, 400]) {
+    for (const shift of [-10, 0, 10]) {
+      for (const rev of [true, false]) {
+        const row = (reverse: boolean, offset: number): Word[] => {
+          const t = 20000 + gap / 2 + offset
+          return [
+            word('我。', t - gap - 160, t - gap),
+            word(reverse ? '不会' : '会', t, t + 150),
+            word('立刻', t + 170, t + 320),
+            word(reverse ? '接受。' : '拒绝。', t + 340, t + 550),
+          ]
+        }
+        const out = [word('请听。', 18030, 18230), ...row(rev, 0)]
+        mergeWindow(out, [...row(!rev, shift), word('谢谢。', 22410, 22960)], 20)
+        assert.equal(out.map((w) => w.text).join(''), '请听。我。' + clauses[rev ? 0 : 1] + '谢谢。')
+        assert.equal(out[1].text, '我。')
+        assert.equal(out[1].unsure, undefined)
+        assert.ok(out.slice(2, -1).some((w) => w.unsure))
+        assert.ok(out.every((w, i) => w.end > w.start && (!i || w.start >= out[i - 1].end - 1e-7)))
+      }
+    }
+  }
+})
+
+test('one-sided clock-drift edges around a shared seam run do not trigger bridged conflicts or drop/duplicate tails', () => {
+  const mk = (items: [string, number, number][]): Word[] =>
+    items.map(([text, start, end]) => ({ text, start, end, speaker: 'A' }))
+
+  // 1. Real head difference + shared run + one-sided right continuation with 20ms clock drift
+  const rightTailOut = mk([
+    ['designer', 17.98, 18.28],
+    ['training', 18.28, 18.76],
+    ['to', 18.76, 19.46],
+    ['design', 19.46, 19.8],
+    ['software', 19.8, 20.3],
+    ['to', 20.3, 21.12],
+    ['be', 21.12, 21.26],
+    ['used', 21.26, 21.8],
+  ])
+  const rightTailIn = mk([
+    ['design', 18.06, 18.34],
+    ['training', 18.34, 18.78],
+    ['to', 18.78, 19.46],
+    ['design', 19.46, 19.8],
+    ['software', 19.8, 20.3],
+    ['to', 20.3, 21.12],
+    ['be', 21.12, 21.26],
+    ['used', 21.26, 21.78],
+    ['by', 21.78, 22.82],
+    ['users', 22.82, 23.4],
+  ])
+  mergeWindow(rightTailOut, rightTailIn, 20)
+  assert.ok(rightTailOut.map((w) => w.text).join(' ').includes('used by users'))
+
+  // 2. Real head difference + shared run + one-sided left tail before a right pause must not duplicate the tail word
+  const dupTailOut = mk([
+    ['cube', 18.78, 18.96],
+    ['os', 18.96, 19.28],
+    ['security', 19.28, 20.24],
+    ['operating', 20.24, 20.72],
+    ['system', 20.72, 21.18],
+    ['based', 21.18, 22.0],
+  ])
+  const dupTailIn = mk([
+    ['so', 18.06, 18.44],
+    ['as', 18.44, 19.26],
+    ['security', 19.26, 20.26],
+    ['operating', 20.26, 20.72],
+    ['system,', 20.72, 21.22],
+    ['based', 21.72, 22.02],
+    ['on', 22.02, 22.16],
+  ])
+  mergeWindow(dupTailOut, dupTailIn, 20)
+  const dupText = dupTailOut.map((w) => w.text).join(' ')
+  assert.ok(dupText.includes('system, based on') || dupText.includes('system based on'), dupText)
+  assert.ok(!dupText.includes('based based'), dupText)
+
+  // 3. One-sided window-start head overlap + shared run + truncated left tail keeps complete right tail
+  const headDriftOut = mk([
+    ['And', 16.54, 17.54],
+    ['we', 17.54, 18.58],
+    ['try', 18.58, 18.96],
+    ['to', 18.96, 19.16],
+    ['think', 21.32, 21.58],
+    ['about', 21.58, 21.86],
+    ['that', 21.86, 22.0],
+  ])
+  const headDriftIn = mk([
+    ['And', 18.06, 18.42],
+    ['we', 18.42, 18.58],
+    ['try', 18.58, 18.98],
+    ['to', 18.98, 19.16],
+    ['think', 21.32, 21.6],
+    ['about', 21.6, 21.86],
+    ['them.', 21.86, 22.24],
+    ['Usually', 22.98, 23.46],
+  ])
+  mergeWindow(headDriftOut, headDriftIn, 20)
+  assert.ok(headDriftOut.map((w) => w.text).join(' ').includes('about them. Usually'))
+
+  // 4. Direct seam conflict with an early left overhang must still trim a weak-overlap right continuation
+  const directTailOut = mk([
+    ['and', 17.12, 19.0],
+    ['I', 19.0, 19.1],
+    ['want', 19.1, 19.2],
+    ['to', 19.2, 19.3],
+    ['tell', 19.3, 19.46],
+    ['you', 19.46, 19.6],
+    ['about', 19.6, 19.84],
+    ['my', 19.84, 20.46],
+    ['own', 20.46, 20.64],
+    ['bad', 20.64, 20.78],
+    ['UX', 20.78, 21.36],
+  ])
+  const directTailIn = mk([
+    ['I', 18.06, 21.3],
+    ['will', 21.3, 21.42],
+    ['try', 21.42, 21.68],
+  ])
+  mergeWindow(directTailOut, directTailIn, 20)
+  assert.ok(directTailOut.map((w) => w.text).join(' ').includes('UX will try'))
 })

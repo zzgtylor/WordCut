@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 
-import { silence } from './studioHelpers'
+import { ensureQuickEdits, silence } from './studioHelpers'
 
 async function openRecording(page: Page, times: number[]) {
   const words = times.map((start, i) => ({ start, end: start + 1, speaker: 'Host', text: 'Word' + i }))
@@ -302,7 +302,7 @@ async function shortTakes(page: Page, parts: string[]) {
   })
   await button(page, 'Open project').click()
   await expect(dialog).toHaveCount(0)
-  if (await button(page, 'Quick edits').isVisible()) await button(page, 'Quick edits').click()
+  await ensureQuickEdits(page)
   await button(page, 'AI Rough Cut').click()
   return dialog
 }

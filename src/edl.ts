@@ -14,7 +14,13 @@ export interface Word {
   end: number
   speaker: string
 }
+export function validLabel(label:unknown):label is string {
+  return typeof label==='string' && !!label && label===label.trim() &&
+    label.length<=120 && !/[\p{Cc}\u2028\u2029]/u.test(label)
+}
 export interface Token extends Word {
+  /** A named chapter travels with the word, even through a structural edit. */
+  chapter?: string
   kind: 'word' | 'pause'
   deleted: boolean
   /** Keep recognition and spelling corrections separate from media edits. */
@@ -79,6 +85,7 @@ export function tokenize(words: readonly Word[], duration: number): Token[] {
     throw new Error(tr('音频时长无效。', 'Invalid recording duration.'))
   const out: Token[] = []
   let prevEnd = 0
+  let tailReview = false
   for (const word of words) {
     if (
       typeof word?.text !== 'string' ||
@@ -105,7 +112,10 @@ export function tokenize(words: readonly Word[], duration: number): Token[] {
       typeof word.speaker === 'string' && word.speaker.trim()
         ? word.speaker.trim()
         : tr('说话人 1', 'Speaker 1')
-    if (start - prevEnd > MIN_PAUSE + TIME_EPSILON) {
+    if (
+      start - prevEnd > MIN_PAUSE + TIME_EPSILON ||
+      (!out.length && word.reviewBefore === true && start > TIME_EPSILON)
+    ) {
       out.push({
         kind: 'pause',
         text: '',
@@ -124,6 +134,11 @@ export function tokenize(words: readonly Word[], duration: number): Token[] {
       kind: 'word',
       deleted: false,
       ...(word.unsure === true ? { unsure: true } : {}),
+      ...(word.reviewBefore === true &&
+      start - prevEnd > TIME_EPSILON &&
+      start - prevEnd <= MIN_PAUSE + TIME_EPSILON
+        ? { reviewBefore: true }
+        : {}),
     }
     if (start < prevEnd) {
       const previous = out.at(-1)!
@@ -134,6 +149,7 @@ export function tokenize(words: readonly Word[], duration: number): Token[] {
     }
     out.push(token)
     prevEnd = Math.max(prevEnd, end)
+    tailReview = word.reviewAfter === true
   }
   if (!out.length)
     throw new Error(
@@ -142,7 +158,8 @@ export function tokenize(words: readonly Word[], duration: number): Token[] {
         'No word timestamps match this recording. Check that it contains clear speech.',
       ),
     )
-  if (duration - prevEnd > MIN_PAUSE + TIME_EPSILON)
+  if (duration - prevEnd > MIN_PAUSE + TIME_EPSILON || (tailReview && duration - prevEnd > TIME_EPSILON)) {
+    if (tailReview && duration - prevEnd <= MIN_PAUSE + TIME_EPSILON) out.at(-1)!.reviewAfter = true
     out.push({
       kind: 'pause',
       text: '',
@@ -150,12 +167,13 @@ export function tokenize(words: readonly Word[], duration: number): Token[] {
       end: duration,
       ...(duration - prevEnd > TAIL_LIMIT + TIME_EPSILON
         ? { protected: true }
-        : words.at(-1)?.reviewAfter
+        : tailReview
           ? { reviewBefore: true }
           : {}),
       speaker: out.at(-1)!.speaker,
       deleted: false,
     })
+  }
   return out
 }
 
@@ -250,6 +268,7 @@ function silenceAround(tokens: readonly Token[]) {
 function keptPause(t: Token | undefined) {
   return t?.kind === 'pause' && !t.deleted && !!t.keepSide && t.keep != null && t.keep > 0
 }
+export const HANDLE_SECONDS = 0.015
 
 export function buildPlan(tokens: readonly Token[], duration: number, original = false) {
   const details = original ? [] : cutDetails(tokens, duration)
@@ -266,22 +285,34 @@ export function buildPlan(tokens: readonly Token[], duration: number, original =
       start: cursor,
       end,
       offset: total,
-      ...(noBorrow ? { noBorrow: true as const } : soft > 0.015 ? { soft } : {}),
+      ...(noBorrow ? { noBorrow: true as const } : soft > HANDLE_SECONDS ? { soft } : {}),
     })
     total += end - cursor
   }
   for (const gap of details) {
     keepUntil(gap.start)
-    // Do not crossfade back into a word removed with a shortened pause.
-    // A pause between two dropped fillers keeps both edges, so the word
-    // cuts can also sit immediately outside the pause's own cut.
+    // Only the margin *inside* the cut is available for crossfade handles.
+    // Silence on the kept side cannot make a deleted syllable safe to borrow.
     const first = tokens[gap.first],
-      last = tokens[gap.last]
+      last = tokens[gap.last],
+      prev = tokens[gap.first - 1],
+      next = tokens[gap.last + 1]
+    let touchesSpeech = false
+    for (let i = gap.first; i <= gap.last; i++) {
+      const t = tokens[i]
+      if (!t.waveCut && !t.audible && !t.reviewBefore && !(t.deleted && t.kind === 'word' && !t.mediaOnly))
+        continue
+      if (Math.min(t.start - gap.start, gap.end - t.end) < HANDLE_SECONDS - TIME_EPSILON) {
+        touchesSpeech = true
+        break
+      }
+    }
     noBorrow =
+      (clips.length > 0 && touchesSpeech) ||
       (gap.first !== gap.last &&
         ((!first.deleted && first.keepSide === 'start') || (!last.deleted && last.keepSide === 'end'))) ||
-      (first.deleted && keptPause(tokens[gap.first - 1])) ||
-      (last.deleted && keptPause(tokens[gap.last + 1]))
+      (first.deleted && keptPause(prev)) ||
+      (last.deleted && keptPause(next))
     cursor = gap.end
     soft = Math.min(LONG_FADE, silence(gap.start) - BESIDE_SPEECH, silence(gap.end) - BESIDE_SPEECH)
   }
@@ -339,6 +370,7 @@ export type SplicePatch = {
   next: Span[]
 }
 export type Patch =
+  | { type: 'chapter'; indices: [number]; from: string; to: string }
   | SplicePatch
   | (RoughCut & { prior: (number | null)[] })
   | { type: 'toggle'; indices: number[] }
@@ -346,8 +378,10 @@ export type Patch =
   /** The same text on both sides confirms a word that recognition was unsure about. */
   | { type: 'correct'; indices: number[]; from: string; to: string }
   | { type: 'rename'; indices: number[]; from: string; to: string }
-export type History = { tokens: Token[]; undo: Patch[]; redo: Patch[]; sequence?: Span[] }
+export type SavedCut = { name:string; createdAt:number; hashes:string[]; document:Arrangement }
+export type History = { tokens: Token[]; undo: Patch[]; redo: Patch[]; sequence?: Span[]; versions?:SavedCut[] }
 export type Edit =
+  | { type: 'chapter'; index:number; label:string }
   | (RoughCut & { threshold?: number; confirmedGaps?: number[] })
   | { type: 'compose'; document: Arrangement; focus?: number; undoFocus?: number }
   | { type: 'reset'; tokens: Token[] }
@@ -367,6 +401,12 @@ function patchFor(
   tokens: Token[],
   action: Exclude<Edit, { type: 'reset' | 'complete' | 'undo' | 'redo' | 'compose' }>,
 ): Patch | null {
+  if(action.type==='chapter'){
+    const word=tokens[action.index]
+    const to=action.label.trim()
+    if(word?.kind!=='word'||word.deleted||word.mediaOnly||(to&&!validLabel(to))||to===(word.chapter??''))return null
+    return {type:'chapter', indices:[action.index],from:word.chapter??'',to}
+  }
   if (action.type === 'correct') {
     const token = tokens[action.index]
     const to = action.to.trim()
@@ -500,6 +540,7 @@ export function edit(h: History, action: Edit): History {
   if (patch.type === 'splice') {
     const sequence = backwards ? patch.previous : patch.next
     return {
+      ...(h.versions ? {versions:h.versions} : {}),
       tokens: applySplice(h.tokens, patch, backwards),
       undo,
       redo,
@@ -519,7 +560,11 @@ export function edit(h: History, action: Edit): History {
   patch.indices.forEach((i, j) => {
     const t = tokens[i]
     if (!t) return
-    if (patch.type === 'correct' && patch.from === patch.to) {
+    if(patch.type==='chapter'){
+      const chapter=backwards ? patch.from:patch.to
+      const {chapter:_,...rest}=t
+      tokens[i]=chapter?{...rest,chapter}:rest
+    } else if (patch.type === 'correct' && patch.from === patch.to) {
       const { unsure: _, ...rest } = t
       tokens[i] = backwards ? { ...rest, unsure: true } : rest
     } else if (patch.type === 'correct') {
@@ -535,7 +580,7 @@ export function edit(h: History, action: Edit): History {
       else setGap(i, backwards ? patch.prior[j] : patch.keep)
     }
   })
-  return { tokens, undo, redo, ...(h.sequence ? { sequence: h.sequence } : {}) }
+  return { tokens, undo, redo, ...(h.versions ? {versions:h.versions} : {}), ...(h.sequence ? { sequence: h.sequence } : {}) }
 }
 
 export const fmt = (seconds: number, tenth = false) => {

@@ -160,7 +160,16 @@
               "both"
             ]
           },
+          "chapter": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]+$"
+          },
           "reviewBefore": {
+            "type": "boolean"
+          },
+          "reviewAfter": {
             "type": "boolean"
           },
           "unsure": {
@@ -218,6 +227,209 @@
         ],
         "additionalProperties": false
       }
+    },
+    "versions": {
+      "maxItems": 10,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "pattern": "^(?=[\\s\\S]*\\S)[^\\x00-\\x1f\\x7f]+$"
+          },
+          "createdAt": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "hashes": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
+          "document": {
+            "type": "object",
+            "properties": {
+              "sequence": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "asset": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "start": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "end": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "noBorrow": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "asset",
+                    "start",
+                    "end"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "tokens": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "word",
+                        "pause"
+                      ]
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "start": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "end": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "speaker": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^(?=[\\s\\S]*\\S)[^\\x00-\\x1f\\x7f]+$"
+                    },
+                    "deleted": {
+                      "type": "boolean"
+                    },
+                    "protected": {
+                      "type": "boolean"
+                    },
+                    "originalText": {
+                      "type": "string"
+                    },
+                    "originalPart": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 239
+                    },
+                    "spaceBefore": {
+                      "type": "boolean"
+                    },
+                    "keep": {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    "keepSide": {
+                      "type": "string",
+                      "enum": [
+                        "start",
+                        "end",
+                        "both"
+                      ]
+                    },
+                    "chapter": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120,
+                      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]+$"
+                    },
+                    "reviewBefore": {
+                      "type": "boolean"
+                    },
+                    "reviewAfter": {
+                      "type": "boolean"
+                    },
+                    "unsure": {
+                      "type": "boolean"
+                    },
+                    "breakBefore": {
+                      "type": "boolean"
+                    },
+                    "mediaOnly": {
+                      "type": "boolean"
+                    },
+                    "waveCut": {
+                      "type": "boolean"
+                    },
+                    "audible": {
+                      "type": "boolean"
+                    },
+                    "leadIn": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "trim": {
+                      "type": "object",
+                      "properties": {
+                        "left": {
+                          "type": "integer",
+                          "minimum": -250,
+                          "maximum": 250
+                        },
+                        "right": {
+                          "type": "integer",
+                          "minimum": -250,
+                          "maximum": 250
+                        },
+                        "keep": {
+                          "type": "number",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "left",
+                        "right",
+                        "keep"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "text",
+                    "start",
+                    "end",
+                    "speaker",
+                    "deleted"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "sequence",
+              "tokens"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "name",
+          "createdAt",
+          "hashes",
+          "document"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [
@@ -230,5 +442,5 @@
     "tokens"
   ],
   "additionalProperties": false,
-  "$id": "https://raw.githubusercontent.com/zzgtylor/WordCut/v0.8.1/schemas/edl-v5.schema.json"
+  "$id": "https://raw.githubusercontent.com/zzgtylor/WordCut/v0.9.0/schemas/edl-v5.schema.json"
 }

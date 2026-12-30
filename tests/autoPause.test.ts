@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { previewPlan } from '../src/repair'
 import { createMixer } from '../src/mix'
 import { buildPlan, edit, initial, tokenize, type Arrangement, type Token } from '../src/edl'
-import { fromTrack } from '../src/sequence'
+import { fromTrack, renderTrack } from '../src/sequence'
+import type { Track } from '../src/project'
 import { planPauseEdit, withWordPauses } from '../src/autoPause'
 import type { AudioSource } from '../src/source'
 import { makeSheet } from '../src/wordFile'
@@ -353,4 +354,109 @@ test('a pause between two separately dropped fillers must not borrow either fill
     const [, right] = await m.read(0, m.length)
     assert.equal(right.filter((v) => v !== 0).length, 0)
   }
+})
+
+test('hour-long downmixed stereo preview inspects original stereo channels on demand without full decode, and notifies when verification is impossible', async () => {
+  const duration = 3605
+  const rate = 8000
+  const words = [
+    { text: '开场', start: 0, end: 1, speaker: 'A' },
+    { text: '刚才', start: 3599, end: 3600, speaker: 'A' },
+    { text: '嗯', start: 3600, end: 3600.4, speaker: 'A' },
+    { text: '继续', start: 3601.6, end: 3605, speaker: 'A' },
+  ]
+  const tokens = tokenize(words, duration)
+  const doc = fromTrack(tokens, duration)
+  const umIdx = tokens.findIndex((t) => t.text === '嗯')
+  const gapIdx = tokens.findIndex((t) => t.kind === 'pause' && t.start === 3600.4)
+  assert.ok(umIdx > 0 && gapIdx > 0)
+
+  let maxFramesRead = 0
+  let openedCount = 0
+  let disposedCount = 0
+  let rightChannelNoise = 0
+
+  const makeDownmixedStereo = (withOriginal: boolean): AudioSource => ({
+    duration,
+    sampleRate: rate,
+    numberOfChannels: 1,
+    length: duration * rate,
+    downmixed: true,
+    peaks: new Float32Array(256),
+    async read(a, b) {
+      return [new Float32Array(b - a)]
+    },
+    ...(withOriginal
+      ? {
+          original: {
+            sampleRate: 16000,
+            numberOfChannels: 2,
+            open() {
+              openedCount++
+              return {
+                duration,
+                sampleRate: 16000,
+                numberOfChannels: 2,
+                length: duration * 16000,
+                peaks: new Float32Array(256),
+                dispose() {
+                  disposedCount++
+                },
+                async read(a, b) {
+                  maxFramesRead = Math.max(maxFramesRead, b - a)
+                  const ch0 = new Float32Array(b - a)
+                  const ch1 = new Float32Array(b - a)
+                  if (rightChannelNoise) {
+                    // Out-of-phase stereo speech (+v / -v) that would cancel in a mono downmix
+                    ch0.fill(rightChannelNoise)
+                    ch1.fill(-rightChannelNoise)
+                  }
+                  return [ch0, ch1]
+                },
+              }
+            },
+          },
+        }
+      : {}),
+  })
+
+  // 1. Quiet stereo pause on >=1h recording (including through renderTrack audioView) tightens and disposes reader
+  const baseTrack = {
+    title: 'Long Stereo',
+    name: 'long.wav',
+    demo: false,
+    file: new File([], 'long.wav'),
+    duration,
+    hash: 'a'.repeat(64),
+    buffer: makeDownmixedStereo(true),
+    sequence: doc.sequence,
+  } as Track
+  const rendered = renderTrack([baseTrack], doc.sequence)
+  let unverifiedCalls = 0
+  const quietAction = await planPauseEdit(doc, [umIdx], rendered.buffer, undefined, undefined, () => {
+    unverifiedCalls++
+  })
+  assert.equal(quietAction.type, 'compose')
+  assert.equal(edit(initial(tokens), quietAction).tokens[gapIdx].keep, 0.3)
+  assert.equal(unverifiedCalls, 0)
+  assert.ok(openedCount >= 1)
+  assert.equal(disposedCount, openedCount)
+  assert.ok(maxFramesRead > 0 && maxFramesRead <= 3 * 16000, `bounded read: ${maxFramesRead} frames`)
+
+  // 2. Out-of-phase speech on original stereo channels vetoes shortening WITHOUT firing unverified warning
+  rightChannelNoise = 0.04
+  const noisyAction = await planPauseEdit(doc, [umIdx], rendered.buffer, undefined, undefined, () => {
+    unverifiedCalls++
+  })
+  assert.equal(noisyAction.type, 'toggle')
+  assert.equal(unverifiedCalls, 0)
+  assert.equal(disposedCount, openedCount)
+
+  // 3. Genuinely unverifiable downmix (no original reader) conservatively keeps pause AND notifies caller
+  const unverifiable = makeDownmixedStereo(false)
+  const fallbackAction = await planPauseEdit(doc, [umIdx], unverifiable, undefined, undefined, () => {
+    unverifiedCalls++
+  })
+  assert.deepEqual(fallbackAction, { type: 'toggle', indices: [umIdx] })
+  assert.equal(unverifiedCalls, 1)
 })

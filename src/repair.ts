@@ -1,4 +1,4 @@
-import { buildPlan, lastBefore, tokenize, type Word, type Token, type Plan } from './edl'
+import { buildPlan, lastBefore, TIME_EPSILON, tokenize, type Word, type Token, type Plan } from './edl'
 import { isDownmixed, type AudioSource } from './source'
 import { inspectGaps } from './intake'
 import { tr } from './i18n'
@@ -84,6 +84,24 @@ export async function replaceWindow(
       ? { leadIn: (old[0].leadIn ?? 0) + t.start }
       : {}),
   }))
+  for (const mark of old) {
+    if (!mark.chapter) continue
+    const i = lastBefore(result, (t) => t.start <= mark.start + TIME_EPSILON)
+    const word = result[i]
+    if (
+      word?.kind !== 'word' ||
+      word.start < mark.start - TIME_EPSILON ||
+      result[i - 1]?.start >= mark.start - TIME_EPSILON ||
+      word.chapter
+    )
+      throw new Error(
+        tr(
+          '无法保留原章节位置。请避开章节标记，重新选择片段后再试。',
+          'This edit could move a chapter marker. Try again without crossing a chapter boundary.',
+        ),
+      )
+    word.chapter = mark.chapter
+  }
   const next = tokens.slice(0, a).concat(result, tokens.slice(b + 1))
   // Earlier edits take precedence over changing a label at their boundary.
   const cuts = buildPlan(tokens, source.duration).cuts,
@@ -116,7 +134,9 @@ export function previewPlan(plan: Plan, start: number, end: number): Plan {
     if (right - left <= 1e-7) continue
     const prev = clips.at(-1)
     if (prev && prev.end < left) cuts.push({ start: prev.end, end: left })
-    clips.push({ ...clip, start: left, end: right, offset: total })
+    const { soft: _, noBorrow: __, ...base } = clip
+    const keepEdge = !!prev && left - clip.start <= 1e-7
+    clips.push({ ...(keepEdge ? clip : base), start: left, end: right, offset: total })
     total += right - left
   }
   return { clips, cuts, total }

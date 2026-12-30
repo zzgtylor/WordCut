@@ -1,3 +1,7 @@
+/** Shared bin count for waveform scans and verified remote overviews. */
+export const peakCount=(duration:number)=> Math.max(1,Math.min(240000,Math.ceil(duration*200)))
+export type Overview = {duration:number;peaks:Float32Array}
+
 /** A seekable, bounded-memory PCM reader. All indices are in source frames. */
 export interface AudioSource {
   sampleRate: number

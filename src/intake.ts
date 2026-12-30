@@ -1,6 +1,6 @@
 import { captionSeparator } from './captionWrap'
 import type { Word, Token } from './edl'
-import type { AudioSource } from './source'
+import { isDownmixed, type AudioSource } from './source'
 import { tr } from './i18n'
 
 export function isCaptionFile(file: File) {
@@ -101,17 +101,25 @@ const LONG = 60
 
 /** Power of 20 ms frames without DC, for every channel. Bounded memory. */
 async function* framePower(source: AudioSource, [lo, hi]: number[], signal?: AbortSignal) {
+  const channels = source.numberOfChannels
+  if (!(channels >= 1 && Number.isInteger(channels))) throw new Error('Invalid channels')
   const frame = Math.max(1, Math.round(source.sampleRate * FRAME))
   const step = Math.min(
     2 * source.sampleRate,
-    Math.max(frame, Math.floor(1048576 / source.numberOfChannels / frame) * frame),
+    Math.max(frame, Math.floor(1048576 / channels / frame) * frame),
   )
   for (let pos = lo; pos < hi; pos += step) {
     signal?.throwIfAborted()
     const end = Math.min(pos + step, hi)
-    const data = await source.read(pos, end)
+    const data = await source.read(pos, end, signal)
     signal?.throwIfAborted()
-    if (!data.length || data.some((channel) => channel.length !== end - pos)) throw new Error('Short read')
+    if (!Array.isArray(data) || data.length !== channels || data.some((channel) => channel.length !== end - pos))
+      throw new Error('Short read')
+    for (const channel of data) {
+      for (let k = 0; k < channel.length; k++) {
+        if (!Number.isFinite(channel[k])) throw new Error('Invalid sample')
+      }
+    }
     for (let i = 0; i + frame <= end - pos; i += frame)
       yield data.map((channel) => {
         let s = 0,
@@ -120,16 +128,22 @@ async function* framePower(source: AudioSource, [lo, hi]: number[], signal?: Abo
           s += channel[j]
           sq += channel[j] ** 2
         }
-        return sq / frame - (s / frame) ** 2
+        const power = sq / frame - (s / frame) ** 2
+        if (!Number.isFinite(power)) throw new Error('Invalid sample')
+        return power
       })
   }
 }
 
 /** Ignore the edges, which can still belong to the neighboring words. */
 function inside(t: Token, source: AudioSource) {
-  const margin = Math.min(0.18, (t.end - t.start) * 0.2)
+  if (!(source.sampleRate > 0 && Number.isFinite(source.sampleRate))) throw new Error('Invalid sample rate')
+  const frame = Math.max(1, Math.round(source.sampleRate * FRAME))
+  const margin = Math.min(0.04, (t.end - t.start) * 0.1)
   const lo = Math.max(0, Math.round((t.start + margin) * source.sampleRate))
-  return [lo, Math.min(source.length, Math.round((t.end - margin) * source.sampleRate))]
+  const wantHi = Math.round((t.end - margin) * source.sampleRate)
+  if (source.length < wantHi || wantHi - lo < frame) throw new Error('Short read')
+  return [lo, wantHi]
 }
 
 type Measured = { frames: number[][]; levels: number[] }
@@ -163,8 +177,8 @@ function activity(need: number, quiet: (power: number, channel: number) => boole
 // clicks and DC. This flags possible speech; music can trigger a review too.
 async function hasActivity(t: Token, source: AudioSource, signal?: AbortSignal) {
   const [lo, hi] = inside(t, source)
-  const frames = (hi - lo) / (source.sampleRate * FRAME)
-  const heard = activity(Math.max(5, Math.min(12, Math.floor(frames * 0.42))), (power) => power <= QUIET)
+  // A single syllable can be shorter than the surrounding silence.
+  const heard = activity(3, (power) => power <= QUIET)
   for await (const powers of framePower(source, [lo, hi], signal)) if (heard(powers)) return true
   return false
 }
@@ -180,7 +194,7 @@ function isNoise({ frames, levels }: Measured, near: Measured[]) {
     return limit <= 0.00125 ? Math.max(QUIET, limit) : QUIET
   })
   // Little is left of a short reply above the noise.
-  return !frames.some(activity(5, (power, c) => power <= limits[c]))
+  return !frames.some(activity(3, (power, c) => power <= limits[c]))
 }
 
 export async function inspectGaps(
@@ -191,40 +205,63 @@ export async function inspectGaps(
   signal?.throwIfAborted()
   const next = tokens.slice()
   const pauses = tokens.flatMap((t, i) => (t.kind === 'pause' && !t.protected ? [i] : []))
-  const active: number[] = []
-  // A decoding failure cannot establish silence.
-  const unread = (index: number) => {
-    signal?.throwIfAborted()
-    next[index] = { ...tokens[index], reviewBefore: true }
-  }
-  for (const [at, i] of pauses.entries()) {
-    if (tokens[i].deleted || tokens[i].audible) continue
+  if (!pauses.some((i) => !tokens[i].deleted)) return next
+  let opened: AudioSource | undefined
+  if (isDownmixed(source)) {
     try {
-      if (await hasActivity(tokens[i], source, signal)) active.push(at)
+      opened = source.original?.open()
     } catch {
-      unread(i)
+      opened = undefined
+    }
+    if (
+      !opened ||
+      isDownmixed(opened) ||
+      opened.numberOfChannels < Math.max(2, source.original?.numberOfChannels ?? 2)
+    ) {
+      if (opened && opened !== source) opened.dispose?.()
+      for (const i of pauses) if (!tokens[i].deleted) next[i] = { ...tokens[i], reviewBefore: true }
+      return next
     }
   }
-  // Only a noisy recording needs the second look. It goes forward, too.
-  const measured = new Map<number, Measured>()
-  for (const at of active) {
-    const i = pauses[at]
-    const mark = () => (next[i] = { ...tokens[i], reviewBefore: true, audible: true })
-    // Without neighbors there is nothing to compare with.
-    if (pauses.length < 3 || tokens[i].end - tokens[i].start > LONG) {
-      mark()
-      continue
+  const reader = opened ?? source
+  try {
+    const active: number[] = []
+    // A decoding failure cannot establish silence.
+    const unread = (index: number) => {
+      signal?.throwIfAborted()
+      next[index] = { ...tokens[index], reviewBefore: true }
     }
-    const [from, to] = [Math.max(0, at - NEAR), Math.min(pauses.length - 1, at + NEAR)]
-    for (const old of measured.keys()) if (old < from) measured.delete(old)
-    try {
-      for (let p = from; p <= to; p++)
-        if (!measured.has(p)) measured.set(p, await measure(tokens[pauses[p]], source, signal))
-      const near = [...measured].filter(([p]) => p !== at).map(([, m]) => m)
-      if (!isNoise(measured.get(at)!, near)) mark()
-    } catch {
-      unread(i)
+    for (const [at, i] of pauses.entries()) {
+      if (tokens[i].deleted || tokens[i].audible) continue
+      try {
+        if (await hasActivity(tokens[i], reader, signal)) active.push(at)
+      } catch {
+        unread(i)
+      }
     }
+    // Only a noisy recording needs the second look. It goes forward, too.
+    const measured = new Map<number, Measured>()
+    for (const at of active) {
+      const i = pauses[at]
+      const mark = () => (next[i] = { ...tokens[i], reviewBefore: true, audible: true })
+      // Without neighbors there is nothing to compare with.
+      if (pauses.length < 3 || tokens[i].end - tokens[i].start > LONG) {
+        mark()
+        continue
+      }
+      const [from, to] = [Math.max(0, at - NEAR), Math.min(pauses.length - 1, at + NEAR)]
+      for (const old of measured.keys()) if (old < from) measured.delete(old)
+      try {
+        for (let p = from; p <= to; p++)
+          if (!measured.has(p)) measured.set(p, await measure(tokens[pauses[p]], reader, signal))
+        const near = [...measured].filter(([p]) => p !== at).map(([, m]) => m)
+        if (!isNoise(measured.get(at)!, near)) mark()
+      } catch {
+        unread(i)
+      }
+    }
+    return next
+  } finally {
+    if (opened && opened !== source) opened.dispose?.()
   }
-  return next
 }

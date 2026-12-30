@@ -3,6 +3,19 @@ import { language, tr } from './i18n'
 import manifest from './localModels.json' with { type: 'json' }
 import { runtimeDir } from './runtimePath'
 
+// Current WebGPU exposes fallback status on GPUAdapterInfo. Older browsers
+// put it directly on the adapter. Running on a software GPU can stall a preview.
+type Adapter = {
+  isFallbackAdapter?: boolean
+  info?: { isFallbackAdapter?: boolean; architecture?: string; description?: string }
+}
+
+export function asrDevice(adapter: Adapter | null | undefined | false): 'webgpu' | 'wasm' {
+  if (!adapter || adapter.isFallbackAdapter || adapter.info?.isFallbackAdapter) return 'wasm'
+  const name = [adapter.info?.architecture, adapter.info?.description].join(' ')
+  return /swiftshader|llvmpipe/i.test(name) ? 'wasm' : 'webgpu'
+}
+
 export type LocalModel = keyof typeof manifest.models
 const { models, voice, runtime } = manifest
 declare const __WORDCUT_MODELS__: LocalModel[] | undefined

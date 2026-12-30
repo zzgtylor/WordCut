@@ -916,3 +916,47 @@ test('fingerprinting rejects a truncated or extended stream even if it closes wi
   }
   assert.equal(await fingerprint(new Blob()), createHash('sha256').digest('hex'))
 })
+
+test('verified cloud peaks skip the background scan, keep seeks exact and never stand in for the original hash', async () => {
+  const seconds = 25,
+    rate = 24000
+  const data = Buffer.alloc(rate * seconds * 2)
+  data.writeInt16LE(-16384, data.length - 2)
+  const f = new File([header(seconds, rate, 1), data], 'distant.wav', { type: 'audio/wav' })
+  const peaks = new Float32Array(seconds * 200)
+  peaks[peaks.length - 1] = 0.5
+  const { wholeOverview } = await import('../src/source')
+  const track = await makeTrack(f, false, undefined, undefined, undefined, false, {
+    duration: seconds,
+    peaks,
+  })
+  try {
+    assert.equal(track.buffer.peaksReady?.(), true)
+    assert.equal(track.buffer.peaks, peaks)
+    assert.equal(
+      track.hash,
+      createHash('sha256')
+        .update(Buffer.from(await f.arrayBuffer()))
+        .digest('hex'),
+    )
+    await wholeOverview(track.buffer, AbortSignal.timeout(1000))
+    const n = track.buffer.length
+    assert.equal((await track.buffer.read(n - 1, n))[0][0], -0.5)
+  } finally {
+    track.buffer.dispose?.()
+  }
+  for (const other of [
+    { duration: seconds + 0.25, peaks },
+    { duration: seconds, peaks: peaks.slice(0, 10) },
+  ]) {
+    const local = await makeTrack(f, false, undefined, undefined, undefined, false, other)
+    try {
+      assert.equal(local.buffer.peaksReady?.(), false)
+      assert.equal(local.buffer.peaks.at(-1), 0)
+      await wholeOverview(local.buffer, AbortSignal.timeout(2000))
+      assert.equal(local.buffer.peaks.at(-1), 0.5)
+    } finally {
+      local.buffer.dispose?.()
+    }
+  }
+})

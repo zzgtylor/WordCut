@@ -1,5 +1,5 @@
 import type { Word } from './edl'
-import { mergeWindow, windows, type AsrWindow } from './localAsrAudio'
+import { captureSeams, mergeWindow, restoreSeams, windows, type AsrWindow, type SeamEvidence } from './localAsrAudio'
 import models from './localModels.json' with { type: 'json' }
 import type { LocalModel } from './localModel'
 import type { Span } from './recognize'
@@ -10,6 +10,7 @@ const DB = 'wordcut-local-asr'
 type Job = { id: string; owner: string; updated: number }
 type Part = AsrWindow & {
   words: Word[]
+  seams?: SeamEvidence
   detectedLanguage?: string
   /** Voice this window could not read, in seconds of the recording. */
   unread?: Span[]
@@ -158,14 +159,15 @@ async function atomic(run: (jobs: IDBObjectStore, parts: IDBObjectStore) => void
 export async function openCheckpoint(
   hash: string,
   language: string,
-  model: LocalModel,
+  model: LocalModel | 'cloud-whisper-v3-turbo',
   start: number,
   end: number,
   speaker: string,
   signal?: AbortSignal,
 ) {
   if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error('Invalid media fingerprint')
-  const id = JSON.stringify([1, hash, language, model, models.models[model].revision, start, end])
+  const revision = model === 'cloud-whisper-v3-turbo' ? 'v2' : models.models[model].revision
+  const id = JSON.stringify([1, hash, language, model, revision, start, end])
   const owner = crypto.getRandomValues(new Uint32Array(4)).join('-')
   const range = (key: string) => IDBKeyRange.bound([key, 0], [key, Infinity])
   const words: Word[] = []
@@ -202,6 +204,7 @@ export async function openCheckpoint(
         if (
           expected.done ||
           !validPart(part, expected.value) ||
+          !restoreSeams(part.words, part.seams) ||
           (current.key as IDBValidKey[])[1] !== part.from ||
           (detectedLanguage && detectedLanguage !== part.detectedLanguage)
         ) {
@@ -253,7 +256,7 @@ export async function openCheckpoint(
       detectedLanguage?: string,
       unread?: Span[],
       skipped?: boolean,
-    ) => commit({ ...window, words, detectedLanguage, unread, skipped }, signal),
+    ) => commit({ ...window, words, seams: captureSeams(words), detectedLanguage, unread, skipped }, signal),
     clear: (requestSignal?: AbortSignal) => commit(undefined, requestSignal),
   }
 }

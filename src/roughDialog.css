@@ -1,0 +1,335 @@
+dialog.rough-dialog {
+  width: min(600px, 95vw);
+  border: 0;
+  overflow-y: auto;
+}
+.rough-dialog .dialog-inside {
+  padding: 22px 24px;
+}
+.rough-dialog .modal-head {
+  margin-bottom: 15px;
+}
+.rough-summary {
+  padding: 18px 19px 14px;
+  border-radius: 14px;
+  background: #f2efff;
+  color: #595475;
+}
+.rough-time,
+.rough-sub,
+.rough-actions,
+.rough-play,
+.rough-list > div,
+.rough-cloud,
+.rough-cloud span,
+.rough-pages {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.rough-time {
+  font-size: 0.82rem;
+  gap: clamp(12px, 4vw, 32px);
+  font-weight: 500;
+}
+.rough-time > svg {
+  color: #9383cb;
+}
+.rough-time strong {
+  display: block;
+  color: var(--ink);
+  font: 600 clamp(21px, 5vw, 29px)/1.2 var(--mono);
+  letter-spacing: -0.06em;
+  margin-top: 3px;
+}
+.rough-time div:nth-child(3) strong {
+  color: var(--violet);
+}
+.rough-time b {
+  font-size: 0.91rem;
+  color: #147353;
+  background: #dcf4ea;
+  border-radius: 8px;
+  padding: 6px 9px;
+  margin-left: auto;
+}
+.rough-line {
+  margin: 14px 0 11px;
+  border-radius: 6px;
+  height: 8px;
+  background: repeating-linear-gradient(-55deg, #ded7f9 0 4px, transparent 4px 7px);
+}
+.rough-line span {
+  height: 100%;
+  display: block;
+  background: var(--purple);
+  border-radius: 6px;
+}
+.rough-sub {
+  justify-content: space-between;
+  font-size: 0.76rem;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.rough-categories {
+  margin: 14px 0 8px;
+}
+.rough-categories button {
+  border-bottom: 1px solid var(--line);
+  width: 100%;
+  justify-content: flex-start;
+  padding: 11px 5px;
+  color: #505369;
+  font-size: 0.94rem;
+  gap: 11px;
+}
+.rough-categories button:not(:disabled):hover,
+.rough-list > div:hover {
+  background: #faf9ff;
+}
+.rough-categories button:disabled {
+  opacity: 0.68;
+}
+.rough-categories button[aria-pressed='false'] {
+  color: #85879a;
+}
+.rough-categories button > svg {
+  color: var(--purple);
+}
+.rough-categories strong {
+  margin-left: auto;
+  color: var(--ink);
+  font: 600 1rem var(--mono);
+}
+.rough-categories i {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #c6c6d0;
+  border-radius: 5px;
+  color: white;
+  font-style: normal;
+}
+.rough-categories button:not([aria-pressed='false']) i {
+  border-color: var(--purple);
+  background: var(--purple);
+}
+.rough-hint,
+.rough-error {
+  font-size: 0.8rem;
+  line-height: 1.6;
+  color: #676a7b;
+  margin-top: 10px;
+}
+.rough-error {
+  color: #ac2c38;
+}
+.rough-cloud {
+  margin-top: 10px;
+  font-size: 0.83rem;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.rough-cloud small,
+.rough-list small {
+  font-size: 0.765rem;
+  color: #686b7f;
+  line-height: 1.45;
+}
+.rough-cloud button,
+.rough-pages button,
+.rough-list button {
+  color: var(--violet);
+  font-weight: 550;
+  gap: 5px;
+}
+.rough-review {
+  margin-top: 13px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.rough-pages {
+  background: #f8f8fc;
+  padding: 10px 11px;
+  font-size: 0.81rem;
+}
+.rough-pages button:first-of-type {
+  margin-right: auto;
+}
+.rough-list {
+  max-height: min(28dvh, 260px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.rough-list > div {
+  padding: 10px 11px;
+  font-size: 0.84rem;
+}
+.rough-list > div + div {
+  border-top: 1px solid var(--line);
+}
+.rough-list label {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+}
+.rough-list input {
+  flex: none;
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--purple);
+}
+.rough-list label strong,
+.rough-list label small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.rough-list label strong {
+  font-weight: 550;
+  margin-bottom: 3px;
+}
+.rough-list .skipped label {
+  color: #898ca2;
+}
+.rough-list button {
+  font: 0.78rem var(--mono);
+}
+.rough-play {
+  padding: 12px 0 0;
+  font-size: 0.78rem;
+}
+.rough-play div {
+  display: flex;
+  background: #efeff5;
+  padding: 3px;
+  border-radius: 8px;
+}
+.rough-play button {
+  color: #575972;
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+.rough-play button[aria-pressed='true'] {
+  color: var(--violet);
+  background: white;
+  box-shadow: 0 1px 4px #342b7414;
+}
+.rough-play input {
+  flex: 1;
+  width: 100%;
+  min-width: 15px;
+  accent-color: var(--purple);
+}
+.rough-play time {
+  font-family: var(--mono);
+}
+.rough-actions {
+  margin-top: 18px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.rough-actions .btn {
+  flex: 1;
+  padding-inline: 10px;
+  font-size: 0.875rem;
+}
+@media (max-width: 550px) {
+  .rough-dialog .dialog-inside {
+    padding: 15px;
+  }
+  .rough-dialog .modal-head h2 {
+    font-size: 1.02rem;
+  }
+  .rough-time {
+    font-size: 0.74rem;
+    gap: 9px;
+    flex-wrap: wrap;
+  }
+  .rough-time strong {
+    font-size: 1.2rem;
+  }
+  .rough-time b {
+    font-size: 0.75rem;
+    padding: 5px;
+  }
+  .rough-summary {
+    padding: 13px;
+  }
+  .rough-actions {
+    gap: 7px;
+  }
+  .rough-actions .primary {
+    flex-basis: 100%;
+  }
+  .rough-categories button {
+    padding: 9px 3px;
+  }
+  .rough-actions .btn {
+    font-size: 0.805rem;
+  }
+}
+
+.rough-pages {
+  flex-wrap: wrap;
+}
+.rough-list-controls {
+  display: grid;
+  justify-items: end;
+  gap: 6px;
+}
+.rough-list-controls select,
+.rough-pages select {
+  font: inherit;
+  color: var(--ink);
+  border: 1px solid #dcdbe5;
+  border-radius: 6px;
+  padding: 4px;
+  max-width: 150px;
+}
+.rough-list label strong span:not(.rough-mark) {
+  color: #78798b;
+  font-weight: 400;
+}
+.rough-mark {
+  padding: 1px 4px;
+  margin: 0 2px;
+  border-radius: 4px;
+  color: #6138bc;
+  background: #f0ebff;
+  box-decoration-break: clone;
+}
+.rough-list .skipped .rough-mark {
+  color: #575972;
+  background: #efeff5;
+}
+.rough-protected,
+.rough-caution {
+  margin-top: 8px;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: #575178;
+  background: #f4f2fe;
+}
+.rough-caution {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: #82500e;
+  background: #fff7e6;
+}
+.rough-caution button {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

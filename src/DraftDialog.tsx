@@ -13,7 +13,6 @@ import {
 import { fmt } from './edl'
 import { tr, language } from './i18n'
 import { keepStorage, storageState, type StorageState } from './storage'
-import './drafts.css'
 
 const size = (bytes: number) =>
   bytes >= 2 ** 30

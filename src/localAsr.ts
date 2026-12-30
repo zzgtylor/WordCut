@@ -3,9 +3,9 @@ import { alignPauses, quietZones, retryBoundary } from './speechGaps'
 import { isDownmixed } from './source'
 import { alignRestartCues } from './restartTiming'
 import { type LocalModel, modelStatus } from './localModel'
-import { MIN_PAUSE, TIME_EPSILON, type Word } from './edl'
+import { type Word } from './edl'
 import { language, tr, type Language } from './i18n'
-import { decodingLoop, alignedWords, mergeWindow, readMono, windows, type Chunk } from './localAsrAudio'
+import { markUnread, decodingLoop, alignedWords, mergeWindow, readMono, windows, type Chunk } from './localAsrAudio'
 import type { AudioSource } from './source'
 import type { Span } from './recognize'
 import type { Expected } from './senseVoice'
@@ -90,33 +90,6 @@ export type AsrResponse =
   /** One decoding pass ended. A difficult window needs several. */
   | { type: 'pass' }
   | { type: 'error' }
-
-/** Mark the pauses that contain unreadable voice, so they are heard before a cut. */
-function markUnread(words: Word[], unread: Span[], start: number, end: number) {
-  // Only these pauses exist in the editor. A mark elsewhere would not show.
-  const pauses: { at: number; from: number; to: number }[] = []
-  let last = start
-  for (let at = 0; at <= words.length; at++) {
-    const to = words[at]?.start ?? end
-    if (to - last > MIN_PAUSE + TIME_EPSILON) pauses.push({ at, from: last, to })
-    last = Math.max(last, words[at]?.end ?? end)
-  }
-  for (const [from, to] of unread) {
-    const distance = (p: { from: number; to: number }) => Math.max(p.from - to, from - p.to)
-    const inside = pauses.filter((p) => distance(p) < -0.02 || (from === to && distance(p) <= 0))
-    // Without a pause at that place, use the closest one rather than say nothing.
-    const closest = pauses.reduce<(typeof pauses)[0] | undefined>(
-      (best, p) => (best && distance(best) <= distance(p) ? best : p),
-      undefined,
-    )
-    if (inside.length) inside.forEach((p) => mark(p.at))
-    else mark(closest?.at ?? words.length)
-  }
-  function mark(i: number) {
-    if (i < words.length) words[i] = { ...words[i], reviewBefore: true }
-    else if (i) words[i - 1] = { ...words[i - 1], reviewAfter: true }
-  }
-}
 
 function unreliableError() {
   return new Error(

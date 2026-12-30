@@ -1,3 +1,4 @@
+import { inputOptions, type MovieFormat } from './ffmpegInput'
 import { spawn, type ChildProcessByStdio } from 'node:child_process'
 import { once } from 'node:events'
 import type { Readable } from 'node:stream'
@@ -15,7 +16,7 @@ function failure(reason: string) {
 
 /** Decode one recording as 48 kHz stereo. Reads normally go forward, so one
  * process can serve many of them. It starts again to go back or far ahead. */
-export function decodeSound(file: string, stream: number, duration: number): AudioSource {
+export function decodeSound(file: string, stream: number, duration: number, format?: MovieFormat): AudioSource {
   type Decoder = ChildProcessByStdio<null, Readable, Readable>
   let task: Decoder | undefined
   let chunks: AsyncIterator<Buffer> | undefined
@@ -38,8 +39,7 @@ export function decodeSound(file: string, stream: number, duration: number): Aud
         ...[
           '-threads',
           '1',
-          '-protocol_whitelist',
-          'file,pipe',
+          ...inputOptions(format, file),
           '-ss',
           (frame / RATE).toFixed(9),
           '-i',
@@ -117,7 +117,7 @@ export function decodeSound(file: string, stream: number, duration: number): Aud
 }
 
 /** Run FFmpeg with the mixed sound as its first input. */
-export async function encodeSound(mix: ReturnType<typeof createMixer>, args: string[]) {
+export async function encodeSound(mix: ReturnType<typeof createMixer>, args: string[], progress?: (n: number) => void) {
   const task = spawn(
     'ffmpeg',
     [...quiet, '-n', '-f', 'f32le', '-ar', String(RATE), '-ac', '2', '-i', 'pipe:0', ...args],
@@ -141,6 +141,7 @@ export async function encodeSound(mix: ReturnType<typeof createMixer>, args: str
     for (let from = 0; from < mix.length && !broken; from += 65536) {
       const to = Math.min(mix.length, from + 65536)
       const [left, right] = await mix.read(from, to)
+      progress?.(to / mix.length)
       const block = new Float32Array(2 * (to - from))
       for (let i = 0; i < to - from; i++) {
         block[2 * i] = left[i]

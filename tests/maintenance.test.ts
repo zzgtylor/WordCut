@@ -15,6 +15,7 @@ test('maintenance and starter docs link to files present in a clean checkout', (
     'CHANGELOG.md',
     'CODE_OF_CONDUCT.md',
     'docs/developers.md',
+    'docs/cloud-workspace.md',
     'docs/edit-safety.md',
     'docs/releasing.md',
   ]) {
@@ -44,7 +45,7 @@ test('package versions, release notes and install examples agree', () => {
 
 test('the container build includes each Studio HTML entry', async () => {
   const config = (await import('../vite.config')).default
-  const entries = config.build?.rollupOptions?.input
+  const entries = config.build?.rolldownOptions?.input
   assert.ok(Array.isArray(entries) && entries.length)
   const allowed = read('.dockerignore').split(/\r?\n/)
   const inputs = read('Dockerfile')
@@ -54,5 +55,17 @@ test('the container build includes each Studio HTML entry', async () => {
   for (const file of entries) {
     assert.ok(allowed.includes('!' + file), file + ' excluded from Docker context')
     assert.ok(inputs.includes(file), file + ' missing from Docker build')
+  }
+})
+
+test('the local Studio image only uses shared cloud types and declares all offline build inputs', () => {
+  assert.doesNotMatch(read('src/CloudDialog.tsx'), /['"]\.\.\/cloud\//)
+  const allowed = read('.dockerignore').split(/\r?\n/)
+  const plugins = [...read('vite.config.ts').matchAll(/from ['"]\.\/(scripts\/[\w-]+)['"]/g)].map(
+    ([, path]) => path + '.ts',
+  )
+  for (const file of [...plugins, 'scripts/service-worker.js', 'scripts/python-engine.mjs']) {
+    assert.ok(allowed.includes('!' + file), file + ' not explicitly included in Docker context')
+    assert.ok(existsSync(file), file)
   }
 })

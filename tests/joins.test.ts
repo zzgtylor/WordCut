@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import voiceWords from '../public/voice/words.json'
 import { buildPlan, edit, initial, tokenize, type Token } from '../src/edl'
+import { makeTrack } from '../src/media'
 import { createMixer } from '../src/mix'
 import type { Track } from '../src/project'
 import { fromTrack, reorderParagraphs, renderTrack } from '../src/sequence'
 import type { AudioSource } from '../src/source'
+import { encodeWav } from '../src/wav'
 
 const RATE = 8000
 /** Steady room noise. Every recording has its own. */
@@ -245,5 +249,199 @@ test('highlight export cannot crossfade the removed word back into a flattened p
     assert.deepEqual(replay.pcm, pcm)
     portable.sequence[1].noBorrow = 'no'
     assert.throws(() => openDocument(portable, saved))
+  }
+})
+
+test('continuous Chinese words and split shared-timing characters do not borrow back the deleted character across a zero-gap boundary', async () => {
+  const { applyTiming, fineTiming } = await import('../src/textTiming')
+  // 1. Continuous ASR Chinese characters sharing exact boundaries: 今 (0..0.4), 嗯 (0.4..0.8), 天 (0.8..1.2)
+  const samples1 = new Float32Array(Math.round(1.2 * RATE))
+  samples1.fill(0.65, Math.round(0.4 * RATE), Math.round(0.8 * RATE))
+  const t1 = track(samples1)
+  const tok1 = words(
+    [
+      ['今', 0, 0.4],
+      ['嗯', 0.4, 0.8],
+      ['天', 0.8, 1.2],
+    ],
+    1.2,
+  )
+  const cut1 = edit(initial(tok1), { type: 'toggle', indices: [1] })
+  const out1 = await render(t1, cut1.tokens)
+  assert.equal(out1.mix.length, Math.round(0.8 * RATE))
+  assert.equal(out1.pcm.filter((v) => Math.abs(v) > 1e-7).length, 0, 'deleted touching Mandarin syllable must not leak')
+
+  // 2. Shared-timing word “就是这家” (0..1.0) split via Align words, then “是” (0.25..0.50) deleted
+  const baseDoc = fromTrack(words([['就是这家', 0, 1]], 1), 1)
+  const splitDoc = applyTiming(baseDoc, 0, 0, fineTiming(baseDoc, 0, 0))
+  const samples2 = new Float32Array(RATE)
+  samples2.fill(0.2, 0, Math.round(0.25 * RATE))
+  samples2.fill(-0.75, Math.round(0.25 * RATE), Math.round(0.5 * RATE)) // deleted “是” has negative signal
+  samples2.fill(0.2, Math.round(0.5 * RATE), RATE)
+  const t2 = track(samples2)
+  const cut2 = edit(initial(splitDoc.tokens), { type: 'toggle', indices: [1] })
+  const out2 = await render(t2, cut2.tokens)
+  assert.equal(out2.mix.length, Math.round(0.75 * RATE))
+  assert.ok(out2.pcm.every((v) => v >= -1e-7), 'deleted sub-word after Align words must not be borrowed back')
+})
+
+test('language-independent co-boundary protection yields 0 sample diffs against zeroed cut on before.wav in preview and WAV, even when labels are redacted', async () => {
+  const { buffer, duration } = await makeTrack(
+    new File([await readFile('public/voice/before.wav')], 'voice.wav', { type: 'audio/wav' }),
+  )
+  try {
+    const [raw] = await buffer.read(0, buffer.length)
+    const cutFrom = Math.round(2.18 * buffer.sampleRate)
+    const cutTo = Math.round(3.57 * buffer.sampleRate)
+    // Verify before.wav actually contains audible speech right inside [2.18, 3.57]
+    assert.ok(raw.subarray(cutFrom, cutFrom + 360).some((v) => Math.abs(v) > 0.005))
+    assert.ok(raw.subarray(cutTo - 360, cutTo).some((v) => Math.abs(v) > 0.005))
+
+    const zeroedPcm = raw.slice()
+    zeroedPcm.fill(0, cutFrom, cutTo)
+    const zeroedSource = recording(zeroedPcm, buffer.sampleRate)
+
+    const base = tokenize(voiceWords, duration)
+    const dropSet = new Set(['Sir', 'Frederick', "Leighton's", 'work'])
+    const indices = base.flatMap((t, i) => (dropSet.has(t.text) ? [i] : []))
+    assert.equal(indices.length, 4)
+
+    const cutTokens = edit(initial(base), { type: 'toggle', indices }).tokens
+    const redactedTokens = cutTokens.map((t) =>
+      t.kind === 'word' ? { ...t, text: 'x', originalText: undefined, originalPart: undefined } : t,
+    )
+
+    for (const [label, variant] of [
+      ['english', cutTokens],
+      ['redacted', redactedTokens],
+    ] as const) {
+      const plan = buildPlan(variant, duration)
+      assert.deepEqual(plan.cuts, [{ start: 2.18, end: 3.57 }], label)
+
+      const mixReal = createMixer(buffer, plan.clips)
+      const mixZero = createMixer(zeroedSource, plan.clips)
+      assert.equal(mixReal.length, mixZero.length, label)
+      const [pcmReal] = await mixReal.read(0, mixReal.length)
+      const [pcmZero] = await mixZero.read(0, mixZero.length)
+      let previewDiffs = 0
+      for (let i = 0; i < pcmReal.length; i++) if (pcmReal[i] !== pcmZero[i]) previewDiffs++
+      assert.equal(previewDiffs, 0, `${label}: preview mixer differed by ${previewDiffs} samples`)
+
+      const wavReal = new DataView(await (await encodeWav(buffer, plan.clips)).arrayBuffer())
+      const wavZero = new DataView(await (await encodeWav(zeroedSource, plan.clips)).arrayBuffer())
+      assert.equal(wavReal.byteLength, wavZero.byteLength, label)
+      let wavDiffs = 0
+      for (let byte = 44; byte < wavReal.byteLength; byte += 2) {
+        if (wavReal.getInt16(byte, true) !== wavZero.getInt16(byte, true)) wavDiffs++
+      }
+      assert.equal(wavDiffs, 0, `${label}: encoded WAV differed by ${wavDiffs} samples`)
+    }
+  } finally {
+    buffer.dispose?.()
+  }
+})
+
+test('cuts trimmed >=15ms outside the deleted word boundaries keep normal crossfade handles while <15ms trims stay protected', async () => {
+  const { tuneCut } = await import('../src/trim')
+  const base = words(
+    [
+      ['one.', 0, 1],
+      ['removed.', 1, 2],
+      ['two.', 2, 3],
+    ],
+    3,
+  )
+  const deleted = edit(initial(base), { type: 'toggle', indices: [1] }).tokens
+
+  // Trimmed 60ms before first.start (0.94) and 75ms after last.end (2.075): neither 15ms handle touches [1, 2]
+  const wideTrim = tuneCut(deleted, 3, 0, -60, 75)
+  assert.equal(buildPlan(wideTrim, 3).clips[1].noBorrow, undefined)
+
+  // Trimmed only 10ms outside [1, 2] (0.99..2.01): 15ms handles (0.99..1.005 and 1.995..2.01) still reach [1, 2]
+  const tightTrim = tuneCut(deleted, 3, 0, -10, 10)
+  assert.equal(buildPlan(tightTrim, 3).clips[1].noBorrow, true)
+})
+
+for (const rate of [8000, 44100, 48000]) {
+  test(`protected room tone stays continuous, isolated and chunk independent at ${rate}`, async () => {
+    const pcm = noise(3, 87, 0.035, rate)
+    const ranges = [
+      { start: 0, end: 1 },
+      { start: 2, end: 3, noBorrow: true as const },
+    ]
+    const stereo = (samples: Float32Array): AudioSource => ({
+      ...recording(samples, rate),
+      numberOfChannels: 2,
+      async read(a, b) {
+        assert.ok(b <= rate || a >= 2 * rate)
+        const left = samples.slice(a, b)
+        return [left, left.map((v) => -v)]
+      },
+    })
+    const mix = createMixer(stereo(pcm), ranges)
+    assert.equal(mix.length, 2 * rate)
+    const [left, right] = await mix.read(0, mix.length)
+    const half = Math.round(rate * 0.001)
+    assert.ok(Math.abs(db(left, rate, half) - db(left, rate / 2, rate / 4)) < 3)
+    assert.deepEqual(
+      right,
+      left.map((v) => -v),
+    )
+    const muted = stereo(pcm.slice().fill(0, rate, 2 * rate))
+    const control = createMixer(muted, ranges)
+    for (let a = rate - 200; a < rate + 200; a += 17) {
+      const chunk = await control.read(a, a + 17)
+      assert.deepEqual(chunk, [left.slice(a, a + 17), right.slice(a, a + 17)])
+    }
+    const wav = async (s: AudioSource) => new Uint8Array(await (await encodeWav(s, ranges)).arrayBuffer())
+    assert.deepEqual(await wav(stereo(pcm)), await wav(muted))
+  })
+}
+
+test('a quiet real voice on either channel keeps the protected fade on both channels', async () => {
+  const { buffer } = await makeTrack(
+    new File([await readFile('public/voice/before.wav')], 'voice.wav', { type: 'audio/wav' }),
+  )
+  try {
+    const rate = buffer.sampleRate
+    const [voice] = await buffer.read(0, 3 * rate)
+    const room = noise(3, 87, 0.035, rate)
+    const ranges = [
+      { start: 0, end: 1 },
+      { start: 2, end: 3, noBorrow: true as const },
+    ]
+    const boundary = Math.round(rate * 2.3)
+    const speech = voice.map((v) => v / 5)
+    speech.set(speech.slice(boundary - rate, boundary), 0)
+    const silent = new Float32Array(room.length)
+    const tone = room.map((_, i) => 0.02 * Math.sin((880 * Math.PI * i) / rate))
+    for (const channels of [
+      [room, speech],
+      [speech, room],
+      [speech, speech.map((x) => -x)],
+      [silent, room],
+      [room, tone],
+    ]) {
+      const stereo = (planes: Float32Array[]) => ({
+        ...recording(room, rate),
+        numberOfChannels: 2,
+        read: async (a: number, b: number) => planes.map((pcm) => pcm.slice(a, b)),
+      })
+      const mix = createMixer(stereo(channels), ranges)
+      const muted = createMixer(stereo(channels.map((c) => c.slice().fill(0, rate, 2 * rate))), ranges)
+      const fade = Math.round(rate * 0.0025)
+      const actual = await mix.read(rate - fade, rate + fade)
+      assert.deepEqual(actual, await muted.read(rate - fade, rate + fade))
+      for (const [ch, values] of actual.entries()) {
+        for (let i = -fade; i < fade; i++) {
+          const u = (i < 0 ? -i : i + 1) / (fade + 1)
+          const gain = u < 0.25 ? (8 * u * u) / 3 : u > 0.75 ? 1 - (8 * (1 - u) ** 2) / 3 : (8 * u - 1) / 6
+          const sample = channels[ch][(i < 0 ? rate : 2 * rate) + i]
+          assert.ok(Math.abs(values[i + fade] - sample * gain) < 1e-7)
+        }
+      }
+    }
+  } finally {
+    buffer.dispose?.()
   }
 })

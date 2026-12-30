@@ -1,5 +1,6 @@
 import { readdir } from 'node:fs/promises'
 import { test, expect } from '@playwright/test'
+import { previewRoot } from '../scripts/previewRoot'
 import { button, openMovie } from './studioHelpers'
 
 for (const path of [
@@ -48,7 +49,9 @@ for (const path of [
 // WordCut starts its tasks from memory, where the rules of the page apply on any
 // host, see backgroundRules.spec.ts. The header also covers a file started directly.
 test('the header holds a script started directly to the same rules', async ({ page }) => {
-  const script = (await readdir('dist/assets')).find((name) => /^localAsr\.worker-.*\.js$/.test(name))!
+  const script = (await readdir(previewRoot + '/assets')).find((name) =>
+    /^localAsr\.worker-.*\.js$/.test(name),
+  )!
   let reached = false
   await page.route('https://example.com/**', (route) => {
     reached = true

@@ -17,6 +17,12 @@ public/ort/
 !scripts/build-tools.mjs
 !scripts/prepare-local.mjs
 !scripts/localMetrics.ts
+!scripts/appShell.ts
+!scripts/service-worker.js
+!scripts/edgeModels.ts
+!scripts/contentPolicy.ts
+!scripts/chosenModels.ts
+!scripts/python-engine.mjs
 !tools/
 !tools/*.ts
 !tools/README.md
@@ -24,3 +30,8 @@ public/ort/
 !schemas/*.schema.json
 !docker/
 !docker/nginx.conf
+
+!cloud/
+!cloud/movie/
+!cloud/movie/*.ts
+!docker/movie.Dockerfile

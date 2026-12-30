@@ -27,7 +27,7 @@ export async function cleanAudioFiles(folder?: FileSystemDirectoryHandle) {
     if (!entries.keys) return
     const before = Date.now() - day
     for await (const name of entries.keys()) {
-      const match = /^(\d+)-[a-f0-9]{16}\.(?:wav|mp3)$/.exec(name)
+      const match = /^(\d+)-[a-f0-9]{16}\.(?:wav|mp3|mp4)$/.exec(name)
       if (!match) continue
       const remove = () => dir.removeEntry(name).catch(() => {})
       if (Number(match[1]) < before) {
@@ -66,7 +66,7 @@ function storageFailure(cause: unknown): never {
 /** On browsers without a file picker, stream large exports into a private
  * file. The encoder owns the writer and commits before the download starts. */
 export async function stageAudio(
-  type: 'wav' | 'mp3',
+  type: 'wav' | 'mp3' | 'mp4',
   signal: AbortSignal,
   render: (stream: WritableStream<Uint8Array>) => Promise<unknown>,
   download: (file: File) => void,

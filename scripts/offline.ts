@@ -33,6 +33,8 @@ export function allowed(name: string, tracked: Set<string>) {
   return (
     tracked.has(name) ||
     pages.includes(name) ||
+    name === 'service-worker.js' ||
+    /^app-icon-(?:180|192|512)\.png$/.test(name) ||
     requiredModels.has(name) ||
     /^assets\/[a-zA-Z0-9_.-]+-[a-zA-Z0-9_-]{8}\.(?:js|css)$/.test(name)
   )

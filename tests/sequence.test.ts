@@ -970,3 +970,80 @@ test('a half-frame tail left by a cut never crashes export preflight', async () 
     assert.deepEqual(exportVideoFiles(source, plan(0.02001)), [a.file])
   }
 })
+
+test('capture, cut and relocate keep sub-threshold reviewBefore gaps with the following word', () => {
+  const doc = fromTrack(
+    tokenize(
+      [
+        { text: 'First', start: 0, end: 0.6, speaker: 'A' },
+        { text: 'Second', start: 0.9, end: 1.5, speaker: 'A', reviewBefore: true },
+        { text: 'Third', start: 1.5, end: 2, speaker: 'A' },
+      ],
+      2,
+    ),
+    2,
+  )
+  const copied = capture(doc, 0, 0)
+  const kept = removeSelection(doc, 0, 0)
+  assert.deepEqual(copied.sequence, [{ asset: 0, start: 0, end: 0.6 }])
+  assert.deepEqual(kept.sequence, [{ asset: 0, start: 0.6, end: 2 }])
+  assert.deepEqual(
+    kept.tokens.map((t) => t.text),
+    ['Second', 'Third'],
+  )
+  assert.ok(Math.abs((kept.tokens[0].leadIn ?? 0) - 0.3) < 1e-7)
+  assert.doesNotThrow(() => validateArrangement(kept, [2]))
+
+  const moved = relocate(doc, 1, 1, 0)
+  assert.deepEqual(moved.sequence, [
+    { asset: 0, start: 0.6, end: 1.5 },
+    { asset: 0, start: 0, end: 0.6 },
+    { asset: 0, start: 1.5, end: 2 },
+  ])
+  assert.doesNotThrow(() => validateArrangement(moved, [2]))
+
+  const base = material(0, 2)
+  const rendered = renderTrack([base], kept.sequence)
+  const reopened = openDocument(JSON.parse(projectData(rendered, kept.tokens)), base)
+  assert.deepEqual(reopened.sequence, kept.sequence)
+})
+
+test('sub-threshold head and tail review pauses stay out of cut clipboard and survive V5 reopen', () => {
+  const head = fromTrack(
+    tokenize(
+      [
+        { text: 'stop', start: 0.25, end: 1.05, speaker: 'A', reviewBefore: true },
+        { text: 'here', start: 1.05, end: 2, speaker: 'A' },
+      ],
+      2,
+    ),
+    2,
+  )
+  assert.equal(head.tokens[0].kind, 'pause')
+  assert.deepEqual(capture(head, 1, 1).sequence, [{ asset: 0, start: 0.25, end: 1.05 }])
+  const headKept = removeSelection(head, 1, 1)
+  assert.deepEqual(headKept.sequence, [
+    { asset: 0, start: 0, end: 0.25 },
+    { asset: 0, start: 1.05, end: 2 },
+  ])
+  assert.doesNotThrow(() => validateArrangement(headKept, [2]))
+
+  const tail = fromTrack(
+    tokenize(
+      [
+        { text: 'keep', start: 0, end: 1, speaker: 'A' },
+        { text: 'stop', start: 1, end: 1.75, speaker: 'A', reviewAfter: true },
+      ],
+      2,
+    ),
+    2,
+  )
+  assert.equal(tail.tokens.at(-1)?.kind, 'pause')
+  assert.deepEqual(capture(tail, 1, 1).sequence, [{ asset: 0, start: 1, end: 1.75 }])
+  const tailKept = removeSelection(tail, 1, 1)
+  assert.deepEqual(tailKept.sequence, [
+    { asset: 0, start: 0, end: 1 },
+    { asset: 0, start: 1.75, end: 2 },
+  ])
+  assert.doesNotThrow(() => validateArrangement(tailKept, [2]))
+})

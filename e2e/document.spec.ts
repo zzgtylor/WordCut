@@ -362,5 +362,6 @@ test('a sentence can be split into words on a phone without changing the media',
   await page.screenshot({ path: info.outputPath('phone.png') })
   await button(page, 'Apply timing').click()
   await expect(words).toHaveText(['Hello', 'from', 'Taipei!', 'Listen to this part.', 'A better opening.'])
+  await button(page, 'Quick edits').click()
   await expect(page.locator('.stats strong')).toHaveText('00:30.0')
 })

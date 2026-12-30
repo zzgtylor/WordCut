@@ -7,6 +7,7 @@ import type { Suggestion } from './ai'
 import {
   memo,
   useState,
+  useDeferredValue,
   useRef,
   useEffect,
   useLayoutEffect,
@@ -21,6 +22,9 @@ import {
   LockKeyhole,
   Check,
   Search,
+  Replace,
+  Bookmark,
+  CircleAlert,
   Undo2,
   Redo2,
   AudioLines,
@@ -31,11 +35,20 @@ import {
   RotateCcw,
   SlidersHorizontal,
   SquareCheckBig,
-  Keyboard,
+  Command,
 } from 'lucide-react'
 import { doubtful } from './doubt'
 import { fmt, lastBefore, type Token, paragraphs, needsSpace, type Paragraph, type History } from './edl'
-import { findMatches, resumeMatch, stepMatch, type Sel } from './matches'
+import {
+  collectCutMatchIndices,
+  findMatches,
+  planMatchReplacements,
+  quickStepIndex,
+  resumeMatch,
+  stepMatch,
+  type QuickStepKind,
+  type Sel,
+} from './matches'
 export type { Sel } from './matches'
 export function bounds(sel: Sel) {
   return [Math.min(sel.anchor, sel.edge), Math.max(sel.anchor, sel.edge)]
@@ -43,43 +56,12 @@ export function bounds(sel: Sel) {
 export function span(a: number, b: number) {
   return Array.from({ length: b - a + 1 }, (_, i) => a + i)
 }
-function Avatar({ index, demo }: { index: number; demo: boolean }) {
-  if (!demo) return <span className={'initial color-' + (index % 4)}>{index + 1}</span>
-  const girl = index === 0
+function Avatar({ index, name }: { index: number; name: string }) {
+  const initial = Array.from(name.trim())[0]?.toLocaleUpperCase()
   return (
-    <svg className="avatar" viewBox="0 0 48 48" aria-hidden="true">
-      <circle cx="24" cy="24" r="24" fill={girl ? '#e7dcff' : '#ffe7c9'} />
-      <g stroke="#292534" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round">
-        {girl ? (
-          <path
-            fill="#37313c"
-            d="M9 25C8 12 15 6 24 6c10 0 15 6 15 19 0 5 3 8 2 11-10 5-24 5-34 0-1-3 3-6 2-11Z"
-          />
-        ) : null}
-        <path fill={girl ? '#a18aea' : '#719eb5'} d="M8 42q4-8 16-8t16 8a24 24 0 0 1-32 0Z" />
-        <path fill="#ffdabf" d="M20 29h8v6q-3 5-8 0z" />
-        <path fill="#ffdfc8" d="M12 21q-5-2-3 4 1 3 4 3 2 6 11 6t11-6q4 0 4-5-1-4-3-2C36 7 12 7 12 21Z" />
-        {girl ? (
-          <path fill="#37313c" d="M12 24C7 14 14 6 24 6s16 8 12 18c-3-3-4-8-6-10q-1 4-5 5l1-5q-4 6-14 7Z" />
-        ) : (
-          <path
-            fill="#37313c"
-            d="M12 23c-3-8-2-14 3-14 0-4 6-5 9-3 5-4 11 0 10 3 5 0 6 6 2 14l-2-7q-6 3-10-1-5 4-10 1Z"
-          />
-        )}
-        <path d="M18 23v1m11-1v1" strokeWidth="2.3" />
-        {girl ? (
-          <path stroke="#f5a190" strokeWidth="2.5" d="m15 26 2 0m13 0h2" />
-        ) : (
-          <g fill="none">
-            <circle cx="18" cy="23" r="4.3" />
-            <circle cx="29" cy="23" r="4.3" />
-            <path d="M22.5 23q1-1 2.5 0" />
-          </g>
-        )}
-        <path d="M22 29q2 2 4-.5" fill="none" />
-      </g>
-    </svg>
+    <span aria-hidden="true" className={'initial color-' + (index % 4)}>
+      {initial || index + 1}
+    </span>
   )
 }
 
@@ -253,7 +235,7 @@ const Line = memo(function Line({
           data-rename={row.speaker}
           title={tr('修改说话人', 'Rename speaker')}
         >
-          <Avatar index={row.speakerIndex} demo={demo} />
+          <Avatar index={row.speakerIndex} name={row.speaker} />
           <strong>{row.speaker}</strong>
           <Pencil size={12} />
         </button>
@@ -275,10 +257,14 @@ interface Props {
   repair?: () => void
   align?: () => void
   onCorrect?: (value: string) => void
+  onReplace?: (nextTokens: Token[], count: number, focusIndex: number) => void
+  onCutMatches?: (indices: number[], matchCount: number) => void
+  openReplaceSignal?: number
   moveClip?: (a: number, b: number, at: number) => void
   correct: () => void
   rename: (s: string) => void
   jump: { idx: number; focus?: true } | null
+  practice?: () => void
   resetGap: (i: number) => void
   history: History
   preview: Set<number> | null
@@ -291,14 +277,63 @@ interface Props {
   pause: () => void
   apply: () => void
   travel: (t: 'undo' | 'redo') => void
+  showPanel: boolean
+  togglePanel: () => void
+  mobileTools: boolean
   openTools: () => void
   openHelp: () => void
   show: boolean
   setShow: (s: boolean) => void
 }
 const emptyHits = new Set<number>()
-export function Transcript({
+const tipPref = 'wordcut.practice.dismissed'
+
+function PracticeTip({ select }: { select: () => void }) {
+  const [dismissed, dismiss] = useState(() => {
+    try {
+      return localStorage.getItem(tipPref) === '1'
+    } catch {
+      return false
+    }
+  })
+  if (dismissed) return null
+  return (
+    <div className="practice-tip" onPointerDown={(event) => event.stopPropagation()}>
+      <span className="practice-mark">
+        <Scissors size={17} aria-hidden />
+      </span>
+      <div>
+        <strong>{tr('像改 Word 一样剪音视频', 'Edit the recording like a document')}</strong>
+        <p>
+          {tr(
+            '选中文字，点「删除」就能剪掉对应片段。校正只改文字。',
+            'Select words and choose Cut to remove the clip. Correct only changes the text.',
+          )}
+        </p>
+      </div>
+      <button className="practice-select" onClick={select}>
+        {tr('试选一处', 'Select a sample')}
+      </button>
+      <button
+        className="icon"
+        aria-label={tr('关闭提示', 'Dismiss tip')}
+        onClick={() => {
+          dismiss(true)
+          try {
+            localStorage.setItem(tipPref, '1')
+          } catch {
+            /* The tip can still be closed for this session. */
+          }
+        }}
+      >
+        <X size={15} />
+      </button>
+    </div>
+  )
+}
+export const Transcript = memo(function Transcript({
   editBar,
+  practice,
   locale,
   suggestions,
   review,
@@ -306,6 +341,9 @@ export function Transcript({
   repair,
   align,
   onCorrect,
+  onReplace,
+  onCutMatches,
+  openReplaceSignal,
   moveClip,
   correct,
   jump,
@@ -321,17 +359,29 @@ export function Transcript({
   pause,
   apply,
   travel,
+  showPanel,
+  togglePanel,
   openTools,
+  mobileTools,
   openHelp,
   show,
   setShow,
 }: Props) {
   const { tokens } = history
   const [search, setSearch] = useState(false)
+  const [showReplace, setShowReplace] = useState(false)
   const [q, setQ] = useState('')
+  const deferredQ = useDeferredValue(q)
+  const [replacement, setReplacement] = useState('')
   const [match, setMatch] = useState(0)
+  const [stepState, setStepState] = useState<{ kind: QuickStepKind; ordinal: number; total: number } | null>(
+    null,
+  )
   const [follow, setFollow] = useState(true)
   const input = useRef<HTMLInputElement>(null)
+  const replaceInput = useRef<HTMLInputElement>(null)
+  const seenReplaceSignal = useRef(openReplaceSignal ?? 0)
+  const resumeAfterReplace = useRef(false)
   const scroller = useRef<HTMLDivElement>(null)
   const [inline, setInline] = useState<{ tokens: Token[]; first: number; last: number } | null>(null)
   const [drop, setDrop] = useState<DropPoint | null>(null)
@@ -360,7 +410,7 @@ export function Transcript({
       drag.current = null
     }
   }, [tokens, show])
-  const large = rows.length > 110
+  const large = rows.length > 110 || tokens.length > 1800
   const editingRow =
     large && inline?.tokens === tokens ? lastBefore(rows, (row) => row.first <= inline.first) : -1
   // Filtering whole rows must not transfer their measured heights to survivors.
@@ -389,11 +439,30 @@ export function Transcript({
       ),
     [tokens, locale],
   )
-  const matches = useMemo(() => findMatches(tokens, q, show), [tokens, q, show])
+  const matches = useMemo(() => findMatches(tokens, deferredQ, show), [tokens, deferredQ, show])
   const hits = useMemo(
     () => (matches.length ? new Set(matches.flatMap((m) => span(m.anchor, m.edge))) : emptyHits),
     [matches],
   )
+  const cuttableMatches = useMemo(
+    () =>
+      deferredQ.trim()
+        ? collectCutMatchIndices(tokens, deferredQ)
+        : { indices: [] as number[], matches: 0, skipped: 0 },
+    [tokens, deferredQ],
+  )
+  const filterCounts = useMemo(() => {
+    let doubt = 0,
+      cut = 0,
+      chapter = 0
+    for (let i = 0; i < tokens.length; i++) {
+      const t = tokens[i]
+      if (t.kind === 'word' && !t.protected && !t.mediaOnly && doubtful(t)) doubt++
+      if (t.deleted && (i === 0 || !tokens[i - 1].deleted)) cut++
+      if (t.kind === 'word' && !t.mediaOnly && Boolean(t.chapter?.trim()) && (show || !t.deleted)) chapter++
+    }
+    return { doubt, cut, chapter }
+  }, [tokens, show])
   const [a, b] = sel ? bounds(sel) : [-1, -1]
   const restore = useMemo(
     () => a >= 0 && tokens.slice(a, b + 1).every((t) => t.protected || t.deleted),
@@ -535,25 +604,53 @@ export function Transcript({
   const selectFirst = useEffectEvent(() => selectMatch(0))
   useEffect(() => {
     if (search) selectFirst()
-  }, [q, search])
+  }, [deferredQ, search])
   // Showing or hiding cuts must not send a long search back to the start.
   const keepPlace = useEffectEvent(() => selectMatch(Math.max(0, resumeMatch(matches, visited.current))))
   useEffect(() => {
     if (search) keepPlace()
   }, [show])
   useEffect(() => {
+    setStepState(null)
+  }, [tokens])
+  useEffect(() => {
+    if (resumeAfterReplace.current && search) {
+      resumeAfterReplace.current = false
+      keepPlace()
+    }
+  }, [matches, search])
+  const openReplaceBar = useEffectEvent(() => {
+    setSearch(true)
+    setShowReplace(true)
+    requestAnimationFrame(() => {
+      if (q.trim()) replaceInput.current?.select()
+      else input.current?.select()
+    })
+  })
+  useEffect(() => {
+    if (!openReplaceSignal || openReplaceSignal === seenReplaceSignal.current) return
+    seenReplaceSignal.current = openReplaceSignal
+    openReplaceBar()
+  }, [openReplaceSignal])
+  useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.isComposing || document.querySelector('dialog[open]')) return
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'f') {
         e.preventDefault()
         setSearch(true)
         requestAnimationFrame(() => input.current?.select())
+      }
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'h') {
+        e.preventDefault()
+        openReplaceBar()
       }
       if (e.key === 'Escape') {
         drag.current = null
         setDrop(null)
         setInline(null)
         setQ('')
+        setShowReplace(false)
+        setStepState(null)
         setSearch(false)
       }
     }
@@ -562,6 +659,55 @@ export function Transcript({
   }, [])
   const cycle = (step: 1 | -1) => {
     if (matches.length) selectMatch(stepMatch(matches, visited.current, step))
+  }
+  const activeMatchIndex = matches.length ? ((match % matches.length) + matches.length) % matches.length : -1
+  const activeHit = activeMatchIndex >= 0 ? matches[activeMatchIndex] : undefined
+  const cleanRep = replacement.trim()
+  const validRep = !!cleanRep && cleanRep.length <= 120 && !/[\r\n]/u.test(replacement)
+  const replacePreview = useMemo(() => {
+    if (!search || !showReplace || !validRep || !matches.length) return { single: 0, all: 0 }
+    const single = activeHit
+      ? planMatchReplacements(tokens, deferredQ, replacement, { target: activeHit }).count
+      : 0
+    const all = planMatchReplacements(tokens, deferredQ, replacement).count
+    return { single, all }
+  }, [search, showReplace, validRep, matches.length, activeHit, tokens, deferredQ, replacement])
+  function runReplace(single: boolean) {
+    if (!onReplace || !validRep) return
+    const liveMatches = q === deferredQ ? matches : findMatches(tokens, q, show)
+    if (!liveMatches.length) return
+    const target = single
+      ? liveMatches[Math.min(liveMatches.length - 1, Math.max(0, activeMatchIndex))]
+      : undefined
+    const res = planMatchReplacements(tokens, q, replacement, target ? { target } : undefined)
+    if (res.count <= 0 || res.firstIndex < 0) return
+    if (single) resumeAfterReplace.current = true
+    onReplace(res.tokens, res.count, res.firstIndex)
+  }
+  function stepFilter(kind: QuickStepKind, dir: -1 | 1) {
+    const includeDeleted = kind === 'cut' ? true : show
+    const from = sel
+      ? dir > 0
+        ? Math.max(sel.anchor, sel.edge)
+        : Math.min(sel.anchor, sel.edge)
+      : dir > 0 && current === 0 && !playing
+        ? -1
+        : current
+    const hit = quickStepIndex(tokens, kind, from, dir, includeDeleted)
+    if (!hit) return
+    let edge = hit.index
+    if (kind === 'cut') {
+      while (tokens[edge + 1]?.deleted) edge++
+    }
+    const needShow = kind === 'cut' && !show
+    if (needShow) setShow(true)
+    if (playing) pause()
+    setStepState({ kind, ordinal: hit.ordinal, total: hit.total })
+    setSel({ anchor: hit.index, edge })
+    setFollow(true)
+    seek(tokens[hit.index].start)
+    if (needShow) requestAnimationFrame(() => reveal(hit.index, true))
+    else reveal(hit.index, true)
   }
   // Reading ahead during playback must not be undone by the next word.
   function scrollAway() {
@@ -667,6 +813,8 @@ export function Transcript({
   }
   const hideSearch = () => {
     setSearch(false)
+    setShowReplace(false)
+    setStepState(null)
     setQ('')
     setSel(null)
   }
@@ -691,7 +839,7 @@ export function Transcript({
     <main className="document">
       <div className="doc-top">
         <div className="doc-title">
-          <h2>{tr('转写文稿', 'Transcript')}</h2>
+          <h2>{tr('文稿', 'Transcript')}</h2>
           <span>
             {count} {tr('字', 'words')}
           </span>
@@ -720,21 +868,24 @@ export function Transcript({
             className={'icon' + (search ? ' on' : '')}
             title={tr('搜索文稿（⌘ / Ctrl + F）', 'Find (⌘ / Ctrl + F)')}
             aria-label={tr('搜索文稿', 'Find text')}
+            aria-expanded={search}
             onClick={() => (search ? hideSearch() : setSearch(true))}
           >
             <Search />
           </button>
           <button
-            className="icon keyboard"
-            aria-label={tr('快捷键', 'Keyboard shortcuts')}
-            title={tr('快捷键', 'Keyboard shortcuts')}
+            className="icon mobile-studio"
+            aria-label={tr('命令', 'Commands')}
+            title={tr('命令', 'Commands')}
             onClick={openHelp}
           >
-            <Keyboard />
+            <Command />
           </button>
           <i className="sep" />
           <button
             className="show-del"
+            title={tr('显示已删除的文字', 'Show deleted words')}
+            aria-label={tr('显示已删', 'Show cuts')}
             role="switch"
             aria-checked={show}
             onClick={() => {
@@ -746,7 +897,22 @@ export function Transcript({
             {tr('显示已删', 'Show cuts')}
           </button>
           <button
+            className="panel-toggle"
+            aria-label={tr('快捷剪辑', 'Quick edits')}
+            aria-controls="quick-edits"
+            aria-expanded={showPanel}
+            title={
+              showPanel ? tr('收起快捷剪辑', 'Hide quick edits') : tr('展开快捷剪辑', 'Show quick edits')
+            }
+            onClick={togglePanel}
+          >
+            <SlidersHorizontal size={16} aria-hidden="true" />
+            <span>{tr('快捷剪辑', 'Quick edits')}</span>
+          </button>
+          <button
             className="icon mobile-tools"
+            aria-controls="quick-edits"
+            aria-expanded={mobileTools}
             aria-label={tr('快捷剪辑', 'Quick edits')}
             onClick={openTools}
           >
@@ -756,41 +922,167 @@ export function Transcript({
       </div>
       {editBar}
       {search && (
-        <div className="search-bar">
-          <Search size={16} />
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder={tr('在文稿中查找', 'Search the transcript')}
-            autoFocus
-            ref={input}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') cycle(e.shiftKey ? -1 : 1)
-              if (e.key === 'Escape') hideSearch()
-            }}
-          />
-          <small>
-            {matches.length ? (match % matches.length) + 1 : 0} / {matches.length}
-          </small>
-          <button
-            className="icon"
-            aria-label={tr('上一处', 'Previous match')}
-            disabled={!matches.length}
-            onClick={() => cycle(-1)}
-          >
-            <ChevronUp />
-          </button>
-          <button
-            className="icon"
-            aria-label={tr('下一处', 'Next match')}
-            disabled={!matches.length}
-            onClick={() => cycle(1)}
-          >
-            <ChevronDown />
-          </button>
-          <button className="icon" aria-label={tr('关闭搜索', 'Close search')} onClick={hideSearch}>
-            <X />
-          </button>
+        <div className="search-panel">
+          <div className="search-bar">
+            <Search size={16} />
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              aria-label={tr('在文稿中查找', 'Search the transcript')}
+              placeholder={tr('在文稿中查找', 'Search the transcript')}
+              autoFocus
+              ref={input}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) cycle(e.shiftKey ? -1 : 1)
+                if (e.key === 'Escape') hideSearch()
+              }}
+            />
+            <small>
+              {matches.length ? activeMatchIndex + 1 : 0} / {matches.length}
+            </small>
+            <button
+              className="icon"
+              aria-label={tr('上一处', 'Previous match')}
+              disabled={!matches.length}
+              onClick={() => cycle(-1)}
+            >
+              <ChevronUp />
+            </button>
+            <button
+              className="icon"
+              aria-label={tr('下一处', 'Next match')}
+              disabled={!matches.length}
+              onClick={() => cycle(1)}
+            >
+              <ChevronDown />
+            </button>
+            {onCutMatches && deferredQ.trim() && (
+              <button
+                className="cut-matches-btn"
+                disabled={cuttableMatches.matches === 0}
+                title={
+                  cuttableMatches.skipped > 0
+                    ? tr(
+                        `一键剪掉 ${cuttableMatches.matches} 处完整匹配原声（已跳过 ${cuttableMatches.skipped} 处跨说话人、剪接点、复合词或锁定项）`,
+                        `Cut audio for ${cuttableMatches.matches} full-word matches (${cuttableMatches.skipped} cross-speaker, splice, partial or locked matches skipped)`,
+                      )
+                    : tr('一键剪掉所有完整匹配字词的原声', 'Cut audio for all full-word matches')
+                }
+                onClick={() => {
+                  const live = q === deferredQ ? cuttableMatches : collectCutMatchIndices(tokens, q)
+                  if (live.matches > 0) onCutMatches(live.indices, live.matches)
+                }}
+              >
+                <Scissors size={14} />
+                <span>{tr('批量剪除', 'Cut all')}</span>
+                <em>{cuttableMatches.matches}</em>
+              </button>
+            )}
+            <button
+              className={'replace-toggle' + (showReplace ? ' on' : '')}
+              aria-expanded={showReplace}
+              aria-controls="transcript-replace-row"
+              title={tr('展开或收起替换（⌘ / Ctrl + H）', 'Toggle replace (⌘ / Ctrl + H)')}
+              onClick={() => {
+                const next = !showReplace
+                setShowReplace(next)
+                if (next) requestAnimationFrame(() => replaceInput.current?.focus())
+              }}
+            >
+              <Replace size={15} />
+              <span>{tr('替换', 'Replace')}</span>
+            </button>
+            <button className="icon" aria-label={tr('关闭搜索', 'Close search')} onClick={hideSearch}>
+              <X />
+            </button>
+          </div>
+          {showReplace && (
+            <div className="replace-bar" id="transcript-replace-row">
+              <Replace size={15} />
+              <input
+                ref={replaceInput}
+                value={replacement}
+                onChange={(e) => setReplacement(e.target.value)}
+                placeholder={tr('替换为（不改原声）…', 'Replace with (audio unchanged)…')}
+                aria-label={tr('替换为', 'Replace with')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    runReplace(!(e.metaKey || e.ctrlKey))
+                  }
+                  if (e.key === 'Escape') hideSearch()
+                }}
+              />
+              <button
+                className="replace-btn"
+                disabled={!onReplace || !validRep || replacePreview.single <= 0}
+                onClick={() => runReplace(true)}
+              >
+                {tr('替换', 'Replace')}
+              </button>
+              <button
+                className="replace-btn primary"
+                disabled={!onReplace || !validRep || replacePreview.all <= 0}
+                onClick={() => runReplace(false)}
+              >
+                {tr('全部替换', 'Replace All')}
+                {replacePreview.all > 0 && <em>{replacePreview.all}</em>}
+              </button>
+            </div>
+          )}
+          <div className="quick-stepper" role="group" aria-label={tr('快速定位', 'Quick jump')}>
+            <button
+              className={'step-pill' + (stepState?.kind === 'doubt' ? ' active' : '')}
+              disabled={!filterCounts.doubt}
+              title={tr(
+                '跳到下一处待核对字词（Shift + 点击跳到上一处）',
+                'Next doubtful word (Shift + click for previous)',
+              )}
+              onClick={(e) => stepFilter('doubt', e.shiftKey ? -1 : 1)}
+            >
+              <CircleAlert size={13} />
+              <span>{tr('待核对', 'Doubt')}</span>
+              <em>
+                {stepState?.kind === 'doubt' && filterCounts.doubt
+                  ? `${Math.min(stepState.ordinal, filterCounts.doubt)}/${filterCounts.doubt}`
+                  : filterCounts.doubt}
+              </em>
+            </button>
+            <button
+              className={'step-pill' + (stepState?.kind === 'cut' ? ' active' : '')}
+              disabled={!filterCounts.cut}
+              title={tr(
+                '跳到下一处剪口（Shift + 点击跳到上一处）',
+                'Next cut (Shift + click for previous)',
+              )}
+              onClick={(e) => stepFilter('cut', e.shiftKey ? -1 : 1)}
+            >
+              <Scissors size={13} />
+              <span>{tr('剪口', 'Cuts')}</span>
+              <em>
+                {stepState?.kind === 'cut' && filterCounts.cut
+                  ? `${Math.min(stepState.ordinal, filterCounts.cut)}/${filterCounts.cut}`
+                  : filterCounts.cut}
+              </em>
+            </button>
+            <button
+              className={'step-pill' + (stepState?.kind === 'chapter' ? ' active' : '')}
+              disabled={!filterCounts.chapter}
+              title={tr(
+                '跳到下一处章节（Shift + 点击跳到上一处）',
+                'Next chapter (Shift + click for previous)',
+              )}
+              onClick={(e) => stepFilter('chapter', e.shiftKey ? -1 : 1)}
+            >
+              <Bookmark size={13} />
+              <span>{tr('章节', 'Chapters')}</span>
+              <em>
+                {stepState?.kind === 'chapter' && filterCounts.chapter
+                  ? `${Math.min(stepState.ordinal, filterCounts.chapter)}/${filterCounts.chapter}`
+                  : filterCounts.chapter}
+              </em>
+            </button>
+          </div>
         </div>
       )}
       <div
@@ -842,12 +1134,14 @@ export function Transcript({
           if (j) seek(Number(j.dataset.jump))
         }}
       >
+        {practice && !large && !search && <PracticeTip select={practice} />}
         <div className="lines">
           {large ? (
             <div style={{ height: virtual.getTotalSize(), position: 'relative' }}>
               {virtual.getVirtualItems().map((v) => (
                 <div
                   key={v.key}
+                  className="virtual-line"
                   data-index={v.index}
                   ref={virtual.measureElement}
                   style={{
@@ -887,12 +1181,19 @@ export function Transcript({
             </span>
           </span>
           {a === b && tokens[a].kind === 'word' && !tokens[a].deleted && !tokens[a].mediaOnly && (
-            <button onClick={correct}>
+            <button
+              title={tr('只改文字，保留原声', 'Change text only. Keep the recording.')}
+              onClick={correct}
+            >
               <Pencil size={14} /> {tr('校正文字', 'Correct word')}
             </button>
           )}
           {onCorrect && a !== b && !focusSuggestion && (
-            <button aria-label={tr('校正文字', 'Correct text')} onClick={beginCorrection}>
+            <button
+              title={tr('只改文字，保留原声', 'Change text only. Keep the recording.')}
+              aria-label={tr('校正文字', 'Correct text')}
+              onClick={beginCorrection}
+            >
               <Pencil size={14} />
               {tr('校正', 'Correct')}
               <span className="expanded-label">{tr('文字', 'text')}</span>
@@ -937,7 +1238,15 @@ export function Transcript({
               {a === b && tokens[a].keep && !tokens[a].deleted && (
                 <button onClick={() => resetGap(a)}>{tr('还原时长', 'Reset gap')}</button>
               )}
-              <button onClick={apply}>
+              <button
+                className="selection-edit"
+                title={
+                  restore
+                    ? tr('恢复选中的音视频', 'Restore the selected media')
+                    : tr('剪掉所选文字及对应音视频', 'Remove the selected words and matching media')
+                }
+                onClick={apply}
+              >
                 {restore ? <RotateCcw size={16} /> : <Scissors size={16} />}
                 {restore ? tr('恢复', 'Restore') : tr('删除', 'Cut')} <kbd>⌫</kbd>
               </button>
@@ -969,4 +1278,4 @@ export function Transcript({
       )}
     </main>
   )
-}
+})

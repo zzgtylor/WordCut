@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import {
   Headphones,
   AudioWaveform,
@@ -9,28 +10,29 @@ import {
   ClipboardPaste,
   ClipboardPlus,
 } from 'lucide-react'
-import { tr } from './i18n'
+import { tr, type Language } from './i18n'
 import type { PauseSettings } from './autoPause'
 import { PauseSwitch } from './PauseSwitch'
 import type { DialogName } from './Dialogs'
 export type ClipOperation = 'cut' | 'copy' | 'paste' | 'after'
-export function EditBar({
+export const EditBar = memo(function EditBar({
   autoPause,
   setAutoPause,
   pauses,
   open,
   selected,
-  hasCuts,
+  cutCount,
   clipboard,
   operate,
   locked,
 }: {
+  locale?: Language
   autoPause: boolean
   setAutoPause: (value: boolean) => void
   pauses: PauseSettings
   open: (name: DialogName) => void
   selected: boolean
-  hasCuts: boolean
+  cutCount: number
   clipboard: boolean
   operate: (op: ClipOperation) => void
   locked: boolean
@@ -59,16 +61,22 @@ export function EditBar({
         <button
           onClick={() => open('arrange')}
           disabled={locked}
+          title={tr('重排段落', 'Arrange paragraphs')}
           aria-label={tr('重排段落', 'Arrange paragraphs')}
         >
           <ListOrdered size={16} />
           <span>{tr('重排段落', 'Arrange')}</span>
         </button>
-        <button onClick={() => open('append')} disabled={locked} aria-label={tr('添加素材', 'Add media')}>
+        <button
+          onClick={() => open('append')}
+          disabled={locked}
+          title={tr('添加素材', 'Add media')}
+          aria-label={tr('添加素材', 'Add media')}
+        >
           <FilePlus2 size={16} />
           <span>{tr('添加素材', 'Add media')}</span>
         </button>
-        {hasCuts && (
+        {cutCount > 0 && (
           <>
             <button
               className="trim-launch"
@@ -89,6 +97,7 @@ export function EditBar({
             >
               <Headphones size={16} />
               <span>{tr('复核剪口', 'Review cuts')}</span>
+              <b aria-hidden="true">{cutCount}</b>
             </button>
           </>
         )}
@@ -118,4 +127,4 @@ export function EditBar({
       )}
     </div>
   )
-}
+})

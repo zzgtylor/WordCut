@@ -97,3 +97,11 @@ export async function pixels(page: Page, path: string, at: number) {
     }
   }, at)
 }
+
+/** Wide screens have a persistent panel toggle. Narrow screens open an overlay. */
+export async function ensureQuickEdits(page: Page) {
+  const panel = page.locator('aside#quick-edits')
+  await panel.waitFor({ state: 'attached' })
+  if (!(await panel.isVisible())) await button(page, 'Quick edits').click()
+  await panel.waitFor({ state: 'visible' })
+}

@@ -1,4 +1,4 @@
-import { canSubmit, feedbackSite, sendFeedback } from './submitFeedback'
+import { canSubmit, feedbackSite, sendFeedback, usesFeedbackSite } from './submitFeedback'
 import './listening.css'
 import { language } from './i18n'
 import { devices, lengths, tasks, outcomes, label, feedbackNote } from './feedback'
@@ -16,7 +16,7 @@ const submit = document.querySelector<HTMLButtonElement>('#submit')!
 const alternate = document.querySelector<HTMLAnchorElement>('#alternate')!
 const remote = document.querySelector<HTMLElement>('#anonymous')!
 remote.hidden = !canSubmit
-alternate.hidden = canSubmit || location.hostname !== 'zzgtylor.github.io'
+alternate.hidden = canSubmit || !usesFeedbackSite()
 alternate.href = feedbackSite
 let sending = false
 let sent = ''

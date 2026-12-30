@@ -4,6 +4,9 @@ import { buildPlan, edit, initial, tokenize, transcript, type Token, type Word }
 import { repairWindow, replaceWindow, previewPlan } from '../src/repair'
 import type { AudioSource } from '../src/source'
 import { fromTrack, validateArrangement } from '../src/sequence'
+import { markers } from '../src/studio'
+import { delivery } from '../src/delivery'
+import { language, setLanguage } from '../src/i18n'
 const voice = (text: string, start: number, end: number, speaker = 'Host'): Word => ({
   text,
   start,
@@ -53,6 +56,62 @@ test('replacement keeps speaker names, paragraph breaks, other cuts and source a
   assert.deepEqual(edit(after, { type: 'undo' }).tokens, t)
   assert.match(transcript(after.tokens), /two words/)
 })
+test('retranscribing the same word keeps its chapter in the editor and delivery ZIP', async () => {
+  const marked = edit(initial(before), { type: 'chapter', index: 1, label: 'Part Two' })
+  const out = await replaceWindow(source(), marked.tokens, 1, 1, [voice('wrong', 0, 2)])
+  const plan = buildPlan(out, 4)
+  assert.deepEqual(markers(out, plan), [{ title: 'Part Two', index: 1, time: 1 }])
+  const zip = Buffer.from(await (await delivery(out, plan)).arrayBuffer())
+  assert.ok(zip.includes('chapters.txt'))
+  assert.ok(zip.includes('00:01 Part Two'))
+})
+test('a repair starting in silence keeps chapter times across word splits, outside cuts and undo', async () => {
+  const tokens = tokenize(
+    [voice('Cut', 0, 0.5), voice('Old', 1, 2), voice('Other', 2, 3), voice('End', 3, 4)],
+    4,
+  )
+  tokens[0].deleted = true
+  tokens[2].chapter = 'One'
+  tokens[3].chapter = 'Two'
+  tokens[4].chapter = 'Outro'
+  const out = await replaceWindow(source(), tokens, 1, 3, [
+    voice('New', 0.5, 1),
+    voice('words', 1, 1.5),
+    voice('Changed', 1.5, 2.5),
+  ])
+  const doc = fromTrack(out, 4)
+  validateArrangement(doc, [4])
+  const after = edit(initial(tokens), { type: 'compose', document: doc })
+  const plan = buildPlan(after.tokens, 4)
+  assert.deepEqual(plan.cuts, [{ start: 0, end: 0.5 }])
+  assert.deepEqual(markers(after.tokens, plan), [
+    { title: 'One', index: 2, time: 0.5 },
+    { title: 'Two', index: 4, time: 1.5 },
+    { title: 'Outro', index: 5, time: 2.5 },
+  ])
+  assert.deepEqual(edit(after, { type: 'undo' }).tokens, tokens)
+})
+test('a moved, merged, silent or ambiguous chapter start blocks the repair with retry instructions', async (t) => {
+  const previous = language()
+  t.after(() => setLanguage(previous, false))
+  const marked = edit(initial(before), { type: 'chapter', index: 1, label: 'Part Two' })
+  const original = structuredClone(marked.tokens)
+  for (const lang of ['zh', 'en'] as const) {
+    setLanguage(lang, false)
+    for (const words of [
+      [voice('First', 0, 1), voice('Late', 1.001, 4)],
+      [voice('Merged', 0, 4)],
+      [voice('First', 0, 1), voice('After pause', 2, 4)],
+      [voice('First', 0, 1), voice('A', 1, 2), voice('B', 1, 4)],
+    ]) {
+      await assert.rejects(
+        replaceWindow(source(), marked.tokens, 0, 2, words),
+        lang === 'zh' ? /避开章节标记/ : /without crossing a chapter/i,
+      )
+      assert.deepEqual(marked.tokens, original)
+    }
+  }
+})
 test('a flagged gap or media-only marker can be transcribed without moving the next word', async () => {
   const t = tokenize([voice('First', 0, 1), voice('Last', 3, 4)], 4)
   t[1].audible = true
@@ -91,11 +150,23 @@ test('preview windows crop edited time and preserve source offsets across edits'
   assert.deepEqual(previewPlan(p, 0.5, 1.5), {
     clips: [
       { start: 0.5, end: 1, offset: 0 },
-      { start: 3, end: 3.5, offset: 0.5 },
+      { start: 3, end: 3.5, offset: 0.5, noBorrow: true },
     ],
     cuts: [{ start: 1, end: 3 }],
     total: 1,
   })
+  // Starting at or inside the post-cut clip has no preceding cut in the preview window, so omit noBorrow/soft
+  assert.deepEqual(previewPlan(p, 1, 1.5).clips, [{ start: 3, end: 3.5, offset: 0 }])
+  assert.deepEqual(previewPlan(p, 1.2, 1.8).clips, [{ start: 3.2, end: 3.8, offset: 0 }])
+  const withSoft = {
+    total: 2,
+    cuts: [{ start: 1, end: 3 }],
+    clips: [
+      { start: 0, end: 1, offset: 0 },
+      { start: 3, end: 4, offset: 1, soft: 0.08 },
+    ],
+  }
+  assert.deepEqual(previewPlan(withSoft, 1.2, 1.8).clips, [{ start: 3.2, end: 3.8, offset: 0 }])
   assert.equal(previewPlan(p, -1, 20).total, 2)
   assert.equal(previewPlan(p, 1, 1).total, 0)
 })

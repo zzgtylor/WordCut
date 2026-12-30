@@ -37,19 +37,25 @@ export type BurnIn = { style: CaptionStyle; rows: Cue[] }
 
 const ends = new WeakMap<Cue[], number[]>()
 /** An interjection can finish before the underlying speaker does. */
-export function activeCues(rows: Cue[], ms: number, names: boolean) {
+export function activeCaptionRows(rows: Cue[], ms: number) {
   let max = ends.get(rows)
   if (!max) {
     let peak = 0
     max = rows.map((r) => (peak = Math.max(peak, r.end)))
     ends.set(rows, max)
   }
-  const list: string[] = []
+  const list: Cue[] = []
   for (let i = lastBefore(rows, (r) => r.start <= ms); i >= 0 && max[i] > ms; i--) {
     const c = rows[i]
-    if (c.end > ms) list.push((names && c.speaker ? '[' + c.speaker + '] ' : '') + c.text)
+    if (c.end > ms) list.push(c)
   }
-  return list.reverse().join('\n')
+  return list.reverse()
+}
+
+export function activeCues(rows: Cue[], ms: number, names: boolean) {
+  return activeCaptionRows(rows, ms)
+    .map((c) => (names && c.speaker ? '[' + c.speaker + '] ' : '') + c.text)
+    .join('\n')
 }
 type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
 

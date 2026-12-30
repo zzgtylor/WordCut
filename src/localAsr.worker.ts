@@ -17,7 +17,7 @@ import { readMixed } from './mixedSpeech'
 import { openActivity } from './speechActivity'
 import { recognizeWhisper } from './whisperTiming'
 import type { AsrRequest, AsrResponse, HearRequest } from './localAsr'
-import { isLocalModel, modelPath, isModelCached, trackModel } from './localModel'
+import { asrDevice, isLocalModel, modelPath, isModelCached, trackModel } from './localModel'
 import { cachedFile, runtimeBinary, useLocalFiles } from './speechRuntime'
 import manifest from './localModels.json' with { type: 'json' }
 
@@ -36,21 +36,10 @@ async function load(args: Extract<AsrRequest, { type: 'load' }>) {
   // Never read with another model than the one the user chose.
   if (!isLocalModel(model)) throw new Error('model')
   const wasm = useLocalFiles(modelPath(model, args.base), args.base)
-  type Adapter = {
-    isFallbackAdapter?: boolean
-    info?: { isFallbackAdapter?: boolean; architecture?: string; description?: string }
-  }
-  const nav = navigator as Navigator & { gpu?: { requestAdapter(): Promise<Adapter | null> } }
   // SenseVoice is quick on a CPU, which gives the same words on every device.
-  const adapter = args.tryGpu && model !== 'sense' && (await nav.gpu?.requestAdapter().catch(() => null))
-  // Software GPU adapters do not accelerate inference and can take longer
-  // to compile a single graph than the CPU needs for a full preview.
-  const software =
-    adapter &&
-    (adapter.isFallbackAdapter ||
-      adapter.info?.isFallbackAdapter ||
-      /swiftshader|llvmpipe/i.test([adapter.info?.architecture, adapter.info?.description].join(' ')))
-  const device = adapter && !software ? 'webgpu' : 'wasm'
+  const adapter =
+    args.tryGpu && model !== 'sense' && (await navigator.gpu?.requestAdapter().catch(() => null))
+  const device = asrDevice(adapter)
   const cached = await isModelCached(model, args.base)
   const progress = trackModel(model, cached, (data) => send({ type: 'loading', device, ...data }))
   wasm.wasmBinary = await runtimeBinary(args.base, progress)

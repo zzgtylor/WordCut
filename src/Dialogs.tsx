@@ -20,8 +20,15 @@ import {
 import { groupImports, readGroups, resolveAssets, isScript } from './materials'
 import { isPackage, unpackProject } from './projectPackage'
 import { join, renderTrack, splitPlan, validateArrangement } from './sequence'
-import { type Track, openDocument } from './project'
-import { initial, type Token, type History, type Plan, tokenize } from './edl'
+import {
+  type Track,
+  type Project,
+  type EmergencyMedia,
+  openDocument,
+  relinkEmergencyBackup,
+  versionScopeNote,
+} from './project'
+import { initial, type Plan, tokenize } from './edl'
 import { tr, language, type Language } from './i18n'
 import {
   availableModels,
@@ -41,16 +48,14 @@ import { partialTokens } from './partial'
 import { Modal } from './Modal'
 import demoWords from './demo.json'
 import demoEnglish from './demo-en.json'
-export type Project = {
-  track: Track
-  extras?: Track[]
-  tokens: Token[]
-  history?: History
-  draftId?: string
-  unsaved?: boolean
-  previewRough?: boolean
-}
+export type { Project } from './project'
 export type DialogName =
+  | 'commands'
+  | 'chapters'
+  | 'versions'
+  | 'cloud'
+  | 'vault'
+  | 'install'
   | 'guard'
   | 'append'
   | 'word'
@@ -60,6 +65,7 @@ export type DialogName =
   | 'timing'
   | 'selection'
   | 'reviewCuts'
+  | 'reviewHere'
   | 'wave'
   | 'terms'
   | 'voices'
@@ -334,11 +340,23 @@ export function FeedbackLink() {
 export function Help({ close }: { close: () => void }) {
   const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'
   const shortcuts = [
+    [tr('命令与时间跳转', 'Commands and time jump'), mod + ' + K'],
+    [tr('添加章节', 'Add chapter'), 'M'],
     [tr('播放 / 暂停', 'Play / pause'), 'Space'],
+    [
+      tr(
+        '专业剪辑预览（回退或减速 / 播放暂停 / 播放或加速）',
+        'Shuttle playback (back or slower / play-pause / play or faster)',
+      ),
+      'J / K / L',
+    ],
+    [tr('调慢 / 调快试听倍速（0.5×–2×）', 'Step playback speed down / up (0.5×–2×)'), '[ / ]'],
     [tr('删除 / 恢复选区', 'Cut / restore'), 'Backspace'],
     [tr('撤销', 'Undo'), mod + ' + Z'],
     [tr('重做', 'Redo'), mod + ' + Shift + Z'],
     [tr('查找文稿', 'Find text'), mod + ' + F'],
+    [tr('查找并替换字幕错字', 'Find & replace transcript text'), mod + ' + H'],
+    [tr('跳到下一处低置信度待核对字词', 'Jump to next doubtful word'), 'Alt + D'],
     [tr('剪切或复制片段', 'Cut or copy clip'), mod + ' + X / C'],
     [tr('在选区前粘贴片段', 'Paste clip before selection'), mod + ' + V'],
     [tr('在选区后粘贴片段', 'Paste clip after selection'), mod + ' + Shift + V'],
@@ -443,6 +461,42 @@ export function ImportDialog({
     }
   }, [model])
   const early = useEarlyDownload(media && mode === 'device' && cached !== model ? model : undefined)
+  const [scriptMeta, setScriptMeta] = useState<{
+    emergency?: EmergencyMedia[]
+    portableVersions?: number
+  } | null>(null)
+  useEffect(() => {
+    if (!data || isCaptionFile(data) || data.size > 32 * 1024 * 1024) {
+      setScriptMeta(null)
+      return
+    }
+    let active = true
+    void data
+      .text()
+      .then((text) => {
+        if (!active) return
+        const parsed = JSON.parse(text)
+        if (parsed?.format === 'wordcut-emergency-backup') {
+          const list: EmergencyMedia[] =
+            Array.isArray(parsed.assets) && parsed.assets.length
+              ? parsed.assets
+              : parsed.media
+                ? [parsed.media]
+                : []
+          setScriptMeta({ emergency: list })
+        } else if (parsed?.format === 'wordcut-edl' && Array.isArray(parsed.versions) && parsed.versions.length) {
+          setScriptMeta({ portableVersions: parsed.versions.length })
+        } else {
+          setScriptMeta(null)
+        }
+      })
+      .catch(() => {
+        if (active) setScriptMeta(null)
+      })
+    return () => {
+      active = false
+    }
+  }, [data])
   const [rough, setRough] = useState(true)
   const [key, setKey] = useState(readKey)
   const [error, setError] = useState('')
@@ -591,6 +645,25 @@ export function ImportDialog({
         // A sidecar for the current arrangement uses the edited clock.
         // Keep original buffers and source spans, not a nested virtual track.
         const sidecar = captions || Array.isArray(doc)
+        if (doc?.format === 'wordcut-emergency-backup') {
+          if (!recordings.length)
+            throw new Error(
+              tr(
+                '这是未完成校验的紧急备份。请同时选择原始音频或视频文件以校验并重连。',
+                'This is an unverified emergency backup. Select the matching original audio or video file to verify and relink.',
+              ),
+            )
+          progress(tr('正在校验原片并重连紧急备份…', 'Verifying original media and relinking emergency backup…'))
+          const relinked = await relinkEmergencyBackup(doc, recordings, {
+            signal,
+            onProgress: progress,
+            decode: (file, hash, sig, onStatus) => makeTrack(file, false, sig, onStatus, hash),
+          })
+          track = relinked.track
+          extras = relinked.extras ?? []
+          commit(relinked)
+          return
+        }
         let timeline: Track | undefined
         if (!media && sidecar && current?.sequence && currentPlan) {
           const spans = splitPlan(current.sequence, currentPlan).map(({ asset, start, end }) => ({
@@ -658,9 +731,17 @@ export function ImportDialog({
                   ...source,
                   duration: opened.assetDurations?.[i + 1] ?? source.duration,
                 })),
-                history: { ...initial(tokens), sequence: opened.sequence },
+                history: {
+                  ...initial(tokens),
+                  sequence: opened.sequence,
+                  ...(opened.versions?.length ? { versions: opened.versions } : {}),
+                },
               }
-            : {}),
+            : opened.versions?.length
+              ? {
+                  history: { ...initial(tokens), versions: opened.versions },
+                }
+              : {}),
           tokens,
           unsaved: true,
         })
@@ -720,8 +801,61 @@ export function ImportDialog({
       }
     }
   }
+  const footer = status ? (
+    <div className="actions progress" role="status">
+      <LoaderCircle className="spin" size={19} />
+      {status}
+      <button className="btn" onClick={cancel}>
+        {tr('取消', 'Cancel')}
+      </button>
+    </div>
+  ) : (
+    <div className="actions import-actions">
+      <div className="demo-links">
+        <Headphones size={16} />
+        <button className="link" onClick={() => start('zh')}>
+          {tr('中文示例', '中文')}
+        </button>
+        <button className="link" onClick={() => start('en')}>
+          {tr('英文示例', 'EN demo')}
+        </button>
+      </div>
+      {mode === 'device' && recordings.length <= 1 && (
+        <button
+          className="btn"
+          disabled={!media}
+          onClick={() => start(undefined, true)}
+          title={tr(
+            '只转写前 60 秒，可以稍后继续。短素材会完整转写。',
+            'Transcribe the first minute and continue later. Shorter files are transcribed in full.',
+          )}
+        >
+          <Timer size={15} />
+          {tr('试剪前 60 秒', 'Try 60 s')}
+        </button>
+      )}
+      <button
+        className="btn primary"
+        disabled={
+          mode === 'json'
+            ? !data || (!!scriptMeta?.emergency && recordings.length < scriptMeta.emergency.length)
+            : !media || (mode === 'gemini' && !key.trim())
+        }
+        onClick={() => start()}
+      >
+        {mode === 'json'
+          ? scriptMeta?.emergency
+            ? tr('校验原片并恢复', 'Verify original & restore')
+            : tr('打开项目', 'Open project')
+          : mode === 'device'
+            ? tr('本地转写', 'Transcribe locally')
+            : tr('上传并转写', 'Upload & transcribe')}
+      </button>
+    </div>
+  )
   return (
     <Modal
+      footer={footer}
       className="import-dialog"
       title={tr('导入音频或视频', 'Import media')}
       close={() => {
@@ -729,35 +863,6 @@ export function ImportDialog({
         close()
       }}
     >
-      <div className="tabs">
-        {(['device', 'gemini', 'json'] as const).map((option) => (
-          <button
-            key={option}
-            disabled={!!status}
-            aria-pressed={mode === option}
-            onClick={() => {
-              setError('')
-              setMode(option)
-            }}
-          >
-            {option === 'device' ? (
-              <>
-                <Laptop size={15} />
-                {tr('本地转写', 'On device')}
-              </>
-            ) : option === 'gemini' ? (
-              'Gemini'
-            ) : (
-              tr('项目 / JSON', 'Project / JSON')
-            )}
-          </button>
-        ))}
-      </div>
-      {openWord && !status && (
-        <button type="button" className="word-entry link" onClick={() => openWord()}>
-          {tr('导入改过的 Word 文档', 'Edited Word document')}
-        </button>
-      )}
       <div
         onDragOver={(e) => {
           e.preventDefault()
@@ -811,6 +916,35 @@ export function ImportDialog({
             e.target.value = ''
           }}
         />
+        {openWord && !status && (
+          <button type="button" className="word-entry link" onClick={() => openWord()}>
+            {tr('导入改过的 Word 文档', 'Edited Word document')}
+          </button>
+        )}
+        <div className="tabs">
+          {(['device', 'gemini', 'json'] as const).map((option) => (
+            <button
+              key={option}
+              disabled={!!status}
+              aria-pressed={mode === option}
+              onClick={() => {
+                setError('')
+                setMode(option)
+              }}
+            >
+              {option === 'device' ? (
+                <>
+                  <Laptop size={15} />
+                  {tr('本地转写', 'On device')}
+                </>
+              ) : option === 'gemini' ? (
+                'Gemini'
+              ) : (
+                tr('项目 / JSON', 'Project / JSON')
+              )}
+            </button>
+          ))}
+        </div>
         {checking && (
           <p className="video-estimate">{tr('正在检查视频导出能力…', 'Checking video export…')}</p>
         )}
@@ -957,7 +1091,7 @@ export function ImportDialog({
                 'Everything stays local. Use original media or the current recording. SRT / VTT edits whole cues. Timed JSON uses text, start and end in seconds.',
               )}
             </p>
-            {!media && current?.sequence && (
+            {!media && current?.sequence && !scriptMeta?.emergency && (
               <p className="privacy">
                 {tr(
                   '只导入字幕或逐词 JSON 时，会按当前剪辑后的时间轴新建工程，保留剪辑顺序和原始素材。',
@@ -965,6 +1099,26 @@ export function ImportDialog({
                 )}
               </p>
             )}
+            {scriptMeta?.emergency && (
+              <p className="warning" role="status">
+                {tr(
+                  '这是未完成校验的紧急备份。请同时选择原始媒体文件（',
+                  'Unverified emergency backup. Choose the matching original media file (',
+                ) +
+                  scriptMeta.emergency
+                    .map((m) => `${m.name} · ${(m.size / 1048576).toFixed(2)} MB`)
+                    .join(' · ') +
+                  tr(
+                    '），校验大小、时长和 SHA-256 后才能恢复剪辑。',
+                    ') to verify size, duration and SHA-256 before restoring.',
+                  )}
+              </p>
+            )}
+            {scriptMeta?.portableVersions ? (
+              <p className="privacy" role="status">
+                {versionScopeNote(scriptMeta.portableVersions, 0)}
+              </p>
+            ) : null}
           </>
         ) : (
           <>
@@ -1041,52 +1195,6 @@ export function ImportDialog({
             'New here? Practice editing with a built-in demo. No model download needed.',
           )}
         </p>
-      )}
-      {status ? (
-        <div className="actions progress" role="status">
-          <LoaderCircle className="spin" size={19} />
-          {status}
-          <button className="btn" onClick={cancel}>
-            {tr('取消', 'Cancel')}
-          </button>
-        </div>
-      ) : (
-        <div className="actions import-actions">
-          <div className="demo-links">
-            <Headphones size={16} />
-            <button className="link" onClick={() => start('zh')}>
-              {tr('中文示例', '中文')}
-            </button>
-            <button className="link" onClick={() => start('en')}>
-              {tr('英文示例', 'EN demo')}
-            </button>
-          </div>
-          {mode === 'device' && recordings.length <= 1 && (
-            <button
-              className="btn"
-              disabled={!media}
-              onClick={() => start(undefined, true)}
-              title={tr(
-                '只转写前 60 秒，可以稍后继续。短素材会完整转写。',
-                'Transcribe the first minute and continue later. Shorter files are transcribed in full.',
-              )}
-            >
-              <Timer size={15} />
-              {tr('试剪前 60 秒', 'Try 60 s')}
-            </button>
-          )}
-          <button
-            className="btn primary"
-            disabled={mode === 'json' ? !data : !media || (mode === 'gemini' && !key.trim())}
-            onClick={() => start()}
-          >
-            {mode === 'json'
-              ? tr('打开项目', 'Open project')
-              : mode === 'device'
-                ? tr('本地转写', 'Transcribe locally')
-                : tr('上传并转写', 'Upload & transcribe')}
-          </button>
-        </div>
       )}
     </Modal>
   )

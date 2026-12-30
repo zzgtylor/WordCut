@@ -272,3 +272,43 @@ for (const rejectCommit of [false, true]) {
     },
   )
 }
+
+test('a bounded WAV accounts for all channels and rejects oversize output before reading samples', async () => {
+  const { wavBytes } = await import('../src/wav')
+  const { MAX_OUTPUT } = await import('../src/cloudProtocol')
+  const frames = 300 * 48000
+  assert.ok(wavBytes(frames, 2) < MAX_OUTPUT)
+  assert.ok(wavBytes(frames, 6) > MAX_OUTPUT)
+  const ac = new AbortController()
+  let read = false
+  const surround: AudioSource = {
+    duration: 300,
+    sampleRate: 48000,
+    length: frames,
+    numberOfChannels: 6,
+    peaks: new Float32Array(),
+    read: async () => {
+      read = true
+      throw Error('pcm read')
+    },
+  }
+  await assert.rejects(
+    encodeWav(surround, [{ start: 0, end: 300 }], undefined, ac.signal, undefined, undefined, MAX_OUTPUT),
+    /limit/,
+  )
+  assert.ok(!read)
+  for (const channels of [1, 2, 6]) {
+    const source = audio(...Array.from({ length: channels }, () => new Float32Array(40)))
+    const expected = wavBytes(40, channels)
+    const blob = await encodeWav(
+      source,
+      [span(0, 40)],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      expected,
+    )
+    assert.equal(blob.size, expected)
+  }
+})

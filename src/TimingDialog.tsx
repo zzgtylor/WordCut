@@ -45,7 +45,7 @@ export function TimingDialog({
   buffer: AudioSource
   a: number
   b: number
-  apply: (next: Arrangement) => void
+  apply: (next: Arrangement, selectOffset?: number) => void
   close: () => void
 }) {
   const [parts, setParts] = useState(initial)
@@ -236,6 +236,21 @@ export function TimingDialog({
         <button className="btn" onClick={close}>
           {tr('取消', 'Cancel')}
         </button>
+        {parts.length > 1 && (
+          <button
+            className="btn"
+            disabled={invalid}
+            onClick={() => {
+              try {
+                apply(applyTiming(doc, a, b, parts), unit)
+              } catch (e) {
+                setError(message(e))
+              }
+            }}
+          >
+            {tr(`拆分并选中「${focus.text}」`, `Split & select “${focus.text}”`)}
+          </button>
+        )}
         <button
           className="btn primary"
           disabled={invalid || (parts === initial && parts.length === b - a + 1)}

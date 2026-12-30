@@ -5,11 +5,13 @@ export function Modal({
   title,
   close,
   children,
+  footer,
   className,
 }: {
   title: string
   close: () => void
   children: ReactNode
+  footer?: ReactNode
   className?: string
 }) {
   const titleId = useId()
@@ -45,7 +47,14 @@ export function Modal({
             <X />
           </button>
         </div>
-        {children}
+        {footer ? (
+          <>
+            <div className="dialog-body">{children}</div>
+            <div className="dialog-footer">{footer}</div>
+          </>
+        ) : (
+          children
+        )}
       </div>
     </dialog>
   )

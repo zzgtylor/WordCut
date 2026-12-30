@@ -110,7 +110,7 @@ export function selectionIssue(doc: Arrangement, a: number, b: number) {
       t.mediaOnly ||
       t.protected ||
       t.trim ||
-      t.reviewBefore ||
+      (i > a && (t.reviewBefore || tokens[i - 1].reviewAfter)) ||
       t.keep !== undefined ||
       t.waveCut ||
       t.speaker !== tokens[a].speaker ||
@@ -134,6 +134,10 @@ function replaceRange(
   splits?: { first: number; last: number; count: number }[],
 ) {
   const tokens = doc.tokens.slice(0, a).concat(parts, doc.tokens.slice(b + 1))
+  if (doc.tokens[b].reviewAfter) {
+    const last = a + parts.length - 1
+    tokens[last] = { ...tokens[last], reviewAfter: true }
+  }
   if (parts.length !== b - a + 1)
     relinkOriginals(doc.tokens, tokens, splits ?? [{ first: a, last: b, count: parts.length }])
   const duration = sequenceLength(doc.sequence)
@@ -175,6 +179,9 @@ export function replaceText(doc: Arrangement, a: number, b: number, value: strin
     const range = tokens.slice(a, b + 1)
     return range.some(doubtful) ? replaceRange(doc, a, b, range.map(confirmed)) : doc
   }
+  // Collapsing two labelled words to one would move or lose a chapter silently.
+  if (tokens.slice(a+1,b+1).some(t=>t.chapter))
+    throw new Error(tr('请在章节处分开校正。','Correct the text on each side of a chapter separately.'))
   const units = wordUnits(text)
   const same = units.length === b - a + 1 && units.length > 1
   const labels = same ? units : [text]
@@ -204,6 +211,7 @@ export type Part = {
   spaceBefore?: boolean
   originalText?: string
   originalPart?: number
+  chapter?: string
   unsure?: boolean
 }
 const badTiming = () =>
@@ -248,6 +256,7 @@ function prepareTiming(doc: Arrangement, a: number, b: number) {
       const part: Part = { text, start, end, ...(doubtful(t) ? { unsure: true } : {}) }
       const offset = label.indexOf(text, cursor)
       if (offset < 0 || label.slice(cursor, offset).trim()) throw badTiming()
+      if(!j&&t.chapter)part.chapter=t.chapter
       if (!j && t.spaceBefore !== undefined) part.spaceBefore = t.spaceBefore
       if (j && offset >= cursor) {
         const space = /\s/u.test(label.slice(cursor, offset))
@@ -361,8 +370,10 @@ export function applyTiming(doc: Arrangement, a: number, b: number, parts: Part[
       ...(initial[i].spaceBefore !== undefined ? { spaceBefore: initial[i].spaceBefore } : {}),
       ...(initial[i].originalText ? { originalText: initial[i].originalText } : {}),
       ...(initial[i].originalPart !== undefined ? { originalPart: initial[i].originalPart } : {}),
+      ...(initial[i].chapter ? { chapter:initial[i].chapter } : {}),
       ...(initial[i].unsure ? { unsure: true } : {}),
       ...(!i && first.breakBefore ? { breakBefore: true } : {}),
+      ...(!i && first.reviewBefore ? { reviewBefore: true } : {}),
       ...(!i && first.leadIn ? { leadIn: first.leadIn } : {}),
     }
   })
